@@ -4,10 +4,8 @@
 
 Needs Node 20 or later. Angular output needs the Node its packages ask for (Angular 22.2: `^22.22.3`, `^24.15.0` or 26 and later); on an older Node npm leaves some Angular packages out without an error, and Vue and Svelte still work.
 
-The package is not on npm yet. Until it is, build it from this repository (see the [README](../README.md#quick-start)) and run `node dist/cli.js` where the lines below say `npx antheo-morph`. Building from source needs that newer Node too, because the source is compiled against the Angular packages and `@babel/core` 8 (which asks for `^22.18.0` or 24.11 and later).
-
 ```sh
-npm i -D @antheo/morph   # once it is published
+npm i -D @antheo/morph
 
 # what is in a file, without converting it
 npx antheo-morph analyze src/components/Button.tsx

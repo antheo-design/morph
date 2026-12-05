@@ -16,6 +16,14 @@ Vue and Svelte conversion needs none of them.
 
 Run from the package folder: the repository root in the public repository, `packages/morph` in the maintainers' monorepo.
 
+Building from source needs Node 22.22.3 or later in the 22 line, 24.15 or later in the 24 line, or 26 and later, because the source is compiled against the Angular packages and `@babel/core` 8. On an older Node, npm leaves those optional packages out without an error and `npm run build` reports type errors in the Angular files.
+
+```sh
+git clone https://github.com/antheo-design/morph.git
+cd morph
+npm install
+```
+
 ```sh
 npm run build        # compile TypeScript to dist/
 npm test             # removes the compiled test folder, rebuilds it, then runs every suite this checkout can run: unit, integration, visual (headless Chrome) and security

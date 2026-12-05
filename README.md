@@ -6,6 +6,7 @@
 </p>
 
 <p align="center">
+  <a href="https://www.npmjs.com/package/@antheo/morph"><img alt="npm version" src="https://img.shields.io/npm/v/@antheo/morph.svg" /></a>
   <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-blue.svg" /></a>
   <img alt="1,282 tests passing" src="https://img.shields.io/badge/tests-1%2C282%20passing-brightgreen.svg" />
   <img alt="Targets: Vue 3, Svelte 5, Angular" src="https://img.shields.io/badge/targets-Vue%203%20%C2%B7%20Svelte%205%20%C2%B7%20Angular-8A2BE2.svg" />
@@ -117,22 +118,28 @@ export class Counter {
 
 ## Quick start
 
-The package is not on npm yet, so build it from this repository. Building needs Node 22.22.3 or later in the 22 line, 24.15 or later in the 24 line, or 26 and later. On an older Node, npm leaves out the Angular and Babel packages the source is compiled against, without an error, and `npm run build` then reports type errors.
+Needs Node 20 or later.
 
 ```sh
-git clone https://github.com/antheo-design/morph.git
-cd morph
-npm install
-npm run build
+npm i -D @antheo/morph
 
-# convert one component
-node dist/cli.js convert path/to/Button.tsx --target vue,svelte,angular --out morph-out
+# convert one component (Vue and Svelte by default; add Angular by name)
+npx antheo-morph convert src/components/Button.tsx --out morph-out
+npx antheo-morph convert src/components/Button.tsx --target vue,svelte,angular --out morph-out
 
-# render it beside React and compare
-node dist/cli.js verify path/to/Button.tsx --target vue,svelte --auto-steps
+# render it beside React in a headless browser and compare
+npx antheo-morph verify src/components/Button.tsx --auto-steps
+
+# convert a whole folder and get your own numbers
+npx antheo-morph batch src/components --out morph-out --report report.json
 ```
 
-`verify` needs an installed Chrome or Edge. Once built, converting to Vue and Svelte runs on Node 20 or later; Angular output needs the Node version above. More in [Command line and API](docs/cli-and-api.md).
+Two things to know:
+
+- `verify` needs an installed Chrome or Edge.
+- Angular output needs the Node version Angular's own packages ask for: 22.22.3 or later in the 22 line, 24.15 or later in the 24 line, or 26 and later. On an older Node, npm leaves those optional packages out without an error; Vue and Svelte still work, and asking for Angular gives a message that says what is missing.
+
+More in [Command line and API](docs/cli-and-api.md). To build from source, see [Development](docs/development.md).
 
 From code:
 
