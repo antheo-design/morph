@@ -26,7 +26,7 @@ import { angularRadixBindings, angularRadixImports } from './radix/template.js';
 // M3 (headless Radix cores): where a core's directive is imported from (targets/angular/radix/cores)
 import { angularRadixSource } from './radix/cores/index.js';
 // H6 (host form): a component whose root is a Radix part is that element (host-form.ts)
-import { applyHostedClass, hostAttribute, hostedClass, hostFormCaller, hostFormOf, injectedMembers, plainHostFor, radixNeedsAt, withoutIgnoredAttrs, type HostForm, type PlainHost } from './host-form.js';
+import { applyHostedClass, hostAttribute, hostedClass, hostFormCaller, hostFormOf, injectedMembers, nameRead, plainHostFor, radixNeedsAt, withoutIgnoredAttrs, type HostForm, type PlainHost } from './host-form.js';
 import { libraryNeeds } from './ngc.js';
 import { DECORATOR_NAMES, exportedComponent, exportedImports, foreignTypeSource, leftoverReactValues, renameDecoratorNamedClasses, renameTypesNamedLikeClasses, withoutDoubleExports } from './exports.js';
 import { arrowFunctionsReadingThis, promisedEventMembers, snapshotCalls } from './narrowing.js';
@@ -1905,7 +1905,7 @@ class AngularTemplate {
       const kept: string[] = [];
       for (const line of [...lets].reverse()) {
         const name = /^@let ([\w$]+) =/.exec(line)?.[1];
-        if (name && !new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}(?![\\w$])`).test(reads)) continue;
+        if (name && !new RegExp(nameRead(name)).test(reads)) continue;
         kept.unshift(line);
         reads += ` ${line.slice(line.indexOf('='))}`;
       }

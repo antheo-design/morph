@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.4 (6 December 2026)
+
+- **Fix (Angular): a root element that spreads part of an object prop.** A component whose root element spreads a member of an object prop into its style (`style={{ ...props.style }}`) was written with a name the Angular class does not have. The output failed the Angular compiler, so the file was refused, not converted wrongly. A regression of 0.2, found by measuring the maintainers' library again: two of its 380 files were refused for it in 0.3.3 and are clean again. The same check for a loop row's value is corrected too; no known file was affected by that one.
+- **Measured again.** The library sweep, shadcn/ui, Magic UI and the benchmark were run again on 6 December 2026, for the first time since 0.1. The README and `docs/measured-results.md` carry the new counts and say what each was measured on.
+
 ## 0.3.3 (6 December 2026)
 
 - **New provider: `xai` (Grok).** `--ai --provider xai` asks a Grok model through xAI's API (`https://api.x.ai/v1/chat/completions`), with the key from `XAI_API_KEY` and `grok-4.7` unless you name a model. Like every provider, its file is kept only if it passes all four checks. A reply with no text is an error, never an empty answer, and the key is redacted from every message. Tested with a stand-in for the API, not against the real service.

@@ -569,6 +569,14 @@ const CLASS_READ = /(?<![\w$.])className\(\)/;
 /** The member holding the class attribute a caller writes on the host element (see hostedClass). */
 const CLASS_ATTRIBUTE = 'classAttribute';
 
+/**
+ * The source of a pattern for `name` read as a value: not part of a longer name, and not a member (`a.name`,
+ * `a?.name`). The last dot of a spread is no member dot: `...name` reads the value.
+ */
+export function nameRead(name: string): string {
+  return `(?<![\\w$]|(?<!\\.\\.)\\.)${name.replace(/\$/g, '\\$')}(?![\\w$])`;
+}
+
 /** One `@let` at the start of a template. */
 const LET = /^@let ([A-Za-z_$][\w$]*) = ([^;]*);/;
 
@@ -577,7 +585,7 @@ const LET = /^@let ([A-Za-z_$][\w$]*) = ([^;]*);/;
  * when it never reads the name, and something else when it does.
  */
 function readsName(code: string, name: string, by: string | null): string {
-  const pattern = new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}(?![\\w$])`, 'g');
+  const pattern = new RegExp(nameRead(name), 'g');
   return code
     .split(/('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")/)
     .map((part, i) =>
@@ -648,7 +656,7 @@ export function hostedClass(given: HostForm | PlainHost, selector: string, marku
   // (the content is markup, not an expression: a child's binding reads the name inside the double quotes of its
   // attribute, `[paused]="pausedValue"`, which readsName takes for a string and skips. The name anywhere in the content
   // keeps the `@let`: one kept and unread is harmless, one dropped and read fails the compiler.)
-  const namedInMarkup = (name: string): boolean => new RegExp(`(?<![\\w$.])${name.replace(/\$/g, '\\$')}(?![\\w$])`).test(root.content);
+  const namedInMarkup = (name: string): boolean => new RegExp(nameRead(name)).test(root.content);
   const kept = lets.filter((l) => namedInMarkup(l.name) || lets.some((o) => o !== l && readsName(o.expr, l.name, null) !== o.expr));
   // (joined with nothing between: a line break before text would be a leading space Angular keeps)
   root.content = kept.map((l) => `@let ${l.name} = ${l.expr};`).join('') + root.content;

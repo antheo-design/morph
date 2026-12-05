@@ -6,11 +6,11 @@ The numbers come from three sources, in this order of how much they should be tr
 
 | Target | Clean | Partial | Unsupported |
 |---|---|---|---|
-| Vue 3 | 80 to 253 | 141 to 85 | 159 to 42 |
-| Svelte 5 | 147 to 263 | 71 to 81 | 162 to 36 |
-| Angular | 28 to 244 | 18 to 78 | 334 to 58 |
+| Vue 3 | 80 to 258 | 141 to 85 | 159 to 37 |
+| Svelte 5 | 147 to 265 | 71 to 81 | 162 to 34 |
+| Angular | 28 to 245 | 18 to 79 | 334 to 56 |
 
-Measured on 4 December 2026, every file finishing. Files whose output fails its own compiler: none on any of the three. The clean counts hold several files that an earlier sweep also counted clean and that were then found, by driving them in the browser, to behave differently from React: those were fixed, or carry a located warning and count as partial now.
+Measured on 6 December 2026 on 0.3.4, every file finishing. Files whose output fails its own compiler: none on any of the three. On 0.1 (4 December) the same sweep gave Vue 253 / 85 / 42, Svelte 263 / 81 / 36 and Angular 244 / 78 / 58. Version 0.3.3 as published gives Angular 243 / 79 / 58: it refuses two files that 0.1 converted, because a spread in their root element's style was written wrongly and the output failed the Angular compiler; 0.3.4 fixes it. The clean counts hold several files that an earlier sweep also counted clean and that were then found, by driving them in the browser, to behave differently from React: those were fixed, or carry a located warning and count as partial now.
 
 What keeps the remaining files from converting, by how many files carry each cause: on all three targets markup built in script code (inside a component or at module level) is by far the largest; on Angular also render props. What keeps partial files partial: a callback ref that React calls again after every render (32 files of one family, on all three targets), type errors in the output (Vue 35, Svelte 20), `next/font/google` without `--fonts` (about 10), exit animations on Svelte (11), and on Angular a test of whether children were given (13).
 
@@ -19,8 +19,8 @@ What keeps the remaining files from converting, by how many files carry each cau
 | Target | Clean | Partial | Unsupported |
 |---|---|---|---|
 | Vue 3 | 42 | 4 | 15 |
-| Svelte 5 | 26 | 14 | 21 |
-| Angular | 19 | 6 | 36 |
+| Svelte 5 | 29 | 14 | 18 |
+| Angular | 20 | 6 | 35 |
 
 Almost every refused file here is refused for a library with no proven counterpart on that target (a `react-library` error): on Angular the Radix packages whose popup the Angular library places differently from Radix (popover, tooltip, the menus, select) and those it lacks or exposes differently (tabs, alert-dialog, slider); on all three the non-Radix libraries shadcn/ui uses (drawer, carousel, toast, calendar, command menu, resizable panels, charts).
 
@@ -36,9 +36,11 @@ One Magic UI file fails the Angular compiler: its React source has the same type
 
 | Target | Same | Noted | Broken |
 |---|---|---|---|
-| Vue 3 | 41 | 0 | 0 |
-| Svelte 5 | 37 | 4 | 0 |
-| Angular | 37 | 4 | 0 |
+| Vue 3 | 40 | 1 | 0 |
+| Svelte 5 | 39 | 2 | 0 |
+| Angular | 39 | 2 | 0 |
+
+The noted cells: the toast on all three targets (a `motion-prop` warning: a layout change its component makes from an effect is not animated), the alert on Angular (a test of whether children were given) and the motion button on Svelte (a spread onto a motion element). Each of them matched React at 100 percent in every state and step. On 0.1 the counts were Vue 41 and 0, Svelte 37 and 4, Angular 37 and 4: the toast on Vue was `same` then, before 0.2 converted layout animation and began to state that difference.
 
 The benchmark also has `close` (renders, under 99 percent somewhere), `blocked` (not converted, or fails its compiler) and `unmeasured` (React itself renders nothing); those counts are in the benchmark output.
 
@@ -75,9 +77,9 @@ A gated package keeps its map (checked against the type declarations by the map 
 
 `tests/visual/radix.test.ts` requires, for each cell, no error-level diagnostic, zero type errors, a pixel match at threshold 0.1 with a 99 percent pass bar in idle and after each scripted step, and a clean unmount leak check.
 
-**Tests.** 1,288 tests: unit, integration, visual (React against each target in a headless browser) and security. On the 0.3.1 tree (5 December 2026, in the maintainers' monorepo) 1,287 passed in one run; the other one stopped because the machine could not open a local port, and passed when its file was run again. A standalone clone of the public repository runs fewer: about 60 of the tests read the maintainers' own components and are left out there.
+**Tests.** 1,290 tests: unit, integration, visual (React against each target in a headless browser) and security. On the 0.3.4 tree (6 December 2026, in the maintainers' monorepo) all 1,290 passed in one run. A standalone clone of the public repository runs fewer: about 60 of the tests read the maintainers' own components and are left out there.
 
-**When these were measured.** The corpus, shadcn/ui, Magic UI and benchmark counts on this page were measured on 0.1 and have not been measured again for 0.2 or 0.3. The test count is from 0.3.
+**When these were measured.** All on 6 December 2026 unless a line says otherwise. The maintainers' library: on 0.3.4. shadcn/ui and Magic UI: on 0.3.3, and Angular again on 0.3.4 with the same counts (the only change between the two versions is in the Angular target). The benchmark: on 0.3.3. A second run on 0.3.4 gave the same counts, but in it one accordion step timed out in React itself, so that step and the two after it were not compared in that run. The leak sweep and the shadcn/ui and Radix proof table are from 0.1 (3 and 4 December) and have not been run again as measurements; the tests behind the proof table are part of the suite and pass on 0.3.4.
 
 How to read these numbers: the figures for the maintainers' own library are the best case, because the compiler was built against that code. The two outside libraries show what to expect on code written by other people. A file marked `partial` converts with warnings, and those warnings must be read: each one names a difference from React. Run `batch` on your own components to get your number; it takes a folder and prints the same clean, partial and unsupported counts, with the top causes.
 

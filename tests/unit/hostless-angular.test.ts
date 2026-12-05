@@ -242,6 +242,33 @@ test('hostless: a template value read by the root and by a child binding is inli
   assert.equal(code.split('@let pausedValue').length - 1, 1);
 });
 
+test('hostless: a template value the root spreads is inlined in the host binding too', async () => {
+  // (a regression of M5, found by the corpus sweep of 0.3.3: in `...propsValue.style` the spread's last dot was taken
+  // for a member dot, the name stayed in the host binding, and Angular's compiler refused the class)
+  const r = await compileOne(`
+import type { CSSProperties, ReactNode } from 'react';
+interface PanelProps { tone?: string; width?: number; style?: CSSProperties }
+export function Panel({ props, children }: { props: PanelProps; children?: ReactNode }) {
+  return (
+    <div data-tone={props.tone} style={{ ...(props.width !== undefined ? { width: props.width } : {}), ...props.style }}>
+      {children}
+    </div>
+  );
+}
+export function Demo() {
+  return <Panel props={{ tone: 'calm', width: 120, style: { color: 'red' } }}>Hi</Panel>;
+}
+`);
+  assert.deepEqual(errors(r), []);
+  assert.equal(r.status, 'clean');
+  assert.ok(r.validated, 'passes the Angular compiler');
+  const code = flat(r);
+  assert.ok(code.includes("selector: 'div[uiPanel]'"), code);
+  // every read in the host binding is the signal's, the spread one included
+  assert.ok(code.includes('...props().style'), code);
+  assert.equal(code.includes('propsValue'), false, code);
+});
+
 test('text nodes: an interpolation beside text is its own text node; a lone one stays as it was', async () => {
   const r = await compileOne(`
 import { useState } from 'react';

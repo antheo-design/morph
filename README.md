@@ -8,7 +8,7 @@
 <p align="center">
   <a href="https://www.npmjs.com/package/@antheo/morph"><img alt="npm version" src="https://img.shields.io/npm/v/@antheo/morph.svg" /></a>
   <a href="#licence"><img alt="Licence: FSL-1.1-MIT" src="https://img.shields.io/badge/licence-FSL--1.1--MIT-blue.svg" /></a>
-  <img alt="1,288 tests passing" src="https://img.shields.io/badge/tests-1%2C288%20passing-brightgreen.svg" />
+  <img alt="1,290 tests passing" src="https://img.shields.io/badge/tests-1%2C290%20passing-brightgreen.svg" />
   <img alt="Targets: Vue 3, Svelte 5, Angular" src="https://img.shields.io/badge/targets-Vue%203%20%C2%B7%20Svelte%205%20%C2%B7%20Angular-8A2BE2.svg" />
 </p>
 
@@ -232,16 +232,16 @@ Each cell is clean / partial / unsupported.
 
 | | Vue 3 | Svelte 5 | Angular |
 |---|---|---|---|
-| The maintainers' own library, 380 files | 253 / 85 / 42 | 263 / 81 / 36 | 244 / 78 / 58 |
-| shadcn/ui, 61 components, unchanged | 42 / 4 / 15 | 26 / 14 / 21 | 19 / 6 / 36 |
+| The maintainers' own library, 380 files | 258 / 85 / 37 | 265 / 81 / 34 | 245 / 79 / 56 |
+| shadcn/ui, 61 components, unchanged | 42 / 4 / 15 | 29 / 14 / 18 | 20 / 6 / 35 |
 | Magic UI, 81 components, unchanged | 45 / 23 / 13 | 44 / 20 / 17 | 43 / 16 / 22 |
 
 | | Vue 3 | Svelte 5 | Angular |
 |---|---|---|---|
-| Benchmark: of 41 product components, the same as React in every state and step | 41 | 37, and 4 with a noted difference | 37, and 4 with a noted difference |
+| Benchmark: of 41 product components, the same as React in every state and step | 40, and 1 with a noted difference | 39, and 2 with a noted difference | 39, and 2 with a noted difference |
 | Unmount sweep: of 55 components, those that leave nothing running that React does not | 55 | 55 | 55 |
 
-How to read this: the first row is the best case, because the compiler was built against that code. The two outside libraries show what to expect on code written by other people. These counts were measured on 0.1 and have not been measured again for 0.2 or 0.3. The test suite, 1,288 tests, passes on 0.3.1. Full tables and method: [Measured results](docs/measured-results.md).
+How to read this: the first row is the best case, because the compiler was built against that code. The two outside libraries show what to expect on code written by other people. The three library rows and the benchmark were measured again on 6 December 2026: the library sweep on 0.3.4, the outside libraries and the benchmark on 0.3.3. The unmount sweep is from 0.1 (4 December) and has not been run again. The test suite, 1,290 tests, passes on 0.3.4. Full tables and method: [Measured results](docs/measured-results.md).
 
 Run `batch` on your own components to get your own number.
 
