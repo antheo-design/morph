@@ -127,7 +127,7 @@ export async function runRepair(file: string, options: RepairOptions): Promise<R
   const entry = resolve(file);
   const iterations = Math.max(0, Math.min(options.maxIterations ?? MAX_REPAIR_ITERATIONS, MAX_REPAIR_ITERATIONS));
   const { target } = options;
-  if (!options.writer && !options.provider) throw new MorphError('ai-provider', 'Assisted mode needs a provider (anthropic, openai, ollama, gemini, openrouter, claude-cli, codex-cli, gemini-cli) or a writer.');
+  if (!options.writer && !options.provider) throw new MorphError('ai-provider', 'Assisted mode needs a provider (anthropic, openai, ollama, gemini, openrouter, xai, claude-cli, codex-cli, gemini-cli) or a writer.');
   const project = makeProject(entry, options);
   const compileOptions: CompileOptions = { ...(options.root ? { root: options.root } : {}), ...(options.aliases ? { aliases: options.aliases } : {}), ...(options.signal ? { signal: options.signal } : {}), ...(options.typecheck === false ? { typecheck: false } : {}), ...(options.fonts ? { fonts: options.fonts } : {}) };
   const compiled = await compileFile(entry, { ...compileOptions, targets: [target] });

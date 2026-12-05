@@ -16,6 +16,7 @@ import { PACKAGE_ROOT } from '../helpers.js';
 
 const GEMINI_KEY = 'AIzaSyTESTKEY0123456789abcdefghijklmn';
 const OR_KEY = 'sk-or-v1-TESTKEY0123456789abcdefghijklmnop';
+const XAI_KEY = 'xai-TESTKEY0123456789abcdefghijklmnop';
 const STANDIN = join(PACKAGE_ROOT, 'tests', 'fixtures', 'cli-standin', 'standin.mjs');
 const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'cli.js');
 
@@ -48,7 +49,7 @@ const rejects = async (p: Promise<unknown>, code: string, pattern?: RegExp): Pro
 };
 
 test('every provider name is known; the new ones are listed', () => {
-  for (const name of ['gemini', 'openrouter', 'claude-cli', 'codex-cli', 'gemini-cli']) assert.equal(providerName(name), name);
+  for (const name of ['gemini', 'openrouter', 'xai', 'claude-cli', 'codex-cli', 'gemini-cli']) assert.equal(providerName(name), name);
   assert.ok(PROVIDERS.includes('anthropic'));
   assert.throws(() => providerName('claude'), (e: Error) => e instanceof MorphError && /claude-cli, codex-cli, gemini-cli/.test(e.message));
 });
@@ -84,6 +85,41 @@ test('gemini: a blocked prompt, a safety stop, thought-only text, an HTTP error 
     if (saved !== undefined) process.env['GEMINI_API_KEY'] = saved;
   }
   await rejects(complete({ provider: 'gemini', apiKey: GEMINI_KEY, model: '../x?key=1', fetchImpl: mockFetch({}).fetch }, 's', 'u'), 'ai-no-model');
+});
+
+test('xai: Grok chat completions with a Bearer header, grok-4.7 by default; no text is an error; the key is redacted', async () => {
+  const ok = mockFetch({ choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'G', reasoning_content: 'thinking, not the answer' } }] });
+  assert.equal(await complete({ provider: 'xai', apiKey: XAI_KEY, fetchImpl: ok.fetch }, 'S', 'U'), 'G');
+  const call = ok.calls[0];
+  assert.ok(call);
+  assert.equal(call.url, 'https://api.x.ai/v1/chat/completions');
+  assert.equal(call.url.includes(XAI_KEY), false);
+  assert.equal(call.headers['authorization'], `Bearer ${XAI_KEY}`);
+  const body = JSON.parse(call.body) as { model: string; max_completion_tokens: number; max_tokens?: number; messages: { role: string; content: string }[] };
+  assert.equal(body.model, 'grok-4.7');
+  // the endpoint's current name for the limit; max_tokens is deprecated there
+  assert.equal(body.max_completion_tokens, 16000);
+  assert.equal('max_tokens' in body, false);
+  assert.deepEqual(body.messages, [{ role: 'system', content: 'S' }, { role: 'user', content: 'U' }]);
+  // a model named by the caller is sent as given
+  const named = mockFetch({ choices: [{ finish_reason: 'stop', message: { content: 'ok' } }] });
+  await complete({ provider: 'xai', apiKey: XAI_KEY, model: 'grok-4.6', fetchImpl: named.fetch }, 's', 'u');
+  assert.equal((JSON.parse(named.calls[0]?.body ?? '{}') as { model: string }).model, 'grok-4.6');
+  // never an empty answer: no choice, and a reply cut before any text
+  await rejects(complete({ provider: 'xai', apiKey: XAI_KEY, fetchImpl: mockFetch({ choices: [] }).fetch }, 's', 'u'), 'ai-response', /no choice/);
+  await rejects(complete({ provider: 'xai', apiKey: XAI_KEY, fetchImpl: mockFetch({ choices: [{ finish_reason: 'length', message: { content: null, reasoning_content: 'long thought' } }] }).fetch }, 's', 'u'), 'ai-response', /no text \(finish_reason length\)/);
+  // an HTTP error carries the status, never the key (the key's own shape is redacted too)
+  const e = await rejects(complete({ provider: 'xai', apiKey: XAI_KEY, fetchImpl: mockFetch(`bad key ${XAI_KEY}`, 400).fetch }, 's', 'u'), 'ai-http', /xai returned 400/);
+  assert.equal(e.message.includes(XAI_KEY), false);
+  assert.equal(redact('key xai-ABCDEFGHIJKLMNOPQRSTUVWX'), 'key [redacted]');
+  // no key: says which variable to set
+  const saved = process.env['XAI_API_KEY'];
+  delete process.env['XAI_API_KEY'];
+  try {
+    await rejects(complete({ provider: 'xai', fetchImpl: mockFetch({}).fetch }, 's', 'u'), 'ai-no-key', /XAI_API_KEY/);
+  } finally {
+    if (saved !== undefined) process.env['XAI_API_KEY'] = saved;
+  }
 });
 
 test('openrouter: chat completions with a Bearer header; a 200 that carries an error is an error (redacted)', async () => {
@@ -128,12 +164,13 @@ test('every provider key from the environment is redacted from errors, for every
     OPENAI_API_KEY: 'proj_ENVKEY0123456789abcdefghijklmn',
     GEMINI_API_KEY: 'AIzaSyENVKEY0123456789abcdefghijklmnop',
     OPENROUTER_API_KEY: 'orkey_ENVKEY0123456789abcdefghijklmnop',
+    XAI_API_KEY: 'grokkey_ENVKEY0123456789abcdefghijklmn',
   };
   const saved = Object.fromEntries(Object.keys(keys).map((k) => [k, process.env[k]]));
   Object.assign(process.env, keys);
   try {
     const every = Object.values(keys).join(' ');
-    for (const provider of ['anthropic', 'openai', 'gemini', 'openrouter'] as const) {
+    for (const provider of ['anthropic', 'openai', 'gemini', 'openrouter', 'xai'] as const) {
       const e = await rejects(complete({ provider, model: 'm', fetchImpl: mockFetch(`echo: ${every}`, 401).fetch }, 's', 'u'), 'ai-http');
       for (const key of Object.values(keys)) assert.equal(e.message.includes(key), false, `${provider}: ${e.message}`);
     }

@@ -4,7 +4,7 @@ import { CLI_PROVIDERS, completeCli, isCliProvider, type CliExecutable, type Cli
 
 export type { CliExecutable, CliProviderName } from './cli-provider.js';
 /** Providers reached over HTTPS with an API key (ollama: a local server, no key). */
-export const HTTP_PROVIDERS = ['anthropic', 'openai', 'ollama', 'gemini', 'openrouter'] as const;
+export const HTTP_PROVIDERS = ['anthropic', 'openai', 'ollama', 'gemini', 'openrouter', 'xai'] as const;
 export type HttpProviderName = (typeof HTTP_PROVIDERS)[number];
 /** every provider: the HTTPS ones, then the user's own installed official CLIs (personal local use) */
 export const PROVIDERS = [...HTTP_PROVIDERS, ...CLI_PROVIDERS] as const;
@@ -20,12 +20,12 @@ export function providerName(value: string): ProviderName {
 export interface ProviderOptions {
   provider: ProviderName;
   /**
-   * default: claude-opus-5-5 for anthropic, gemini-4-hydrogen for gemini, the CLI's own default for a CLI provider;
-   * required for openai, ollama and openrouter
+   * default: claude-opus-5-5 for anthropic, gemini-4-hydrogen for gemini, grok-4.7 for xai, the CLI's own default for a
+   * CLI provider; required for openai, ollama and openrouter
    */
   model?: string;
   /**
-   * default: ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY / OPENROUTER_API_KEY from the environment; ollama and
+   * default: ANTHROPIC_API_KEY / OPENAI_API_KEY / GEMINI_API_KEY / OPENROUTER_API_KEY / XAI_API_KEY from the environment; ollama and
    * the CLI providers need none (a CLI uses its own sign-in, which morph never reads)
    */
   apiKey?: string;
@@ -38,7 +38,7 @@ export interface ProviderOptions {
   timeoutMs?: number;
 }
 
-const ENV_KEYS: Record<HttpProviderName, string | null> = { anthropic: 'ANTHROPIC_API_KEY', openai: 'OPENAI_API_KEY', ollama: null, gemini: 'GEMINI_API_KEY', openrouter: 'OPENROUTER_API_KEY' };
+const ENV_KEYS: Record<HttpProviderName, string | null> = { anthropic: 'ANTHROPIC_API_KEY', openai: 'OPENAI_API_KEY', ollama: null, gemini: 'GEMINI_API_KEY', openrouter: 'OPENROUTER_API_KEY', xai: 'XAI_API_KEY' };
 
 /** every API key in the environment that a provider reads, redacted from anything morph prints. */
 export function envSecrets(): (string | undefined)[] {
@@ -52,6 +52,8 @@ export function redact(text: string, secrets: (string | undefined)[] = []): stri
   return out
     .replace(/sk-ant-[A-Za-z0-9_-]{8,}/g, '[redacted]')
     .replace(/sk-[A-Za-z0-9_-]{16,}/g, '[redacted]')
+    // xAI API keys
+    .replace(/xai-[A-Za-z0-9_-]{16,}/g, '[redacted]')
     // Google API keys (Gemini) and their header
     .replace(/AIza[A-Za-z0-9_-]{20,}/g, '[redacted]')
     .replace(/(Bearer|x-api-key[":\s]+|x-goog-api-key[":\s]+)\s*[A-Za-z0-9._-]{12,}/gi, '$1 [redacted]');
@@ -78,7 +80,7 @@ export async function complete(opts: ProviderOptions, system: string, user: stri
   const doFetch = opts.fetchImpl ?? fetch;
   const key = keyFor(provider, opts);
   if (provider !== 'ollama' && !key) throw new MorphError('ai-no-key', `No API key for ${provider}: set ${ENV_KEYS[provider] ?? 'apiKey'}.`);
-  if (provider !== 'anthropic' && provider !== 'gemini' && !opts.model) throw new MorphError('ai-no-model', `--model is required for ${provider}.`);
+  if (provider !== 'anthropic' && provider !== 'gemini' && provider !== 'xai' && !opts.model) throw new MorphError('ai-no-model', `--model is required for ${provider}.`);
   const signal = AbortSignal.timeout(opts.timeoutMs ?? 120_000);
   let url: string;
   let init: RequestInit;
@@ -111,6 +113,15 @@ export async function complete(opts: ProviderOptions, system: string, user: stri
       headers: { 'content-type': 'application/json', authorization: `Bearer ${key ?? ''}`, 'X-OpenRouter-Title': 'antheo-morph' },
       body: JSON.stringify({ model: opts.model, max_tokens: 16000, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }),
     };
+  } else if (provider === 'xai') {
+    // xAI (Grok) chat completions, the OpenAI-compatible endpoint; Bearer key in the header; the system prompt is a message
+    url = `${opts.baseUrl ?? 'https://api.x.ai'}/v1/chat/completions`;
+    init = {
+      method: 'POST',
+      signal,
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${key ?? ''}` },
+      body: JSON.stringify({ model: opts.model ?? 'grok-4.7', max_completion_tokens: 16000, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }),
+    };
   } else if (opts.provider === 'openai') {
     url = `${opts.baseUrl ?? 'https://api.openai.com'}/v1/chat/completions`;
     init = { method: 'POST', signal, headers: { 'content-type': 'application/json', authorization: `Bearer ${key ?? ''}` }, body: JSON.stringify({ model: opts.model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }) };
@@ -139,6 +150,7 @@ export async function complete(opts: ProviderOptions, system: string, user: stri
   }
   if (provider === 'gemini') return geminiText(body);
   if (provider === 'openrouter') return openRouterText(body, key);
+  if (provider === 'xai') return xaiText(body);
   if (opts.provider === 'openai') return (body as { choices?: { message?: { content?: string } }[] }).choices?.[0]?.message?.content ?? '';
   return (body as { message?: { content?: string } }).message?.content ?? '';
 }
@@ -176,4 +188,18 @@ function openRouterText(body: unknown, key: string | undefined): string {
   if (choice.finish_reason === 'error') throw new MorphError('ai-response', 'openrouter: the model stopped with an error.');
   if (choice.finish_reason === 'content_filter' && !choice.message?.content) throw new MorphError('ai-refusal', 'openrouter: the reply was filtered.');
   return choice.message?.content ?? '';
+}
+
+/**
+ * the text of an xAI chat completion (`choices[0].message.content`; `reasoning_content` is not the answer and is left
+ * out). No choice, or a choice with no text (a reply cut at the token limit, `finish_reason: "length"`), is a MorphError
+ * naming the reason, never an empty answer.
+ */
+function xaiText(body: unknown): string {
+  const b = body as { choices?: { finish_reason?: string | null; message?: { content?: string | null } }[] };
+  const choice = b.choices?.[0];
+  if (!choice) throw new MorphError('ai-response', 'xai returned no choice.');
+  const text = choice.message?.content ?? '';
+  if (!text) throw new MorphError('ai-response', `xai returned no text${choice.finish_reason ? ` (finish_reason ${choice.finish_reason})` : ''}.`);
+  return text;
 }

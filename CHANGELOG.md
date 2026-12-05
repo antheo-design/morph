@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.3 (6 December 2026)
+
+- **New provider: `xai` (Grok).** `--ai --provider xai` asks a Grok model through xAI's API (`https://api.x.ai/v1/chat/completions`), with the key from `XAI_API_KEY` and `grok-4.7` unless you name a model. Like every provider, its file is kept only if it passes all four checks. A reply with no text is an error, never an empty answer, and the key is redacted from every message. Tested with a stand-in for the API, not against the real service.
+
 ## 0.3.2 (5 December 2026)
 
 - **Licence.** From this version morph is under the Functional Source License, FSL-1.1-MIT: free to use, change and share for anything but a competing commercial product or service, and each version becomes MIT-licensed two years after its release. Versions 0.3.1 and earlier were released under MIT and stay under it.

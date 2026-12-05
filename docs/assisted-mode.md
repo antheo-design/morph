@@ -32,6 +32,7 @@ Assisted mode (`--ai --provider <name> [--model id]`, or `provider` in `repair()
 | `ollama` | your own server, `http://127.0.0.1:11434/api/chat` by default | none | none: `--model` is required |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent` (Google AI Studio) | `GEMINI_API_KEY`, sent in the `x-goog-api-key` header | `gemini-4-hydrogen` |
 | `openrouter` | `https://openrouter.ai/api/v1/chat/completions` | `OPENROUTER_API_KEY`, sent as `Authorization: Bearer` | none: `--model` is required (`provider/model`) |
+| `xai` | `https://api.x.ai/v1/chat/completions` (Grok) | `XAI_API_KEY`, sent as `Authorization: Bearer` | `grok-4.7` |
 | `claude-cli` | your installed Claude Code: `claude -p` | none (its own sign-in) | the CLI's own |
 | `codex-cli` | your installed Codex CLI: `codex exec -` | none (its own sign-in) | the CLI's own |
 | `gemini-cli` | your installed Gemini CLI: `gemini -p` | none (its own sign-in) | the CLI's own |
@@ -46,7 +47,7 @@ morph never reads, locates, copies or logs a CLI's login, token or credential fi
 - **Google** (Gemini CLI's terms and privacy page, last updated 10 April 2026): using Gemini CLI's Google sign-in through third-party software is called a violation that can lead to suspension of the account. Whether running the unmodified `gemini` program from another program counts was **not confirmed**. Gemini CLI's pages also say that on 18 June 2026 unpaid and Google One accounts were moved from Gemini CLI to Antigravity CLI (`agy`), and that Gemini CLI now serves Gemini Code Assist Standard and Enterprise. `gemini-cli` runs `gemini` only, not `agy`.
 - **OpenAI** (Codex docs): nothing explicit was found about driving `codex` from another program with a ChatGPT sign-in; the docs recommend API keys for automation.
 
-For CI, hosted servers and anything other than your own local use, use an API key provider (`anthropic`, `openai`, `gemini`, `openrouter`) or `ollama`.
+For CI, hosted servers and anything other than your own local use, use an API key provider (`anthropic`, `openai`, `gemini`, `openrouter`, `xai`) or `ollama`.
 
 Tested without any real provider, CLI or outside host (`tests/unit/provider.test.ts`): the HTTPS providers against a stand-in `fetch`, the CLI providers against a stand-in program the test starts in place of the vendor's. No provider has been run against its real service in these tests.
 

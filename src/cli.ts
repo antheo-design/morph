@@ -77,8 +77,8 @@ Options:
                       compiler, the strict type check, the browser harness against the React original (99% in every
                       state and step) and the unmount check. It then gets status assisted and a warning; otherwise the
                       compiler's output is kept unchanged and each attempt names the gate that rejected it.
-  --provider name     --ai: anthropic, openai, ollama, gemini, openrouter (API keys from ANTHROPIC_API_KEY, OPENAI_API_KEY,
-                      GEMINI_API_KEY, OPENROUTER_API_KEY; ollama needs none), or claude-cli, codex-cli, gemini-cli: your
+  --provider name     --ai: anthropic, openai, ollama, gemini, openrouter, xai (API keys from ANTHROPIC_API_KEY,
+                      OPENAI_API_KEY, GEMINI_API_KEY, OPENROUTER_API_KEY, XAI_API_KEY; ollama needs none), or claude-cli, codex-cli, gemini-cli: your
                       own installed official CLI, run as a separate program for personal local use (it uses its own
                       sign-in, which morph never reads; each vendor's terms apply; use API keys in CI and on servers)
 

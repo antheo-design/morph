@@ -12,6 +12,11 @@
   <img alt="Targets: Vue 3, Svelte 5, Angular" src="https://img.shields.io/badge/targets-Vue%203%20%C2%B7%20Svelte%205%20%C2%B7%20Angular-8A2BE2.svg" />
 </p>
 
+<p align="center">
+  <img src="assets/playground.gif" alt="A shadcn/ui checkbox and a Magic UI marquee are loaded from their registries and converted to Vue 3, Svelte 5 and Angular" width="900" />
+</p>
+<p align="center"><sub>The compiler running in a browser: a shadcn/ui checkbox and a Magic UI marquee, loaded from their own registries, converted to Vue 3, Svelte 5 and Angular. The command line does the same and also checks the result against React.</sub></p>
+
 ## Overview
 
 `@antheo/morph` is a compiler. You give it the React component you already have (function components, TypeScript, Tailwind, Framer Motion, Radix, shadcn/ui) and it writes the same component in Vue 3, Svelte 5 and Angular, using each framework's own features. There is no new authoring format to learn, and the output needs no runtime package from this project.
@@ -213,7 +218,7 @@ You do not need an API key to use a model with morph. The agent already in your 
 2. The agent writes a candidate file.
 3. `gate --auto-steps --unmount` runs the four checks and names the failing check, line and score.
 
-[`SKILL.md`](SKILL.md) teaches that loop to any agent, and `antheo-morph mcp` exposes it as three tools. For CI there are key-based providers (Anthropic, OpenAI, Gemini, OpenRouter, local Ollama) and providers that run your own installed `claude`, `codex` or `gemini` command line. morph never reads a sign-in token. Details: [Gate, SKILL.md and the MCP server](docs/gate.md), [Assisted mode and providers](docs/assisted-mode.md).
+[`SKILL.md`](SKILL.md) teaches that loop to any agent, and `antheo-morph mcp` exposes it as three tools. For CI there are key-based providers (Anthropic, OpenAI, Gemini, xAI Grok, OpenRouter, local Ollama) and providers that run your own installed `claude`, `codex` or `gemini` command line. morph never reads a sign-in token. Details: [Gate, SKILL.md and the MCP server](docs/gate.md), [Assisted mode and providers](docs/assisted-mode.md).
 
 ## Registries
 
