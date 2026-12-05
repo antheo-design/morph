@@ -36,6 +36,9 @@
   "engines": {
     "node": ">=20"
   },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "node scripts/clean-test-build.mjs && tsc -p tsconfig.test.json && node scripts/run-tests.mjs",

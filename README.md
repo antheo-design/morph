@@ -224,12 +224,13 @@ Run `batch` on your own components to get your own number.
 
 ## Known limits
 
-- React-only libraries other than Radix (cmdk, vaul, react-hook-form, recharts and similar) are refused. So are Redux, zustand, styled-components and Next.js app APIs, unless Extract-UI mode can slice them out.
-- Class components and `async` server components are refused.
-- Angular covers fewer Radix packages than Vue and Svelte, and cannot convert `asChild`.
+- React-only libraries other than Radix (cmdk, vaul, react-hook-form, recharts and similar) are refused as conversions. [Bridge mode](docs/bridge-mode.md) can mount the React original inside the target instead.
+- Redux, jotai, styled-components and Emotion are refused. Next.js app APIs (the router, route and search params, server actions) and zustand stores are refused by default, and since 0.2 [Extract-UI mode](docs/extract-ui.md) can slice them out.
+- Class components are refused. An `async` server component is refused by default; since 0.2 Extract-UI mode can turn the data it awaits into a prop.
+- Angular covers fewer Radix packages than Vue and Svelte: the six mapped to radix-ng, plus slider and alert-dialog, which morph writes itself since 0.2. It cannot convert `asChild`.
 - React Native output is experimental and is not verified in a browser.
-- A passing `verify` means the component matched React in the states and steps that were run, not in every situation.
-- No provider, vendor command line, outside registry or MCP client has been run against the real service yet; the tests use stand-ins.
+- A passing `verify` means the component matched React in the states and steps that were run, not in every situation. Since 0.2, `--auto-steps` finds and runs the interactions a click, a key or typing reaches; a state behind a drag or a timer still needs a steps file.
+- The providers, the vendor command lines, `add` from an outside registry and the MCP server are new in 0.3 and have been tested with stand-ins only. None has been run against the real service yet.
 
 The full list: [Known limits](docs/known-limits.md).
 
