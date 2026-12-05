@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.2 (5 December 2026)
+
+- **Licence.** From this version morph is under the Functional Source License, FSL-1.1-MIT: free to use, change and share for anything but a competing commercial product or service, and each version becomes MIT-licensed two years after its release. Versions 0.3.1 and earlier were released under MIT and stay under it.
+- **What morph writes stays yours.** `LICENSE-OUTPUT.md` says the files morph generates into your project, helper files included, are not restricted by that licence.
+- No change to the compiler: the code is that of 0.3.1.
+
 ## 0.3.1 (5 December 2026)
 
 - **Fixed: a first `batch` on a Node version Angular does not accept.** npm leaves the optional Angular packages out there without an error, and `batch` then counted every file as `unsupported` on Angular, with `validation-failed`, and reported no file clean on all targets. That read as "morph could not convert my components" when Vue and Svelte were clean. A `batch` or `publish` that names no target now leaves Angular out when its packages are not installed and says so in one line. A run that names the target runs it as before and says what to install.

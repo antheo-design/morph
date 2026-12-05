@@ -75,7 +75,7 @@ A gated package keeps its map (checked against the type declarations by the map 
 
 `tests/visual/radix.test.ts` requires, for each cell, no error-level diagnostic, zero type errors, a pixel match at threshold 0.1 with a 99 percent pass bar in idle and after each scripted step, and a clean unmount leak check.
 
-**Tests.** 1,282 tests: unit, integration, visual (React against each target in a headless browser) and security. All pass on the 0.3.0 tree (5 December 2026, in the maintainers' monorepo, where the tests that read the maintainers' own components also run). A standalone clone of the public repository runs 1,223 of them; the other 59 read the maintainers' own components and are left out there.
+**Tests.** 1,288 tests: unit, integration, visual (React against each target in a headless browser) and security. On the 0.3.1 tree (5 December 2026, in the maintainers' monorepo) 1,287 passed in one run; the other one stopped because the machine could not open a local port, and passed when its file was run again. A standalone clone of the public repository runs fewer: about 60 of the tests read the maintainers' own components and are left out there.
 
 **When these were measured.** The corpus, shadcn/ui, Magic UI and benchmark counts on this page were measured on 0.1 and have not been measured again for 0.2 or 0.3. The test count is from 0.3.
 

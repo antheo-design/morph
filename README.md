@@ -7,8 +7,8 @@
 
 <p align="center">
   <a href="https://www.npmjs.com/package/@antheo/morph"><img alt="npm version" src="https://img.shields.io/npm/v/@antheo/morph.svg" /></a>
-  <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-blue.svg" /></a>
-  <img alt="1,282 tests passing" src="https://img.shields.io/badge/tests-1%2C282%20passing-brightgreen.svg" />
+  <a href="#licence"><img alt="Licence: FSL-1.1-MIT" src="https://img.shields.io/badge/licence-FSL--1.1--MIT-blue.svg" /></a>
+  <img alt="1,288 tests passing" src="https://img.shields.io/badge/tests-1%2C288%20passing-brightgreen.svg" />
   <img alt="Targets: Vue 3, Svelte 5, Angular" src="https://img.shields.io/badge/targets-Vue%203%20%C2%B7%20Svelte%205%20%C2%B7%20Angular-8A2BE2.svg" />
 </p>
 
@@ -21,6 +21,14 @@ What sets it apart is that it does not guess:
 - **Exact, or refused.** A file that converts is `clean`. A file with a known difference from React is `partial`, and every difference is a located warning. A file that has no faithful form is `unsupported`, with the exact line. Nothing is emitted as if it worked.
 - **Checked by the real tools.** Every output file goes through the target's own compiler (`@vue/compiler-sfc`, `svelte/compiler`, Angular's `ngc`) and a strict type check.
 - **Proven in a browser.** `verify` renders the React original and the converted component side by side in a sandboxed headless Chromium and compares them pixel by pixel: at rest, on hover, while pressed and through scripted interactions. The pass bar is 99 percent. It also checks that nothing is left running after unmount.
+
+## Why morph
+
+- **One design system, several frameworks.** Write and maintain the components once, in React, and ship the same components to teams on Vue, Svelte and Angular.
+- **Components you want but cannot use.** shadcn/ui, Magic UI and most animated component libraries are React only. `add` brings one of their components into a Vue, Svelte or Angular project with one command.
+- **Moving off React, a piece at a time.** Convert a component, see exactly where it differs, and keep the React original mounted through bridge mode where no conversion exists yet.
+
+Why not ask an AI to rewrite the component? You can, and morph helps you do it. The trouble with an AI rewrite is that it looks right and nobody checks it. morph is the checking: its own output and any file a model writes go through the same four checks, and a file that fails is refused with the line and the score.
 
 ## Example
 
@@ -132,6 +140,9 @@ npx antheo-morph verify src/components/Button.tsx --auto-steps
 
 # convert a whole folder and get your own numbers
 npx antheo-morph batch src/components --out morph-out --report report.json
+
+# bring a shadcn/ui component into this Vue, Svelte or Angular project (0.3.1 and later)
+npx antheo-morph add https://ui.shadcn.com/r/styles/new-york-v4/checkbox.json
 ```
 
 Two things to know:
@@ -225,7 +236,7 @@ Each cell is clean / partial / unsupported.
 | Benchmark: of 41 product components, the same as React in every state and step | 41 | 37, and 4 with a noted difference | 37, and 4 with a noted difference |
 | Unmount sweep: of 55 components, those that leave nothing running that React does not | 55 | 55 | 55 |
 
-How to read this: the first row is the best case, because the compiler was built against that code. The two outside libraries show what to expect on code written by other people. These counts were measured on 0.1 and have not been measured again for 0.2 or 0.3. The test suite, 1,282 tests, passes on 0.3. Full tables and method: [Measured results](docs/measured-results.md).
+How to read this: the first row is the best case, because the compiler was built against that code. The two outside libraries show what to expect on code written by other people. These counts were measured on 0.1 and have not been measured again for 0.2 or 0.3. The test suite, 1,288 tests, passes on 0.3.1. Full tables and method: [Measured results](docs/measured-results.md).
 
 Run `batch` on your own components to get your own number.
 
@@ -254,7 +265,7 @@ The full list: [Known limits](docs/known-limits.md).
 | [Registries](docs/registry.md) | `add` and `publish` |
 | [Measured results](docs/measured-results.md), [Known limits](docs/known-limits.md) | what was measured, and what does not work |
 | [Development](docs/development.md) | building, testing, optional dependencies |
-| [Changelog](CHANGELOG.md) | 0.1, 0.2 and 0.3 |
+| [Changelog](CHANGELOG.md) | every release since 0.1 |
 
 ## Contributing
 
@@ -262,6 +273,14 @@ Issues and pull requests are welcome. Before a pull request, run `npm run build`
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE).
+[FSL-1.1-MIT](LICENSE), the Functional Source License, from version 0.3.2. In plain words:
+
+- **Free to use.** Use morph, change it and share it for anything that is not a competing use: your own projects, your company's products, client work, teaching and research.
+- **Not for resale.** You may not offer morph, or something that does substantially the same job, to others as a commercial product or service.
+- **Keep the notice.** Any copy you pass on keeps the copyright notice and the licence.
+- **It opens up with time.** Each version becomes MIT-licensed two years after its release.
+- **What morph writes is yours.** The licence covers morph itself. The Vue, Svelte and Angular files it writes into your project, helper files included, are yours to ship and sell as part of your work: see [LICENSE-OUTPUT.md](LICENSE-OUTPUT.md).
+
+Versions 0.3.1 and earlier were released under the MIT licence and stay under it. This summary is not the licence; the [LICENSE](LICENSE) file is.
 
 The direct dependencies are under MIT, Apache-2.0, ISC or 0BSD licences. One test fixture, `tests/fixtures/fonts/local/Geist-Regular.ttf`, is a third-party font under the SIL Open Font License 1.1 (see the notice beside it). It is used only by tests and is not part of the published package.
