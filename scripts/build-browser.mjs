@@ -171,7 +171,9 @@ writeFileSync(
   `// Written by packages/morph/scripts/build-browser.mjs: do not edit. Rebuild with \`node packages/morph/scripts/build-browser.mjs\`.\n` +
     `export const MORPH_WORKER = { url: '/morph/${name}', bytes: ${code.length}, gzip: ${gzip} } as const;\n` +
     `/** The type checker script extract-UI loads into the worker, on demand. */\n` +
-    `export const MORPH_TYPES = { url: '/morph/${typesName}', bytes: ${typesCode.length}, gzip: ${typesGzip} } as const;\n`,
+    `export const MORPH_TYPES = { url: '/morph/${typesName}', bytes: ${typesCode.length}, gzip: ${typesGzip} } as const;\n` +
+    `/** The version of @antheo/morph the worker was built from (package.json), shown on the page. */\n` +
+    `export const MORPH_VERSION = '${JSON.parse(readFileSync(join(morph, 'package.json'), 'utf8')).version}';\n`,
 );
 
 // what is biggest, so the cost stays visible
