@@ -141,7 +141,7 @@ npx antheo-morph verify src/components/Button.tsx --auto-steps
 # convert a whole folder and get your own numbers
 npx antheo-morph batch src/components --out morph-out --report report.json
 
-# bring a shadcn/ui component into this Vue, Svelte or Angular project (0.3.1 and later)
+# bring a shadcn/ui component into this Vue, Svelte or Angular project (0.3.2 and later)
 npx antheo-morph add https://ui.shadcn.com/r/styles/new-york-v4/checkbox.json
 ```
 

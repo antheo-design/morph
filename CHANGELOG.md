@@ -8,6 +8,8 @@
 
 ## 0.3.1 (5 December 2026)
 
+Not released on npm on its own: its changes went out in 0.3.2.
+
 - **Fixed: a first `batch` on a Node version Angular does not accept.** npm leaves the optional Angular packages out there without an error, and `batch` then counted every file as `unsupported` on Angular, with `validation-failed`, and reported no file clean on all targets. That read as "morph could not convert my components" when Vue and Svelte were clean. A `batch` or `publish` that names no target now leaves Angular out when its packages are not installed and says so in one line. A run that names the target runs it as before and says what to install.
 - **Fixed: components exported at the bottom of a file (`export { Button }`, `export default Button`, `export { Panel as Card }`).** The lowerer now backfills `exported` and `isDefault` onto pending components and hooks before analysis. Previously a registry item that exports this way, as the official `ui.shadcn.com` items do (`button.json`, `switch.json`), reported `exported: false` and failed `antheo-morph add` with "has no component file to convert" (and affected `--bridge`, `--ai`, and default export selection in `verify`). The live runs are listed at the end of this entry.
 - **Fixed: unquoted `--target vue,svelte,angular` on Windows PowerShell.** Comma-separated flag lists (`--target`, `--states`) now split on commas or whitespace so PowerShell's array-to-space expansion no longer fails with `Unknown value "vue svelte angular"`.
