@@ -85,7 +85,7 @@ const isItemType = (v: unknown): v is ItemType => typeof v === 'string' && (ITEM
 export function parseRegistryItem(json: string, where: string): RegistryItem {
   let raw: unknown;
   try {
-    raw = JSON.parse(json);
+    raw = JSON.parse(json.replace(/^\uFEFF/, ''));
   } catch (error) {
     throw new MorphError('registry-json', `${where} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
   }

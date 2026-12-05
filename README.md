@@ -237,7 +237,7 @@ Run `batch` on your own components to get your own number.
 - Angular covers fewer Radix packages than Vue and Svelte: the six mapped to radix-ng, plus slider and alert-dialog, which morph writes itself since 0.2. It cannot convert `asChild`.
 - React Native output is experimental and is not verified in a browser.
 - A passing `verify` means the component matched React in the states and steps that were run, not in every situation. Since 0.2, `--auto-steps` finds and runs the interactions a click, a key or typing reaches; a state behind a drag or a timer still needs a steps file.
-- The providers, the vendor command lines, `add` from an outside registry and the MCP server are new in 0.3 and have been tested with stand-ins only. None has been run against the real service yet.
+- The providers, the vendor command lines and the MCP server are new in 0.3 and have been tested with stand-ins only. None has been run against the real service yet. `add` has been run against the real registries: on 0.3.1, three items from `ui.shadcn.com` and `magicui.design` into a Vue project (two clean, one partial with located warnings).
 
 The full list: [Known limits](docs/known-limits.md).
 

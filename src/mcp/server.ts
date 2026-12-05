@@ -44,7 +44,7 @@ function packageVersion(): string {
     if (existsSync(file)) {
       let pkg: unknown = null;
       try {
-        pkg = JSON.parse(readFileSync(file, 'utf8'));
+        pkg = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
       } catch (error) {
         process.stderr.write(`antheo-morph mcp: ${file} could not be read (${errorMessage(error)})\n`);
       }
@@ -222,7 +222,7 @@ function readStepsInside(root: string, p: string): VerifyStep[] {
   if (statSync(full).size > MAX_STEPS_BYTES) throw new MorphError('input-too-large', `steps: ${p} is over ${MAX_STEPS_BYTES / 1024} KB.`);
   let parsed: unknown;
   try {
-    parsed = JSON.parse(readFileSync(full, 'utf8'));
+    parsed = JSON.parse(readFileSync(full, 'utf8').replace(/^\uFEFF/, ''));
   } catch (error) {
     throw new MorphError('steps', `steps: ${p} is not valid JSON: ${errorMessage(error)}`);
   }

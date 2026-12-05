@@ -5026,6 +5026,27 @@ export function lowerModule(code: string, ctx: LowerContext): ModuleIR {
     module.moduleBody.push(t.exportDefaultDeclaration(t.identifier(module.defaultExport)));
   }
 
+  // Backfill bottom exports (`export { Button }`, `export { Panel as Card }`, `export default Button`,
+  // `export const Chip = memo(ChipView)`) onto pending components and hooks so analyze, add, bridge and verify see them.
+  const exportedTargets = new Set<string>(module.exportedNames);
+  for (const [alias, target] of module.aliases) {
+    if (module.exportedNames.has(alias) || module.defaultExport === alias) exportedTargets.add(target);
+  }
+  for (const list of localExportLists) {
+    if (list.exportKind === 'type') continue;
+    for (const s of list.specifiers) {
+      if (t.isExportSpecifier(s) && s.exportKind !== 'type') exportedTargets.add(s.local.name);
+    }
+  }
+  for (const item of pending) {
+    if (module.defaultExport === item.name) {
+      item.exported = true;
+      item.isDefault = true;
+    } else if (exportedTargets.has(item.name)) {
+      item.exported = true;
+    }
+  }
+
   collectModuleJsx(module, pending.filter((p) => p.kind === 'component').map((p) => p.name), programScope);
   // hooks first, so components in the same file see their signatures
   const localHooks = new Map<string, HookSignature>();

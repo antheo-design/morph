@@ -60,7 +60,7 @@ interface PathsConfig {
 
 function readJsonc(file: string): unknown {
   try {
-    return JSON.parse(stripJsonc(readFileSync(file, 'utf8')));
+    return JSON.parse(stripJsonc(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')));
   } catch {
     return null;
   }
@@ -159,7 +159,7 @@ export function reactTypesMajor(root: string): number | null {
     const file = join(dir, 'node_modules', '@types', 'react', 'package.json');
     if (existsSync(file)) {
       try {
-        const pkg: unknown = JSON.parse(readFileSync(file, 'utf8'));
+        const pkg: unknown = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
         const version = pkg && typeof pkg === 'object' && 'version' in pkg ? pkg.version : undefined;
         const major = typeof version === 'string' ? Number.parseInt(version, 10) : Number.NaN;
         found = Number.isFinite(major) ? major : null;

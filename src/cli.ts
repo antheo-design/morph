@@ -119,7 +119,7 @@ function timeoutMs(value: string): number {
 function readSteps(file: string): VerifyStep[] {
   let text: string;
   try {
-    text = readFileSync(resolve(file), 'utf8');
+    text = readFileSync(resolve(file), 'utf8').replace(/^\uFEFF/, '');
   } catch (error) {
     throw new Error(`--steps: cannot read ${file}: ${errorMessage(error)}`);
   }
@@ -142,7 +142,8 @@ function readSteps(file: string): VerifyStep[] {
 
 function list(value: string | undefined, allowed: readonly string[]): string[] | undefined {
   if (!value) return undefined;
-  const parts = value.split(',').map((s) => s.trim()).filter(Boolean);
+  // Split on commas or whitespace so unquoted `--target vue,svelte,angular` works in Windows PowerShell too.
+  const parts = value.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
   for (const p of parts) if (!allowed.includes(p)) throw new Error(`Unknown value "${p}" (expected ${allowed.join(', ')})`);
   return parts;
 }
@@ -351,11 +352,15 @@ async function main(argv: string[]): Promise<number> {
     }
     const t = report.totals;
     const row = (name: string, c: { clean: number; partial: number; unsupported: number; bridged?: number; assisted?: number }) => `  ${name.padEnd(13)} clean ${String(c.clean).padStart(4)}  partial ${String(c.partial).padStart(4)}  unsupported ${String(c.unsupported).padStart(4)}${c.bridged === undefined ? '' : `  bridged ${String(c.bridged).padStart(4)}`}${c.assisted === undefined ? '' : `  assisted ${String(c.assisted).padStart(4)}`}`;
+    // a target the run left out (Angular without its optional packages) is one line that says so, not a row of zeros
+    const leftOut = new Map((report.skippedTargets ?? []).map((s) => [s.target, s.reason]));
+    const ran = TARGETS.filter((target) => !leftOut.has(target));
     const text = [
       `${t.files} files`,
-      ...TARGETS.map((target) => row(target, t.byTarget[target])),
-      row('all targets', t.allTargets),
-      `  output failing its compiler: ${TARGETS.map((target) => `${target} ${t.validationFailures[target]}`).join(', ')}`,
+      ...ran.map((target) => row(target, t.byTarget[target])),
+      row(leftOut.size ? 'all that ran' : 'all targets', t.allTargets),
+      ...[...leftOut].map(([target, reason]) => `  ${target.padEnd(13)} ${reason}`),
+      `  output failing its compiler: ${ran.map((target) => `${target} ${t.validationFailures[target]}`).join(', ')}`,
       'top causes:',
       ...report.topCauses.slice(0, 12).map((c) => `  ${String(c.files).padStart(4)} files  [${c.severity}] ${c.code}`),
     ].join('\n');

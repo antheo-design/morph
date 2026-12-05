@@ -139,7 +139,7 @@ function projectPackages(projectDir: string): Set<string> | null {
   if (!existsSync(file)) return null;
   let pkg: unknown;
   try {
-    pkg = JSON.parse(readFileSync(file, 'utf8'));
+    pkg = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
   } catch (error) {
     throw new MorphError('add-target', `${file} is not valid JSON: ${error instanceof Error ? error.message : String(error)}`);
   }

@@ -9,6 +9,7 @@ import { toPosix, writeInside } from './utils/fs-safe.js';
 import { errorMessage, MorphError } from './utils/errors.js';
 import { worst } from './pipeline.js';
 import { runRepair, type AssistOptions } from './ai/repair.js';
+import { angularLeftOutReason, missingAngularPackages } from './targets/angular/available.js';
 
 /** The longest one file may take to compile in a batch before it is stopped and reported (`compile-timeout`). */
 export const FILE_TIMEOUT = 180_000;
@@ -122,13 +123,25 @@ function count(counts: StatusCounts, status: Status): void {
 }
 
 /**
+ * The targets a batch runs. Targets the caller named are run as named: a missing install is then that target's error,
+ * with what to install. With none named, every target is run, except Angular when its optional packages are not
+ * installed: counting every file as `unsupported` there would say morph refused the components, when it never tried.
+ * The target left out is returned with the reason, and the report carries it.
+ */
+export function batchTargets(named: readonly Target[] | undefined, missingAngular: readonly string[]): { targets: Target[]; skipped: { target: Target; reason: string }[] } {
+  if (named) return { targets: [...named], skipped: [] };
+  if (!missingAngular.length) return { targets: [...TARGETS], skipped: [] };
+  return { targets: TARGETS.filter((t) => t !== 'angular'), skipped: [{ target: 'angular', reason: angularLeftOutReason(missingAngular) }] };
+}
+
+/**
  * Compiles every component file under a folder to every target, optionally writing the output, and reports an honest
  * scorecard: per file and target, clean / partial / unsupported, whether the real compilers accepted the output, and
  * the most common causes.
  */
 export async function runBatch(input: string, options: BatchOptions & { assist?: AssistOptions } = {}, onProgress?: (done: number, total: number, file: string) => void): Promise<BatchReport> {
   const files = collectFiles(input, options.include, options.exclude);
-  const targets = options.targets ?? [...TARGETS];
+  const { targets, skipped } = batchTargets(options.targets, options.targets ? [] : missingAngularPackages());
   const root = resolve(options.root ?? findProjectRoot(files[0] ?? join(resolve(input), 'x.tsx')));
   const entries: BatchEntry[] = [];
   const byTarget = Object.fromEntries(TARGETS.map((t) => [t, emptyCounts(options.bridge, options.assist !== undefined)])) as Record<Target, StatusCounts>;
@@ -198,6 +211,7 @@ export async function runBatch(input: string, options: BatchOptions & { assist?:
     totals: { files: files.length, byTarget, allTargets, validationFailures },
     topCauses,
     entries,
+    ...(skipped.length ? { skippedTargets: skipped } : {}),
   };
 }
 

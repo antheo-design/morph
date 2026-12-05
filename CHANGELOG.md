@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.1 (5 December 2026)
+
+- **Fixed: a first `batch` on a Node version Angular does not accept.** npm leaves the optional Angular packages out there without an error, and `batch` then counted every file as `unsupported` on Angular, with `validation-failed`, and reported no file clean on all targets. That read as "morph could not convert my components" when Vue and Svelte were clean. A `batch` or `publish` that names no target now leaves Angular out when its packages are not installed and says so in one line. A run that names the target runs it as before and says what to install.
+- **Fixed: components exported at the bottom of a file (`export { Button }`, `export default Button`, `export { Panel as Card }`).** The lowerer now backfills `exported` and `isDefault` onto pending components and hooks before analysis. Previously a registry item that exports this way, as the official `ui.shadcn.com` items do (`button.json`, `switch.json`), reported `exported: false` and failed `antheo-morph add` with "has no component file to convert" (and affected `--bridge`, `--ai`, and default export selection in `verify`). The live runs are listed at the end of this entry.
+- **Fixed: unquoted `--target vue,svelte,angular` on Windows PowerShell.** Comma-separated flag lists (`--target`, `--states`) now split on commas or whitespace so PowerShell's array-to-space expansion no longer fails with `Unknown value "vue svelte angular"`.
+- **Fixed: UTF-8 BOM in JSON files.** `package.json`, `tsconfig.json`, registry item JSON, and `--steps` files now strip a leading UTF-8 BOM before `JSON.parse`.
+- **Fixed: `docs/` and `CHANGELOG.md` shipped in the npm tarball** so relative documentation links in `README.md` work locally inside `node_modules/@antheo/morph/`.
+- **Fixed:** IPv6 documentation CIDR check (`3fff::/20`) in the SSRF guard now matches `/20` exactly instead of `/12`.
+- The batch report has an optional `skippedTargets` field. It is absent when every target ran.
+- Found by installing 0.3.0 from npm into an empty project and by running `add` against real registries.
+- `add` run live on this release: `checkbox` (clean) and `button` (partial, with located warnings) from `ui.shadcn.com`, and `marquee` (clean) from `magicui.design`, into a Vue project.
+
 ## 0.3.0 (5 December 2026)
 
 The launch layer: ways to use morph from an AI editor, from a registry and from CI.

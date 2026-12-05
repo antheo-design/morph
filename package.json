@@ -1,6 +1,6 @@
 {
   "name": "@antheo/morph",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Compile animated React UI components to Vue 3, Svelte 5, Angular and React Native, and verify the web output pixel by pixel in a sandboxed browser.",
   "license": "MIT",
   "repository": {
@@ -29,6 +29,8 @@
     "!dist/browser.js",
     "!dist/browser.d.ts",
     "!dist/**/*.map",
+    "docs",
+    "CHANGELOG.md",
     "README.md",
     "SKILL.md",
     "LICENSE"

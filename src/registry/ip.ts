@@ -112,7 +112,7 @@ function classifyV6(address: string): AddressKind {
   if (g0 === 0x2001 && (g1 & 0xfff0) === 0x10) return { kind: 'blocked', reason: 'ORCHID (2001:10::/28)' };
   if (g0 === 0x2001 && (g1 & 0xfff0) === 0x20) return { kind: 'blocked', reason: 'ORCHIDv2 (2001:20::/28)' };
   if (g0 === 0x100 && g1 === 0 && g2 === 0 && g3 === 0) return { kind: 'blocked', reason: 'discard-only (100::/64)' };
-  if ((g0 & 0xfff0) === 0x3ff0 && g0 <= 0x3fff) return { kind: 'blocked', reason: 'documentation (3fff::/20)' };
+  if (g0 === 0x3fff && (g1 & 0xf000) === 0) return { kind: 'blocked', reason: 'documentation (3fff::/20)' };
   if ((g0 & 0xfe00) === 0xfc00) return { kind: 'blocked', reason: 'unique-local (fc00::/7)' };
   if ((g0 & 0xffc0) === 0xfe80) return { kind: 'blocked', reason: 'link-local (fe80::/10)' };
   if ((g0 & 0xffc0) === 0xfec0) return { kind: 'blocked', reason: 'site-local (fec0::/10)' };

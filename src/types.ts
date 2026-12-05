@@ -195,6 +195,11 @@ export interface BatchReport {
   };
   topCauses: { code: string; severity: Severity; count: number; files: number; example: string }[];
   entries: BatchEntry[];
+  /**
+   * Targets a run that named none left out, each with why (today: Angular when its optional packages are not installed).
+   * Absent when every target ran. A target listed here has zero counts in `totals.byTarget` and no status in the entries.
+   */
+  skippedTargets?: { target: Target; reason: string }[];
 }
 
 export interface BatchOptions extends CompileOptions {

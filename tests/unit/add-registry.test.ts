@@ -393,6 +393,45 @@ test('add CLI: prints the install line and never runs it; exit 2 for unsupported
     assert.match(loop.stderr, /a loopback address/);
     assert.equal(spawnSync(process.execPath, [CLI, 'add', join(dir, 'badge.json'), '--target', 'vue,svelte'], { cwd: p.dir, encoding: 'utf8' }).status, 1);
     assert.equal(spawnSync(process.execPath, [CLI, 'convert', join(dir, 'badge.json'), '--overwrite'], { cwd: p.dir, encoding: 'utf8' }).status, 1);
+
+    // Windows PowerShell splits unquoted `--target vue,svelte` into space-separated tokens ("vue svelte")
+    const srcFile = join(dir, 'PlainBtn.tsx');
+    writeFileSync(srcFile, 'export function PlainBtn() { return <button type="button">Ok</button>; }\n');
+    const ps = spawnSync(process.execPath, [CLI, 'convert', srcFile, '--target', 'vue svelte', '--no-typecheck'], { cwd: dir, encoding: 'utf8', timeout: 120_000 });
+    assert.equal(ps.status, 0, ps.stderr);
+    assert.match(ps.stdout, /vue: clean/);
+    assert.match(ps.stdout, /svelte: clean/);
+  } finally {
+    p.remove();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('add: bottom export { Component } (shadcn style) and UTF-8 BOM in package.json / item JSON work', { timeout: 240_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'morph-add-bottom-export-'));
+  const p = project({ vue: '^3.5.0' });
+  try {
+    // Re-write package.json with a leading UTF-8 BOM (as Windows PowerShell / editors may emit)
+    writeFileSync(join(p.dir, 'package.json'), `\uFEFF${readFileSync(join(p.dir, 'package.json'), 'utf8')}`, 'utf8');
+    // Registry JSON with a UTF-8 BOM and a component exported only via bottom `export { Pill }`
+    const item = {
+      name: 'pill',
+      type: 'registry:ui',
+      dependencies: ['cn'],
+      files: [
+        {
+          path: 'registry/new-york-v4/ui/pill.tsx',
+          type: 'registry:ui',
+          content: "import { cn } from 'cn';\nfunction Pill({ label }: { label: string }) {\n  return <span className={cn('rounded px-2')}>{label}</span>;\n}\nexport { Pill };\n",
+        },
+      ],
+    };
+    const itemFile = join(dir, 'pill.json');
+    writeFileSync(itemFile, `\uFEFF${JSON.stringify(item)}`, 'utf8');
+    const r = await addFromRegistry(itemFile, { projectDir: p.dir });
+    assert.equal(r.status, 'clean', JSON.stringify(r.entries));
+    assert.equal(r.refused, null);
+    assert.ok(r.written.some((w) => w.endsWith('Pill.vue')));
   } finally {
     p.remove();
     rmSync(dir, { recursive: true, force: true });

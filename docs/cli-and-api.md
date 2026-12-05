@@ -29,6 +29,8 @@ npx antheo-morph verify src/components/Button.tsx --states idle,hover,active --r
 npx antheo-morph verify src/components/Button.tsx --target vue,svelte,angular
 ```
 
+`batch` and `publish` run every target unless you name some with `--target`. Since 0.3.1 there is one exception: when the optional Angular packages are not installed (npm leaves them out on a Node version Angular does not accept), a run that names no target leaves Angular out and says so in one line (`skippedTargets` in the JSON report, a note in the scorecard), where it used to count every file as `unsupported` on Angular. Name the target (`--target angular`) to run it anyway and see what to install.
+
 Output goes to `<out>/<target>/`. Without `--out`, `convert` only prints the result. `convert` exits with 2 when the file is `unsupported`; `verify` exits with 3 when a target scores under 99 percent or leaks after unmount; `gate` exits with 3 when a gate fails. Other failures exit with 1. `--json` prints the full result for every command.
 
 ```ts

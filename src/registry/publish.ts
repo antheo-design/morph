@@ -9,6 +9,7 @@ import { toPosix, writeInside } from '../utils/fs-safe.js';
 import { FRAMEWORK, importedPackages } from './add.js';
 import { MAX_REGISTRY_BYTES } from './fetch.js';
 import { parseRegistryItem } from './item.js';
+import { angularLeftOutReason, missingAngularPackages } from '../targets/angular/available.js';
 
 /**
  * `antheo-morph publish <folder> --out <dir>` (v0.3 Milestone C): a folder of React components becomes one shadcn-format
@@ -328,7 +329,10 @@ interface Compiled {
 
 /** Publishes a folder of React components as shadcn-format registries. See the module comment. */
 export async function publishFolder(input: string, options: PublishOptions): Promise<PublishResult> {
-  const targets = PUBLISH_TARGETS.filter((t) => (options.targets ?? PUBLISH_TARGETS).includes(t));
+  // with no target named, Angular is left out when its optional packages are not installed (a registry of items that
+  // were never compiled would say morph refused them); a named target runs as named and says what to install
+  const missingAngular = options.targets ? [] : missingAngularPackages();
+  const targets = PUBLISH_TARGETS.filter((t) => (options.targets ?? PUBLISH_TARGETS).includes(t) && (t !== 'angular' || !missingAngular.length));
   if (!targets.length) throw new MorphError('publish-targets', 'publish writes vue, svelte and angular registries: name at least one of them.');
   const baseUrl = cleanBaseUrl(options.baseUrl);
   const out = resolve(options.out);
@@ -424,6 +428,7 @@ export async function publishFolder(input: string, options: PublishOptions): Pro
   const written: string[] = [];
   const registries: PublishedRegistry[] = [];
   const notes: string[] = [];
+  if (missingAngular.length) notes.push(`angular: ${angularLeftOutReason(missingAngular)}`);
   const write = (rel: string, text: string): void => {
     writeInside(out, rel, text);
     written.push(toPosix(rel));
