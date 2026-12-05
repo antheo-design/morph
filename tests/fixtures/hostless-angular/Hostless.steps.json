@@ -1,0 +1,6 @@
+[
+  { "name": "pick Week", "action": "click", "target": { "role": "button", "name": "Week" } },
+  { "name": "pick Month", "action": "click", "target": { "role": "button", "name": "Month" } },
+  { "name": "toggle row One", "action": "click", "target": { "text": "One: open" } },
+  { "name": "check Notify", "action": "click", "target": { "role": "checkbox", "name": "Notify" } }
+]

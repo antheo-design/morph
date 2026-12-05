@@ -1,0 +1,8 @@
+[
+  { "name": "open the menu", "action": "click", "target": { "role": "button", "name": "Open menu" } },
+  { "name": "move to the first item", "action": "press", "key": "ArrowDown" },
+  { "name": "move to Settings", "action": "press", "key": "ArrowDown" },
+  { "name": "Enter picks Settings", "action": "press", "key": "Enter" },
+  { "name": "open it with Enter", "action": "press", "key": "Enter" },
+  { "name": "Escape closes it", "action": "press", "key": "Escape" }
+]

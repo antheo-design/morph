@@ -1,0 +1,7 @@
+[
+  { "name": "open the alert", "action": "click", "target": { "role": "button", "name": "Delete account" } },
+  { "name": "Escape closes it", "action": "press", "key": "Escape" },
+  { "name": "open it again", "action": "click", "target": { "role": "button", "name": "Delete account" } },
+  { "name": "Tab to Continue", "action": "press", "key": "Tab" },
+  { "name": "Enter continues and closes it", "action": "press", "key": "Enter" }
+]

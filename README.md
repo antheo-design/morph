@@ -1,0 +1,259 @@
+<h1 align="center">Antheo Morph</h1>
+
+<p align="center">
+  <b>React components in. Vue 3, Svelte 5 and Angular out.</b><br />
+  Each result is checked by the target's own compiler and compared with React in a real browser.
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-blue.svg" /></a>
+  <img alt="1,282 tests passing" src="https://img.shields.io/badge/tests-1%2C282%20passing-brightgreen.svg" />
+  <img alt="Targets: Vue 3, Svelte 5, Angular" src="https://img.shields.io/badge/targets-Vue%203%20%C2%B7%20Svelte%205%20%C2%B7%20Angular-8A2BE2.svg" />
+</p>
+
+## Overview
+
+`@antheo/morph` is a compiler. You give it the React component you already have (function components, TypeScript, Tailwind, Framer Motion, Radix, shadcn/ui) and it writes the same component in Vue 3, Svelte 5 and Angular, using each framework's own features. There is no new authoring format to learn, and the output needs no runtime package from this project.
+
+What sets it apart is that it does not guess:
+
+- **Exact, or refused.** A file that converts is `clean`. A file with a known difference from React is `partial`, and every difference is a located warning. A file that has no faithful form is `unsupported`, with the exact line. Nothing is emitted as if it worked.
+- **Checked by the real tools.** Every output file goes through the target's own compiler (`@vue/compiler-sfc`, `svelte/compiler`, Angular's `ngc`) and a strict type check.
+- **Proven in a browser.** `verify` renders the React original and the converted component side by side in a sandboxed headless Chromium and compares them pixel by pixel: at rest, on hover, while pressed and through scripted interactions. The pass bar is 99 percent. It also checks that nothing is left running after unmount.
+
+## Example
+
+React in:
+
+```tsx
+import { useState } from 'react';
+
+export function Counter({ label, step = 1 }: { label: string; step?: number }) {
+  const [count, setCount] = useState(0);
+  const doubled = count * 2;
+  return (
+    <button type="button" className="rounded bg-black px-3 py-1 text-white" onClick={() => setCount((c) => c + step)}>
+      {label}: {count} ({doubled})
+    </button>
+  );
+}
+```
+
+Vue 3 out (`Counter.vue`):
+
+```vue
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+type Props = {
+  label: string;
+  step?: number;
+};
+const { label, step = 1 } = defineProps<Props>();
+const count = ref(0);
+const doubled = computed(() => count.value * 2);
+function handleClick() {
+  count.value = count.value + step;
+}
+</script>
+
+<template>
+  <button type="button" class="rounded bg-black px-3 py-1 text-white" @click="handleClick">
+    {{ label }}: {{ count }} ({{ doubled }})
+  </button>
+</template>
+```
+
+<details>
+<summary>Svelte 5 out (<code>Counter.svelte</code>)</summary>
+
+```svelte
+<script lang="ts">
+type Props = {
+  label: string;
+  step?: number;
+};
+let { label, step = 1 }: Props = $props();
+let count = $state(0);
+const doubled = $derived(count * 2);
+</script>
+
+<button
+  type="button"
+  class="rounded bg-black px-3 py-1 text-white"
+  onclick={() => count = count + step}
+>{label}: {count} ({doubled})</button>
+```
+
+</details>
+
+<details>
+<summary>Angular out (<code>counter.ts</code>)</summary>
+
+```ts
+import { ChangeDetectionStrategy, Component, computed, input, signal } from '@angular/core';
+@Component({
+  selector: 'ui-counter',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  host: {
+    style: 'display: contents',
+  },
+  template: `<button
+    type="button"
+    class="rounded bg-black px-3 py-1 text-white"
+    (click)="count.update((c) => c + step())"
+  >
+    <ng-container>{{ label() }}</ng-container>: <ng-container>{{ count() }}</ng-container> (<ng-container>{{ doubled() }}</ng-container>)
+  </button>`,
+})
+export class Counter {
+  public readonly label = input.required<string>();
+  public readonly step = input<number>(1);
+  protected readonly count = signal(0);
+  protected readonly doubled = computed(() => this.count() * 2);
+}
+```
+
+</details>
+
+## Quick start
+
+The package is not on npm yet, so build it from this repository. Building needs Node 22.22.3 or later in the 22 line, 24.15 or later in the 24 line, or 26 and later. On an older Node, npm leaves out the Angular and Babel packages the source is compiled against, without an error, and `npm run build` then reports type errors.
+
+```sh
+git clone https://github.com/antheo-design/morph.git
+cd morph
+npm install
+npm run build
+
+# convert one component
+node dist/cli.js convert path/to/Button.tsx --target vue,svelte,angular --out morph-out
+
+# render it beside React and compare
+node dist/cli.js verify path/to/Button.tsx --target vue,svelte --auto-steps
+```
+
+`verify` needs an installed Chrome or Edge. Once built, converting to Vue and Svelte runs on Node 20 or later; Angular output needs the Node version above. More in [Command line and API](docs/cli-and-api.md).
+
+From code:
+
+```ts
+import { compile } from '@antheo/morph';
+
+const result = await compile('src/components/Button.tsx', { targets: ['vue', 'svelte', 'angular'] });
+for (const t of result.targets) console.log(t.target, t.status, t.validated, t.diagnostics);
+```
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `analyze <file>` | says what is in a component, without converting it |
+| `convert <file>` | converts one component and the local files it imports |
+| `batch <folder>` | converts a folder and writes a report |
+| `verify <file>` | renders React and each target in a headless browser and compares them |
+| `gate <file> --candidate <file>` | runs the four checks on a file you or an agent wrote by hand |
+| `add <url-or-file>` | converts a shadcn-format registry item into your Vue, Svelte or Angular project |
+| `publish <folder>` | writes shadcn-format registries for Vue, Svelte and Angular, with a scorecard |
+| `mcp` | serves convert, verify and gate to an AI editor over the Model Context Protocol |
+
+Every command takes `--json`. Exit codes: 2 when a file is `unsupported`, 3 when a check fails, 1 for any other failure. Details: [Command line and API](docs/cli-and-api.md).
+
+## How results are reported
+
+| Status | Meaning |
+|---|---|
+| `clean` | converted with nothing lost; passes the target's compiler and the type check |
+| `partial` | works, with warnings that each state a difference from React |
+| `unsupported` | an error names exactly what has no faithful form, or the output failed its compiler |
+| `bridged` | opt-in: a thin wrapper mounts the React original inside the target. Not a conversion |
+| `assisted` | opt-in: a model wrote the file the compiler refused, and it passed every check |
+
+The four checks, in order: the target's compiler, a strict type check, the browser comparison with React, and the unmount check. More in [How results are reported](docs/results.md) and [Verification](docs/verification.md).
+
+## What converts
+
+- **React itself:** function components, hooks, context, refs and `forwardRef`, compound components, controlled and uncontrolled state.
+- **Styling:** Tailwind classes, CSS and JSON imports, variant maps, `clsx` and `tailwind-merge`.
+- **Radix UI and shadcn/ui:** mapped to reka-ui on Vue, bits-ui on Svelte and radix-ng on Angular. Where a library behaves differently from Radix, morph writes the part itself or refuses it and says why.
+- **Framer Motion:** mapped to motion-v on Vue and to the `motion` package on Svelte and Angular, including `layout`, `layoutId` and `drag`.
+- **Markup built in code:** lists filled in loops, render helpers, helpers that call themselves, tables of elements.
+- **`next/font`:** local fonts carried over, Google fonts on request.
+
+Each of these has shapes it does not cover, and they are listed where the feature is described: [What converts](docs/what-converts.md).
+
+When the compiler refuses a file, three opt-in modes can still get you there:
+
+- **[Bridge mode](docs/bridge-mode.md)** mounts the React original inside a thin target wrapper.
+- **[Extract-UI mode](docs/extract-ui.md)** slices a component that reads its app (router, store, server action) into a pure UI component with a typed contract.
+- **[Assisted mode](docs/assisted-mode.md)** asks a model to write the file, and keeps it only if it passes all four checks.
+
+## Use it from your AI editor
+
+You do not need an API key to use a model with morph. The agent already in your editor does the writing, and morph does the judging:
+
+1. `convert --json` tells the agent what was refused and where.
+2. The agent writes a candidate file.
+3. `gate --auto-steps --unmount` runs the four checks and names the failing check, line and score.
+
+[`SKILL.md`](SKILL.md) teaches that loop to any agent, and `antheo-morph mcp` exposes it as three tools. For CI there are key-based providers (Anthropic, OpenAI, Gemini, OpenRouter, local Ollama) and providers that run your own installed `claude`, `codex` or `gemini` command line. morph never reads a sign-in token. Details: [Gate, SKILL.md and the MCP server](docs/gate.md), [Assisted mode and providers](docs/assisted-mode.md).
+
+## Registries
+
+`add` takes a shadcn-format registry item, by URL or file, and converts it into your project. It detects the framework from your `package.json`, rewrites the aliases, and prints the `npm install` line for the target's packages without running it. Remote items are fetched over HTTPS from public addresses only, with size and time limits.
+
+`publish` goes the other way: one folder of React components becomes a registry per target, plus a scorecard of what converted. Details: [Registries: add and publish](docs/registry.md).
+
+## Measured results
+
+Each cell is clean / partial / unsupported.
+
+| | Vue 3 | Svelte 5 | Angular |
+|---|---|---|---|
+| The maintainers' own library, 380 files | 253 / 85 / 42 | 263 / 81 / 36 | 244 / 78 / 58 |
+| shadcn/ui, 61 components, unchanged | 42 / 4 / 15 | 26 / 14 / 21 | 19 / 6 / 36 |
+| Magic UI, 81 components, unchanged | 45 / 23 / 13 | 44 / 20 / 17 | 43 / 16 / 22 |
+
+| | Vue 3 | Svelte 5 | Angular |
+|---|---|---|---|
+| Benchmark: of 41 product components, the same as React in every state and step | 41 | 37, and 4 with a noted difference | 37, and 4 with a noted difference |
+| Unmount sweep: of 55 components, those that leave nothing running that React does not | 55 | 55 | 55 |
+
+How to read this: the first row is the best case, because the compiler was built against that code. The two outside libraries show what to expect on code written by other people. These counts were measured on 0.1 and have not been measured again for 0.2 or 0.3. The test suite, 1,282 tests, passes on 0.3. Full tables and method: [Measured results](docs/measured-results.md).
+
+Run `batch` on your own components to get your own number.
+
+## Known limits
+
+- React-only libraries other than Radix (cmdk, vaul, react-hook-form, recharts and similar) are refused. So are Redux, zustand, styled-components and Next.js app APIs, unless Extract-UI mode can slice them out.
+- Class components and `async` server components are refused.
+- Angular covers fewer Radix packages than Vue and Svelte, and cannot convert `asChild`.
+- React Native output is experimental and is not verified in a browser.
+- A passing `verify` means the component matched React in the states and steps that were run, not in every situation.
+- No provider, vendor command line, outside registry or MCP client has been run against the real service yet; the tests use stand-ins.
+
+The full list: [Known limits](docs/known-limits.md).
+
+## Documentation
+
+| Page | What is in it |
+|---|---|
+| [Command line and API](docs/cli-and-api.md) | every command, option and exit code |
+| [What converts](docs/what-converts.md) | React, Radix and shadcn/ui, animation, markup built in code, fonts |
+| [How results are reported](docs/results.md) | statuses and every diagnostic code |
+| [Verification](docs/verification.md) | the browser comparison, steps, `--auto-steps`, the unmount check |
+| [Bridge mode](docs/bridge-mode.md), [Extract-UI mode](docs/extract-ui.md), [Assisted mode](docs/assisted-mode.md) | the three opt-in modes |
+| [Gate, SKILL.md and the MCP server](docs/gate.md) | morph inside an AI editor |
+| [Registries](docs/registry.md) | `add` and `publish` |
+| [Measured results](docs/measured-results.md), [Known limits](docs/known-limits.md) | what was measured, and what does not work |
+| [Development](docs/development.md) | building, testing, optional dependencies |
+| [Changelog](CHANGELOG.md) | 0.1, 0.2 and 0.3 |
+
+## Contributing
+
+Issues and pull requests are welcome. Before a pull request, run `npm run build` and `npm test`. The project's own rules are short: no skipped tests, no `any`, no weakened checks, and a difference from React is a located warning, never silence. See [Development](docs/development.md).
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
+
+The direct dependencies are under MIT, Apache-2.0, ISC or 0BSD licences. One test fixture, `tests/fixtures/fonts/local/Geist-Regular.ttf`, is a third-party font under the SIL Open Font License 1.1 (see the notice beside it). It is used only by tests and is not part of the published package.

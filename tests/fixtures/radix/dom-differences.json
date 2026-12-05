@@ -1,0 +1,1334 @@
+{
+  "Dialog": {
+    "vue": {
+      "differences": []
+    },
+    "svelte": {
+      "why": "bits-ui puts data-state=\"open\" on Dialog.Title, Dialog.Description and every Dialog.Close (Cancel and the corner Close), where Radix puts no data-state on those parts.",
+      "differences": [
+        {
+          "step": "open the dialog",
+          "fact": "heading \"Edit profile\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "open the dialog",
+          "fact": "div \"Make changes to your profile here. Click save when you are d\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "open the dialog",
+          "fact": "button \"Cancel\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "open the dialog",
+          "fact": "button \"Close\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "open it again",
+          "fact": "heading \"Edit profile\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "open it again",
+          "fact": "div \"Make changes to your profile here. Click save when you are d\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "open it again",
+          "fact": "button \"Cancel\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "open it again",
+          "fact": "button \"Close\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "open it a third time",
+          "fact": "heading \"Edit profile\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "open it a third time",
+          "fact": "div \"Make changes to your profile here. Click save when you are d\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "open it a third time",
+          "fact": "button \"Cancel\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "open it a third time",
+          "fact": "button \"Close\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "Tab to Save changes",
+          "fact": "heading \"Edit profile\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "Tab to Save changes",
+          "fact": "div \"Make changes to your profile here. Click save when you are d\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "Tab to Save changes",
+          "fact": "button \"Cancel\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "Tab to Save changes",
+          "fact": "button \"Close\" data-state",
+          "react": null,
+          "actual": "open"
+        }
+      ]
+    }
+  },
+  "Tabs": {
+    "vue": {
+      "differences": []
+    },
+    "svelte": {
+      "differences": []
+    }
+  },
+  "Accordion": {
+    "vue": {
+      "differences": []
+    },
+    "svelte": {
+      "why": "Radix renders Accordion.Content as role=\"region\" labelled by its trigger, while bits-ui renders it as a plain div with no role and no aria-labelledby, so the data-state=\"open\" panel is named by its own text.",
+      "differences": [
+        {
+          "step": "open the returns item",
+          "fact": "region \"What is the return policy?\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "open the returns item",
+          "fact": "div \"Return any item within thirty days for a full refund.\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "open support",
+          "fact": "region \"How do I reach support?\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "open support",
+          "fact": "div \"Write to us at any hour; we answer within a day.\" data-state",
+          "react": null,
+          "actual": "open"
+        }
+      ]
+    }
+  },
+  "Switch": {
+    "vue": {
+      "differences": []
+    },
+    "svelte": {
+      "differences": []
+    }
+  },
+  "Checkbox": {
+    "vue": {
+      "differences": []
+    },
+    "svelte": {
+      "differences": []
+    }
+  },
+  "DropdownMenu": {
+    "vue": {
+      "why": "When the menu is opened with Enter, Radix moves focus to the first menuitem, while reka-ui focuses the menu content itself.",
+      "differences": [
+        {
+          "step": "open it with Enter",
+          "fact": "focus",
+          "react": "menuitem \"Profile⇧⌘P\"",
+          "actual": "menu \"Open menu\""
+        }
+      ]
+    },
+    "svelte": {
+      "why": "bits-ui's DropdownMenu.Content has no aria-labelledby pointing at the trigger, so the open menu (its data-state and, after a click, its focus) is named by its own text instead of \"Open menu\".",
+      "differences": [
+        {
+          "step": "open the menu",
+          "fact": "menu \"Open menu\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "open the menu",
+          "fact": "focus",
+          "react": "menu \"Open menu\"",
+          "actual": "menu \"My accountProfile⇧⌘PSettingsLog out\""
+        },
+        {
+          "step": "open the menu",
+          "fact": "menu \"My accountProfile⇧⌘PSettingsLog out\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "move to the first item",
+          "fact": "menu \"Open menu\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "move to the first item",
+          "fact": "menu \"My accountProfile⇧⌘PSettingsLog out\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "move to Settings",
+          "fact": "menu \"Open menu\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "move to Settings",
+          "fact": "menu \"My accountProfile⇧⌘PSettingsLog out\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "open it with Enter",
+          "fact": "menu \"Open menu\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "open it with Enter",
+          "fact": "menu \"My accountProfile⇧⌘PSettingsLog out\" data-state",
+          "react": null,
+          "actual": "open"
+        }
+      ]
+    }
+  },
+  "Select": {
+    "vue": {
+      "why": "reka-ui renders SelectItemIndicator with data-state=\"checked\" on the chosen option, while Radix renders the indicator span with no data-state.",
+      "differences": [
+        {
+          "step": "open it with Enter",
+          "fact": "span \"\" data-state",
+          "react": null,
+          "actual": "checked"
+        }
+      ]
+    },
+    "svelte": {
+      "refused": "Radix's Select moves focus into the open list, onto the item the arrow keys reach, so the trigger loses its focus ring and the item's focus styles (shadcn's focus:bg-accent) show; bits-ui's Select keeps focus on the trigger and points at the item with aria-activedescendant, so in Svelte the trigger keeps its keyboard focus ring and the highlighted item shows no focus style, and bits-ui has no prop that moves focus into the list"
+    }
+  },
+  "Tooltip": {
+    "vue": {
+      "why": "Radix puts role=\"tooltip\" and data-state on the same content element, while reka-ui puts data-state on a plain content div and the role on a separate visually hidden copy of the text.",
+      "differences": [
+        {
+          "step": "hover the trigger",
+          "fact": "tooltip \"Add to library\" data-state",
+          "react": "delayed-open",
+          "actual": null
+        },
+        {
+          "step": "hover the trigger",
+          "fact": "div \"Add to libraryAdd to library\" data-state",
+          "react": null,
+          "actual": "delayed-open"
+        },
+        {
+          "step": "focus the trigger",
+          "fact": "tooltip \"Add to library\" data-state",
+          "react": "instant-open",
+          "actual": null
+        },
+        {
+          "step": "focus the trigger",
+          "fact": "div \"Add to libraryAdd to library\" data-state",
+          "react": null,
+          "actual": "instant-open"
+        }
+      ]
+    },
+    "svelte": {
+      "why": "bits-ui puts data-state on a content div that is not role=\"tooltip\", and with delayDuration 0 it reports the first hover open as \"instant-open\" where Radix reports \"delayed-open\".",
+      "differences": [
+        {
+          "step": "hover the trigger",
+          "fact": "button \"Hover me\" data-state",
+          "react": "delayed-open",
+          "actual": "instant-open"
+        },
+        {
+          "step": "hover the trigger",
+          "fact": "tooltip \"Add to library\" data-state",
+          "react": "delayed-open",
+          "actual": null
+        },
+        {
+          "step": "hover the trigger",
+          "fact": "div \"Add to library\" data-state",
+          "react": null,
+          "actual": "instant-open"
+        },
+        {
+          "step": "focus the trigger",
+          "fact": "tooltip \"Add to library\" data-state",
+          "react": "instant-open",
+          "actual": null
+        },
+        {
+          "step": "focus the trigger",
+          "fact": "div \"Add to library\" data-state",
+          "react": null,
+          "actual": "instant-open"
+        }
+      ]
+    }
+  },
+  "Slider": {
+    "vue": {
+      "differences": []
+    },
+    "svelte": {
+      "differences": []
+    }
+  },
+  "Progress": {
+    "vue": {
+      "differences": []
+    },
+    "svelte": {
+      "differences": []
+    }
+  },
+  "AspectRatio": {
+    "vue": {
+      "differences": []
+    },
+    "svelte": {
+      "differences": []
+    }
+  },
+  "Toggle": {
+    "vue": {
+      "differences": []
+    },
+    "svelte": {
+      "differences": []
+    }
+  },
+  "Collapsible": {
+    "vue": {
+      "differences": []
+    },
+    "svelte": {
+      "differences": []
+    }
+  },
+  "RadioGroup": {
+    "vue": {
+      "differences": []
+    },
+    "svelte": {
+      "differences": []
+    }
+  },
+  "ToggleGroup": {
+    "vue": {
+      "why": "reka-ui renders a single toggle group's items as toggle buttons with aria-pressed, where Radix renders them as radio items with aria-checked, so each item's role, state attribute and the focus name differ (the pixels match).",
+      "differences": [
+        {
+          "step": "align center",
+          "fact": "button \"Center\" aria-pressed",
+          "react": null,
+          "actual": "true"
+        },
+        {
+          "step": "align center",
+          "fact": "button \"Center\" data-state",
+          "react": null,
+          "actual": "on"
+        },
+        {
+          "step": "align center",
+          "fact": "button \"Left\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "align center",
+          "fact": "button \"Left\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "align center",
+          "fact": "button \"Right\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "align center",
+          "fact": "button \"Right\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "align center",
+          "fact": "focus",
+          "react": "radio \"Center\"",
+          "actual": "button \"Center\""
+        },
+        {
+          "step": "align center",
+          "fact": "radio \"Center\" aria-checked",
+          "react": "true",
+          "actual": null
+        },
+        {
+          "step": "align center",
+          "fact": "radio \"Center\" data-state",
+          "react": "on",
+          "actual": null
+        },
+        {
+          "step": "align center",
+          "fact": "radio \"Left\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "align center",
+          "fact": "radio \"Left\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "align center",
+          "fact": "radio \"Right\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "align center",
+          "fact": "radio \"Right\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "move to Right with ArrowRight",
+          "fact": "button \"Center\" aria-pressed",
+          "react": null,
+          "actual": "true"
+        },
+        {
+          "step": "move to Right with ArrowRight",
+          "fact": "button \"Center\" data-state",
+          "react": null,
+          "actual": "on"
+        },
+        {
+          "step": "move to Right with ArrowRight",
+          "fact": "button \"Left\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "move to Right with ArrowRight",
+          "fact": "button \"Left\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "move to Right with ArrowRight",
+          "fact": "button \"Right\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "move to Right with ArrowRight",
+          "fact": "button \"Right\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "move to Right with ArrowRight",
+          "fact": "focus",
+          "react": "radio \"Right\"",
+          "actual": "button \"Right\""
+        },
+        {
+          "step": "move to Right with ArrowRight",
+          "fact": "radio \"Center\" aria-checked",
+          "react": "true",
+          "actual": null
+        },
+        {
+          "step": "move to Right with ArrowRight",
+          "fact": "radio \"Center\" data-state",
+          "react": "on",
+          "actual": null
+        },
+        {
+          "step": "move to Right with ArrowRight",
+          "fact": "radio \"Left\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "move to Right with ArrowRight",
+          "fact": "radio \"Left\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "move to Right with ArrowRight",
+          "fact": "radio \"Right\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "move to Right with ArrowRight",
+          "fact": "radio \"Right\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "press Right with Space",
+          "fact": "button \"Center\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "press Right with Space",
+          "fact": "button \"Center\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "press Right with Space",
+          "fact": "button \"Left\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "press Right with Space",
+          "fact": "button \"Left\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "press Right with Space",
+          "fact": "button \"Right\" aria-pressed",
+          "react": null,
+          "actual": "true"
+        },
+        {
+          "step": "press Right with Space",
+          "fact": "button \"Right\" data-state",
+          "react": null,
+          "actual": "on"
+        },
+        {
+          "step": "press Right with Space",
+          "fact": "focus",
+          "react": "radio \"Right\"",
+          "actual": "button \"Right\""
+        },
+        {
+          "step": "press Right with Space",
+          "fact": "radio \"Center\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "press Right with Space",
+          "fact": "radio \"Center\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "press Right with Space",
+          "fact": "radio \"Left\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "press Right with Space",
+          "fact": "radio \"Left\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "press Right with Space",
+          "fact": "radio \"Right\" aria-checked",
+          "react": "true",
+          "actual": null
+        },
+        {
+          "step": "press Right with Space",
+          "fact": "radio \"Right\" data-state",
+          "react": "on",
+          "actual": null
+        },
+        {
+          "step": "turn bold off",
+          "fact": "button \"Center\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "turn bold off",
+          "fact": "button \"Center\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "turn bold off",
+          "fact": "button \"Left\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "turn bold off",
+          "fact": "button \"Left\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "turn bold off",
+          "fact": "button \"Right\" aria-pressed",
+          "react": null,
+          "actual": "true"
+        },
+        {
+          "step": "turn bold off",
+          "fact": "button \"Right\" data-state",
+          "react": null,
+          "actual": "on"
+        },
+        {
+          "step": "turn bold off",
+          "fact": "radio \"Center\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "turn bold off",
+          "fact": "radio \"Center\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "turn bold off",
+          "fact": "radio \"Left\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "turn bold off",
+          "fact": "radio \"Left\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "turn bold off",
+          "fact": "radio \"Right\" aria-checked",
+          "react": "true",
+          "actual": null
+        },
+        {
+          "step": "turn bold off",
+          "fact": "radio \"Right\" data-state",
+          "react": "on",
+          "actual": null
+        },
+        {
+          "step": "turn italic on",
+          "fact": "button \"Center\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "turn italic on",
+          "fact": "button \"Center\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "turn italic on",
+          "fact": "button \"Left\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "turn italic on",
+          "fact": "button \"Left\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "turn italic on",
+          "fact": "button \"Right\" aria-pressed",
+          "react": null,
+          "actual": "true"
+        },
+        {
+          "step": "turn italic on",
+          "fact": "button \"Right\" data-state",
+          "react": null,
+          "actual": "on"
+        },
+        {
+          "step": "turn italic on",
+          "fact": "radio \"Center\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "turn italic on",
+          "fact": "radio \"Center\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "turn italic on",
+          "fact": "radio \"Left\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "turn italic on",
+          "fact": "radio \"Left\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "turn italic on",
+          "fact": "radio \"Right\" aria-checked",
+          "react": "true",
+          "actual": null
+        },
+        {
+          "step": "turn italic on",
+          "fact": "radio \"Right\" data-state",
+          "react": "on",
+          "actual": null
+        }
+      ]
+    },
+    "svelte": {
+      "differences": []
+    }
+  },
+  "AlertDialog": {
+    "vue": {
+      "differences": []
+    },
+    "svelte": {
+      "differences": []
+    }
+  },
+  "HoverCard": {
+    "vue": {
+      "differences": []
+    },
+    "svelte": {
+      "refused": "mapped, browser proof not passed: the open card matched React at 50.55% after a hover and 59.64% after a focus"
+    }
+  },
+  "ScrollArea": {
+    "vue": {
+      "differences": []
+    },
+    "svelte": {
+      "why": "Radix sets data-state=\"visible\" on the scrollbar while it shows; bits-ui's scrollbar carries no data-state.",
+      "differences": [
+        {
+          "step": "scroll a page down",
+          "fact": "div \"\" #2 data-state",
+          "react": "visible",
+          "actual": null
+        },
+        {
+          "step": "scroll back to the start",
+          "fact": "div \"\" #2 data-state",
+          "react": "visible",
+          "actual": null
+        },
+        {
+          "step": "scroll to the end",
+          "fact": "div \"\" #2 data-state",
+          "react": "visible",
+          "actual": null
+        }
+      ]
+    }
+  },
+  "Direction": {
+    "vue": {
+      "why": "reka-ui renders a single toggle group's items as toggle buttons with aria-pressed, where Radix renders them as radio items with aria-checked (as in ToggleGroup), so each item's role, state attribute and the focus name differ; the right-to-left keys and the pixels match.",
+      "differences": [
+        {
+          "step": "pick One",
+          "fact": "radio \"One\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "pick One",
+          "fact": "radio \"One\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "pick One",
+          "fact": "radio \"Two\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "pick One",
+          "fact": "radio \"Two\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "pick One",
+          "fact": "radio \"Three\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "pick One",
+          "fact": "radio \"Three\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "pick One",
+          "fact": "focus",
+          "react": "radio \"One\"",
+          "actual": "button \"One\""
+        },
+        {
+          "step": "pick One",
+          "fact": "button \"One\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "pick One",
+          "fact": "button \"One\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "pick One",
+          "fact": "button \"Two\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "pick One",
+          "fact": "button \"Two\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "pick One",
+          "fact": "button \"Three\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "pick One",
+          "fact": "button \"Three\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "ArrowLeft moves on in right to left",
+          "fact": "radio \"One\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "ArrowLeft moves on in right to left",
+          "fact": "radio \"One\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "ArrowLeft moves on in right to left",
+          "fact": "radio \"Two\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "ArrowLeft moves on in right to left",
+          "fact": "radio \"Two\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "ArrowLeft moves on in right to left",
+          "fact": "radio \"Three\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "ArrowLeft moves on in right to left",
+          "fact": "radio \"Three\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "ArrowLeft moves on in right to left",
+          "fact": "focus",
+          "react": "radio \"Two\"",
+          "actual": "button \"Two\""
+        },
+        {
+          "step": "ArrowLeft moves on in right to left",
+          "fact": "button \"One\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "ArrowLeft moves on in right to left",
+          "fact": "button \"One\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "ArrowLeft moves on in right to left",
+          "fact": "button \"Two\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "ArrowLeft moves on in right to left",
+          "fact": "button \"Two\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "ArrowLeft moves on in right to left",
+          "fact": "button \"Three\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "ArrowLeft moves on in right to left",
+          "fact": "button \"Three\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "pick Two with Space",
+          "fact": "radio \"One\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "pick Two with Space",
+          "fact": "radio \"One\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "pick Two with Space",
+          "fact": "radio \"Two\" aria-checked",
+          "react": "true",
+          "actual": null
+        },
+        {
+          "step": "pick Two with Space",
+          "fact": "radio \"Two\" data-state",
+          "react": "on",
+          "actual": null
+        },
+        {
+          "step": "pick Two with Space",
+          "fact": "radio \"Three\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "pick Two with Space",
+          "fact": "radio \"Three\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "pick Two with Space",
+          "fact": "focus",
+          "react": "radio \"Two\"",
+          "actual": "button \"Two\""
+        },
+        {
+          "step": "pick Two with Space",
+          "fact": "button \"One\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "pick Two with Space",
+          "fact": "button \"One\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "pick Two with Space",
+          "fact": "button \"Two\" aria-pressed",
+          "react": null,
+          "actual": "true"
+        },
+        {
+          "step": "pick Two with Space",
+          "fact": "button \"Two\" data-state",
+          "react": null,
+          "actual": "on"
+        },
+        {
+          "step": "pick Two with Space",
+          "fact": "button \"Three\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "pick Two with Space",
+          "fact": "button \"Three\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "ArrowRight moves back",
+          "fact": "radio \"One\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "ArrowRight moves back",
+          "fact": "radio \"One\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "ArrowRight moves back",
+          "fact": "radio \"Two\" aria-checked",
+          "react": "true",
+          "actual": null
+        },
+        {
+          "step": "ArrowRight moves back",
+          "fact": "radio \"Two\" data-state",
+          "react": "on",
+          "actual": null
+        },
+        {
+          "step": "ArrowRight moves back",
+          "fact": "radio \"Three\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "ArrowRight moves back",
+          "fact": "radio \"Three\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "ArrowRight moves back",
+          "fact": "focus",
+          "react": "radio \"One\"",
+          "actual": "button \"One\""
+        },
+        {
+          "step": "ArrowRight moves back",
+          "fact": "button \"One\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "ArrowRight moves back",
+          "fact": "button \"One\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "ArrowRight moves back",
+          "fact": "button \"Two\" aria-pressed",
+          "react": null,
+          "actual": "true"
+        },
+        {
+          "step": "ArrowRight moves back",
+          "fact": "button \"Two\" data-state",
+          "react": null,
+          "actual": "on"
+        },
+        {
+          "step": "ArrowRight moves back",
+          "fact": "button \"Three\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "ArrowRight moves back",
+          "fact": "button \"Three\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "pick One with Enter",
+          "fact": "radio \"One\" aria-checked",
+          "react": "true",
+          "actual": null
+        },
+        {
+          "step": "pick One with Enter",
+          "fact": "radio \"One\" data-state",
+          "react": "on",
+          "actual": null
+        },
+        {
+          "step": "pick One with Enter",
+          "fact": "radio \"Two\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "pick One with Enter",
+          "fact": "radio \"Two\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "pick One with Enter",
+          "fact": "radio \"Three\" aria-checked",
+          "react": "false",
+          "actual": null
+        },
+        {
+          "step": "pick One with Enter",
+          "fact": "radio \"Three\" data-state",
+          "react": "off",
+          "actual": null
+        },
+        {
+          "step": "pick One with Enter",
+          "fact": "focus",
+          "react": "radio \"One\"",
+          "actual": "button \"One\""
+        },
+        {
+          "step": "pick One with Enter",
+          "fact": "button \"One\" aria-pressed",
+          "react": null,
+          "actual": "true"
+        },
+        {
+          "step": "pick One with Enter",
+          "fact": "button \"One\" data-state",
+          "react": null,
+          "actual": "on"
+        },
+        {
+          "step": "pick One with Enter",
+          "fact": "button \"Two\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "pick One with Enter",
+          "fact": "button \"Two\" data-state",
+          "react": null,
+          "actual": "off"
+        },
+        {
+          "step": "pick One with Enter",
+          "fact": "button \"Three\" aria-pressed",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "pick One with Enter",
+          "fact": "button \"Three\" data-state",
+          "react": null,
+          "actual": "off"
+        }
+      ]
+    },
+    "svelte": {
+      "differences": []
+    }
+  },
+  "Menubar": {
+    "vue": {
+      "refused": "when a click opens a menu, Radix moves focus into the menu and reka-ui keeps it on the trigger"
+    },
+    "svelte": {
+      "refused": "after ArrowRight bits-ui focuses the first item of the next menu where Radix focuses the menu itself"
+    }
+  },
+  "NavigationMenu": {
+    "vue": {
+      "refused": "a click on the open trigger the pointer is over closes the menu in Radix, while reka-ui ignores a click for 300 ms after the pointer moved over the trigger"
+    },
+    "svelte": {
+      "refused": "a click on the open trigger the pointer is over closes the menu in Radix, while bits-ui keeps it open"
+    }
+  },
+  "ContextMenu": {
+    "vue": {
+      "differences": []
+    },
+    "svelte": {
+      "why": "bits-ui's ContextMenu.Trigger renders a div where Radix renders a span, so the trigger's data-state is keyed by a different tag (the pixels match: the demo's class sets its display).",
+      "differences": [
+        {
+          "step": "open it with a right click",
+          "fact": "span \"Right click here\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "open it with a right click",
+          "fact": "div \"Right click here\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "move to Back with ArrowDown",
+          "fact": "span \"Right click here\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "move to Back with ArrowDown",
+          "fact": "div \"Right click here\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "pick Back with Enter",
+          "fact": "span \"Right click here\" data-state",
+          "react": "closed",
+          "actual": null
+        },
+        {
+          "step": "pick Back with Enter",
+          "fact": "div \"Right click here\" data-state",
+          "react": null,
+          "actual": "closed"
+        },
+        {
+          "step": "open it again",
+          "fact": "span \"Right click here\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "open it again",
+          "fact": "div \"Right click here\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "hide the bookmarks",
+          "fact": "span \"Right click here\" data-state",
+          "react": "closed",
+          "actual": null
+        },
+        {
+          "step": "hide the bookmarks",
+          "fact": "div \"Right click here\" data-state",
+          "react": null,
+          "actual": "closed"
+        },
+        {
+          "step": "open it a third time",
+          "fact": "span \"Right click here\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "open it a third time",
+          "fact": "div \"Right click here\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "pick Colm",
+          "fact": "span \"Right click here\" data-state",
+          "react": "closed",
+          "actual": null
+        },
+        {
+          "step": "pick Colm",
+          "fact": "div \"Right click here\" data-state",
+          "react": null,
+          "actual": "closed"
+        },
+        {
+          "step": "open it to close",
+          "fact": "span \"Right click here\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "open it to close",
+          "fact": "div \"Right click here\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "Escape closes it",
+          "fact": "span \"Right click here\" data-state",
+          "react": "closed",
+          "actual": null
+        },
+        {
+          "step": "Escape closes it",
+          "fact": "div \"Right click here\" data-state",
+          "react": null,
+          "actual": "closed"
+        }
+      ]
+    }
+  }
+}

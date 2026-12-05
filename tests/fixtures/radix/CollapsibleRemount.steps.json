@@ -1,0 +1,5 @@
+[
+  { "name": "type a note", "action": "type", "target": { "role": "textbox", "name": "Note text" }, "text": "draft" },
+  { "name": "close the note", "action": "click", "target": { "role": "button", "name": "Note" } },
+  { "name": "open it again: the field is new and empty", "action": "click", "target": { "role": "button", "name": "Note" } }
+]

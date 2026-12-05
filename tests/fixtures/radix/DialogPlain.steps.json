@@ -1,0 +1,9 @@
+[
+  { "name": "open the dialog", "action": "click", "target": { "role": "button", "name": "Edit profile" } },
+  { "name": "Escape closes it", "action": "press", "key": "Escape" },
+  { "name": "open it again", "action": "click", "target": { "role": "button", "name": "Edit profile" } },
+  { "name": "Enter on the focused Cancel closes it", "action": "press", "key": "Enter" },
+  { "name": "open it a third time", "action": "click", "target": { "role": "button", "name": "Edit profile" } },
+  { "name": "Tab to Save changes", "action": "press", "key": "Tab" },
+  { "name": "Enter saves and closes it", "action": "press", "key": "Enter" }
+]

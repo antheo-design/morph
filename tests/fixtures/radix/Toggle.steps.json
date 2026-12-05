@@ -1,0 +1,6 @@
+[
+  { "name": "turn bold on", "action": "click", "target": { "role": "button", "name": "Bold" } },
+  { "name": "turn it off with Space", "action": "press", "key": "Space" },
+  { "name": "turn it on with Enter", "action": "press", "key": "Enter" },
+  { "name": "turn italic off", "action": "click", "target": { "role": "button", "name": "Italic" } }
+]

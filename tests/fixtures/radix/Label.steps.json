@@ -1,0 +1,5 @@
+[
+  { "name": "accept by its label", "action": "click", "target": { "text": "Accept terms and conditions" } },
+  { "name": "untick by its label", "action": "click", "target": { "text": "Accept terms and conditions" } },
+  { "name": "tick the box itself", "action": "click", "target": { "role": "checkbox", "name": "Accept terms and conditions" } }
+]

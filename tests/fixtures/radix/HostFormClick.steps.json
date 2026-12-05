@@ -1,0 +1,4 @@
+[
+  { "name": "click Bold", "action": "click", "target": { "role": "button", "name": "Bold" } },
+  { "name": "click Bold again", "action": "click", "target": { "role": "button", "name": "Bold" } }
+]

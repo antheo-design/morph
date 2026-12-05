@@ -1,0 +1,117 @@
+{
+  "name": "@antheo/morph",
+  "version": "0.3.0",
+  "description": "Compile animated React UI components to Vue 3, Svelte 5, Angular and React Native, and verify the web output pixel by pixel in a sandboxed browser.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/antheo-design/morph.git"
+  },
+  "homepage": "https://github.com/antheo-design/morph#readme",
+  "bugs": {
+    "url": "https://github.com/antheo-design/morph/issues"
+  },
+  "type": "module",
+  "bin": {
+    "antheo-morph": "dist/cli.js"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "!dist/browser",
+    "!dist/browser.js",
+    "!dist/browser.d.ts",
+    "!dist/**/*.map",
+    "README.md",
+    "SKILL.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node scripts/clean-test-build.mjs && tsc -p tsconfig.test.json && node scripts/run-tests.mjs",
+    "test:site": "node scripts/clean-test-build.mjs && tsc -p tsconfig.test.json && node scripts/run-tests.mjs --site-only",
+    "corpus": "npm run build && node dist/cli.js batch ../../src/components --corpus scripts/corpus-dirs.json --out .corpus-out --report .corpus-out/corpus-report.json --summary corpus-summary.json",
+    "benchmark": "npm run build && node scripts/benchmark.mjs",
+    "check:pack": "node scripts/check-pack.mjs"
+  },
+  "keywords": [
+    "react",
+    "vue",
+    "svelte",
+    "angular",
+    "react-native",
+    "compiler",
+    "framer-motion",
+    "tailwind",
+    "visual-regression"
+  ],
+  "dependencies": {
+    "@babel/generator": "^7.29.16",
+    "@babel/parser": "^7.29.15",
+    "@babel/traverse": "^7.29.16",
+    "@babel/types": "^7.29.15",
+    "@internationalized/date": "^3.12.4",
+    "@lucide/svelte": "^1.84.0",
+    "@lucide/vue": "^1.84.0",
+    "@volar/typescript": "2.4.30",
+    "@vue/compiler-sfc": "^3.5.46",
+    "@vue/language-core": "3.3.14",
+    "bits-ui": "^2.22.0",
+    "clsx": "^2.1.1",
+    "esbuild": "^0.28.2",
+    "framer-motion": "^14.14.0",
+    "lucide-react": "^1.84.0",
+    "motion": "^14.14.0",
+    "motion-v": "^2.13.0",
+    "pixelmatch": "^8.0.0",
+    "pngjs": "^7.0.0",
+    "prettier": "^3.10.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "reka-ui": "^2.12.0",
+    "svelte": "^5.59.2",
+    "svelte2tsx": "0.7.63",
+    "tailwind-merge": "^3.7.1",
+    "tailwindcss": "^4.3.5",
+    "tslib": "^2.9.1",
+    "typescript": "~6.0.3",
+    "vue": "^3.5.46"
+  },
+  "optionalDependencies": {
+    "@angular/common": "~22.2.6",
+    "@angular/compiler": "~22.2.6",
+    "@angular/compiler-cli": "~22.2.6",
+    "@angular/core": "~22.2.6",
+    "@angular/forms": "~22.2.6",
+    "@angular/platform-browser": "~22.2.6",
+    "@babel/core": "^8.0.1",
+    "@internationalized/number": "^3.6.10",
+    "@lucide/angular": "^1.84.0",
+    "@radix-ng/primitives": "^1.4.2",
+    "playwright-core": "^1.65.1",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@types/babel__generator": "^7.27.0",
+    "@types/babel__traverse": "^7.28.0",
+    "@types/node": "^26.6.11",
+    "@types/pngjs": "^6.0.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "class-variance-authority": "^0.7.1",
+    "next": "16.3.3",
+    "radix-ui": "^1.8.1",
+    "react-resizable-panels": "^4.27.0",
+    "vaul": "^1.1.2"
+  }
+}

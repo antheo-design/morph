@@ -1,0 +1,5 @@
+[
+  { "name": "accept the terms", "action": "click", "target": { "role": "checkbox", "name": "Accept terms" } },
+  { "name": "untick with Space", "action": "press", "key": "Space" },
+  { "name": "untick the newsletter", "action": "click", "target": { "role": "checkbox", "name": "Newsletter" } }
+]

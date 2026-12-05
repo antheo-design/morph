@@ -1,0 +1,7 @@
+[
+  { "name": "open the select", "action": "click", "target": { "role": "combobox", "name": "Fruit" } },
+  { "name": "move down", "action": "press", "key": "ArrowDown" },
+  { "name": "Enter chooses", "action": "press", "key": "Enter" },
+  { "name": "open it with Enter", "action": "press", "key": "Enter" },
+  { "name": "Escape closes it", "action": "press", "key": "Escape" }
+]

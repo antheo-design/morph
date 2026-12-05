@@ -1,0 +1,8 @@
+[
+  { "name": "open the sheet", "action": "click", "target": { "role": "button", "name": "Open settings" } },
+  { "name": "Escape closes it", "action": "press", "key": "Escape" },
+  { "name": "open it again", "action": "click", "target": { "role": "button", "name": "Open settings" } },
+  { "name": "close it with its X", "action": "click", "target": { "role": "button", "name": "Close" } },
+  { "name": "open it a third time", "action": "click", "target": { "role": "button", "name": "Open settings" } },
+  { "name": "close it with Done", "action": "click", "target": { "role": "button", "name": "Done" } }
+]

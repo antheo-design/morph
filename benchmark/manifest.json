@@ -1,0 +1,181 @@
+{
+  "description": "Everyday SaaS components for the @antheo/morph mainstream benchmark. Each entry: the file (relative to benchmark/), the export to render, realistic example props, text children if any, fill: true only for something that fills its box, and, for a component with behaviour, steps: the user actions verify runs on React and every target (click, hover, leave, focus, type, press, wait; targets by role and accessible name, text, or a selector of the component's own attributes), each followed by a compared shot and the DOM state.",
+  "components": [
+    { "id": "button", "file": "components/button.tsx", "export": "Button", "props": { "variant": "primary", "size": "md" }, "children": "Save changes",
+      "steps": [
+        { "name": "Tab focuses it", "action": "press", "key": "Tab" }
+      ] },
+    { "id": "badge", "file": "components/badge.tsx", "export": "Badge", "props": { "tone": "success", "dot": true }, "children": "Active" },
+    { "id": "card", "file": "components/card.tsx", "export": "Card", "props": { "className": "w-72 p-5 text-sm text-zinc-600" }, "children": "Your workspace is on the Free plan. Upgrade to unlock unlimited projects and audit logs." },
+    { "id": "project-card", "file": "components/project-card.tsx", "export": "ProjectCard", "props": { "name": "marketing-site", "description": "Next.js storefront and blog", "branch": "main", "status": "live", "updatedAt": "2h ago" } },
+    { "id": "text-field", "file": "components/input.tsx", "export": "TextField", "props": { "label": "Work email", "placeholder": "you@company.com", "defaultValue": "jordan@acme", "error": "Enter a valid email address" },
+      "steps": [
+        { "name": "type at the end", "action": "type", "target": { "role": "textbox", "name": "Work email" }, "text": ".com" },
+        { "name": "replace the address", "action": "type", "target": { "role": "textbox", "name": "Work email" }, "text": "maya@northwind.io", "clear": true }
+      ] },
+    { "id": "textarea", "file": "components/textarea.tsx", "export": "Textarea", "props": { "label": "Feedback", "placeholder": "What could we do better?", "defaultValue": "The new dashboard is much faster. Would love a dark mode.", "maxLength": 280 },
+      "steps": [
+        { "name": "type more", "action": "type", "target": { "role": "textbox", "name": "Feedback" }, "text": " Thanks!" },
+        { "name": "replace it", "action": "type", "target": { "role": "textbox", "name": "Feedback" }, "text": "Ship dark mode first, please.", "clear": true },
+        { "name": "Backspace deletes", "action": "press", "key": "Backspace" }
+      ] },
+    { "id": "select", "file": "components/select.tsx", "export": "SelectField", "props": { "label": "Region", "defaultValue": "eu-west", "options": [{ "value": "us-east", "label": "US East (Virginia)" }, { "value": "eu-west", "label": "EU West (Ireland)" }, { "value": "ap-south", "label": "Asia Pacific (Mumbai)" }] },
+      "steps": [
+        { "name": "ArrowDown picks the next region", "action": "press", "key": "ArrowDown", "target": { "role": "combobox", "name": "Region" } },
+        { "name": "ArrowUp goes back", "action": "press", "key": "ArrowUp" },
+        { "name": "ArrowUp picks the first region", "action": "press", "key": "ArrowUp" }
+      ] },
+    { "id": "switch", "file": "components/switch.tsx", "export": "Switch", "props": { "label": "Email notifications", "description": "Get a summary of activity every Monday.", "defaultChecked": true },
+      "steps": [
+        { "name": "turn off", "action": "click", "target": { "role": "switch", "name": "Email notifications" }, "wait": 400 },
+        { "name": "Space turns it on", "action": "press", "key": "Space", "wait": 400 },
+        { "name": "its label turns it off", "action": "click", "target": { "text": "Email notifications" }, "wait": 400 }
+      ] },
+    { "id": "checkbox", "file": "components/checkbox.tsx", "export": "Checkbox", "props": { "label": "Accept terms and conditions", "description": "You agree to our Terms of Service and Privacy Policy.", "defaultChecked": true },
+      "steps": [
+        { "name": "uncheck", "action": "click", "target": { "role": "checkbox", "name": "Accept terms and conditions" } },
+        { "name": "Space checks it", "action": "press", "key": "Space" },
+        { "name": "its label unchecks it", "action": "click", "target": { "text": "Accept terms and conditions" } }
+      ] },
+    { "id": "radio-group", "file": "components/radio-group.tsx", "export": "RadioGroup", "props": { "legend": "Billing cycle", "defaultValue": "yearly", "options": [{ "value": "monthly", "label": "Monthly", "description": "$12 per seat, billed monthly" }, { "value": "yearly", "label": "Yearly", "description": "$10 per seat, billed annually" }] },
+      "steps": [
+        { "name": "pick monthly by its label", "action": "click", "target": { "text": "Monthly" } },
+        { "name": "ArrowDown picks yearly", "action": "press", "key": "ArrowDown", "target": { "selector": "input[type=\"radio\"][value=\"monthly\"]" } },
+        { "name": "ArrowUp picks monthly", "action": "press", "key": "ArrowUp" }
+      ] },
+    { "id": "tabs", "file": "components/tabs.tsx", "export": "Tabs", "props": { "defaultValue": "activity", "items": [{ "id": "overview", "label": "Overview", "content": "A summary of usage across all projects this month." }, { "id": "activity", "label": "Activity", "count": 12, "content": "12 new events since your last visit." }, { "id": "settings", "label": "Settings", "content": "Manage members, billing and integrations." }] },
+      "steps": [
+        { "name": "pick Overview", "action": "click", "target": { "role": "tab", "name": "Overview" }, "wait": 500 },
+        { "name": "ArrowRight picks Activity", "action": "press", "key": "ArrowRight", "wait": 500 },
+        { "name": "ArrowRight picks Settings", "action": "press", "key": "ArrowRight", "wait": 500 },
+        { "name": "ArrowLeft picks Activity", "action": "press", "key": "ArrowLeft", "wait": 500 }
+      ] },
+    { "id": "accordion", "file": "components/accordion.tsx", "export": "Accordion", "props": { "defaultOpen": ["refunds"], "items": [{ "id": "trial", "question": "How long is the free trial?", "answer": "14 days, no credit card required." }, { "id": "refunds", "question": "Do you offer refunds?", "answer": "Yes. If you cancel within 30 days of a charge, we refund it in full." }, { "id": "seats", "question": "Can I change seats later?", "answer": "Add or remove seats at any time from Billing." }] },
+      "steps": [
+        { "name": "open the trial question", "action": "click", "target": { "role": "button", "name": "How long is the free trial?" }, "wait": 400 },
+        { "name": "close it again", "action": "click", "target": { "role": "button", "name": "How long is the free trial?" }, "wait": 400 },
+        { "name": "Enter opens it", "action": "press", "key": "Enter", "wait": 400 },
+        { "name": "open the refunds question", "action": "click", "target": { "role": "button", "name": "Do you offer refunds?" }, "wait": 400 }
+      ] },
+    { "id": "dialog", "file": "components/dialog.tsx", "export": "ConfirmDialog", "props": { "open": true, "title": "Delete project?", "description": "This permanently deletes marketing-site and its 14 deployments. This cannot be undone.", "confirmLabel": "Delete", "destructive": true },
+      "steps": [
+        { "name": "focus starts on the panel", "action": "wait", "wait": 0 },
+        { "name": "Tab reaches Close", "action": "press", "key": "Tab" },
+        { "name": "Tab reaches Cancel", "action": "press", "key": "Tab" },
+        { "name": "Escape leaves it open (it is controlled)", "action": "press", "key": "Escape" },
+        { "name": "click Delete", "action": "click", "target": { "role": "button", "name": "Delete" } }
+      ] },
+    { "id": "dropdown-menu", "file": "components/dropdown-menu.tsx", "export": "DropdownMenu", "props": { "label": "Account", "defaultOpen": true, "items": [{ "id": "profile", "label": "Profile", "icon": "user", "shortcut": "⇧P" }, { "id": "billing", "label": "Billing", "icon": "billing" }, { "id": "settings", "label": "Settings", "icon": "settings", "shortcut": "⌘," }, { "id": "logout", "label": "Log out", "icon": "logout", "danger": true }] },
+      "steps": [
+        { "name": "hover highlights Billing", "action": "hover", "target": { "role": "menuitem", "name": "Billing" }, "wait": 200 },
+        { "name": "ArrowDown highlights Settings", "action": "press", "key": "ArrowDown", "target": { "role": "button", "name": "Account" }, "wait": 200 },
+        { "name": "ArrowUp highlights Billing", "action": "press", "key": "ArrowUp", "wait": 200 },
+        { "name": "Escape closes it", "action": "press", "key": "Escape", "wait": 300 },
+        { "name": "the trigger opens it", "action": "click", "target": { "role": "button", "name": "Account" }, "wait": 300 },
+        { "name": "Log out picks and closes", "action": "click", "target": { "role": "menuitem", "name": "Log out" }, "wait": 300 }
+      ] },
+    { "id": "tooltip", "file": "components/tooltip.tsx", "export": "Tooltip", "props": { "content": "Copy link to clipboard", "defaultOpen": true }, "children": "Share",
+      "steps": [
+        { "name": "hover keeps it open", "action": "hover", "target": { "text": "Share" }, "wait": 100 },
+        { "name": "leaving hides it", "action": "leave", "wait": 300 },
+        { "name": "hover waits its delay", "action": "hover", "target": { "text": "Share" }, "wait": 150 },
+        { "name": "then it shows", "action": "wait", "wait": 600 }
+      ] },
+    { "id": "avatar-group", "file": "components/avatar-group.tsx", "export": "AvatarGroup", "props": { "max": 4, "people": [{ "name": "Maya Patel" }, { "name": "Leo Okafor" }, { "name": "Sofia Lindqvist" }, { "name": "Kenji Watanabe" }, { "name": "Ana Ruiz" }, { "name": "Tom Becker" }] } },
+    { "id": "progress", "file": "components/progress.tsx", "export": "Progress", "props": { "label": "Storage used", "value": 68 } },
+    { "id": "skeleton", "file": "components/skeleton.tsx", "export": "ListSkeleton", "props": { "rows": 3 } },
+    { "id": "alert", "file": "components/alert.tsx", "export": "Alert", "props": { "variant": "warning", "title": "Your trial ends in 3 days", "dismissible": true }, "children": "Add a payment method to keep your projects running." },
+    { "id": "toast", "file": "components/toast.tsx", "export": "Toaster", "props": { "initialToasts": [{ "id": "1", "type": "success", "title": "Changes saved", "description": "Your profile was updated." }, { "id": "2", "type": "error", "title": "Upload failed", "description": "report.pdf is larger than 10 MB." }] },
+      "steps": [
+        { "name": "close the first toast", "action": "click", "target": { "selector": "button[aria-label=\"Close\"] >> nth=0" }, "wait": 1200 }
+      ] },
+    { "id": "pagination", "file": "components/pagination.tsx", "export": "Pagination", "props": { "totalPages": 12, "defaultPage": 5 },
+      "steps": [
+        { "name": "next page", "action": "click", "target": { "role": "button", "name": "Next" } },
+        { "name": "last page", "action": "click", "target": { "role": "button", "name": "12" } },
+        { "name": "previous page", "action": "click", "target": { "role": "button", "name": "Prev" } },
+        { "name": "first page", "action": "click", "target": { "role": "button", "name": "1" } }
+      ] },
+    { "id": "breadcrumb", "file": "components/breadcrumb.tsx", "export": "Breadcrumb", "props": { "items": [{ "label": "Projects", "href": "/projects" }, { "label": "marketing-site", "href": "/projects/marketing-site" }, { "label": "Deployments" }] },
+      "steps": [
+        { "name": "a link click stays on the page", "action": "click", "target": { "role": "link", "name": "Projects" } },
+        { "name": "the home link too", "action": "click", "target": { "role": "link", "name": "Home" } }
+      ] },
+    { "id": "stepper", "file": "components/stepper.tsx", "export": "Stepper", "props": { "currentStep": 1, "steps": [{ "title": "Account", "description": "Name and email" }, { "title": "Workspace", "description": "Team and URL" }, { "title": "Invite", "description": "Add teammates" }, { "title": "Done" }] } },
+    { "id": "pricing-card", "file": "components/pricing-card.tsx", "export": "PricingCard", "props": { "plan": "Pro", "description": "For growing teams that ship every day.", "price": 29, "highlighted": true, "features": ["Unlimited projects", "Preview deployments", "Role-based access", "Priority support"] } },
+    { "id": "stat-tile", "file": "components/stat-tile.tsx", "export": "StatTile", "props": { "label": "Monthly recurring revenue", "value": 48290, "format": "currency", "change": 12.4, "trend": [31, 34, 33, 38, 41, 40, 44, 48] } },
+    { "id": "data-table", "file": "components/data-table.tsx", "export": "DataTable", "props": { "rows": [{ "id": "INV-1042", "customer": "Acme Corp", "status": "paid", "amount": 1250, "date": "Nov 02" }, { "id": "INV-1043", "customer": "Globex", "status": "pending", "amount": 840.5, "date": "Nov 09" }, { "id": "INV-1044", "customer": "Initech", "status": "overdue", "amount": 3100, "date": "Oct 18" }, { "id": "INV-1045", "customer": "Umbrella", "status": "paid", "amount": 99, "date": "Nov 21" }] },
+      "steps": [
+        { "name": "sort by amount", "action": "click", "target": { "role": "button", "name": "Amount" } },
+        { "name": "sort by amount, descending", "action": "click", "target": { "role": "button", "name": "Amount" } },
+        { "name": "select all", "action": "click", "target": { "role": "checkbox", "name": "Select all" } },
+        { "name": "deselect Globex", "action": "click", "target": { "role": "checkbox", "name": "Select Globex" } }
+      ] },
+    { "id": "empty-state", "file": "components/empty-state.tsx", "export": "EmptyState", "props": { "icon": "inbox", "title": "No invoices yet", "description": "Invoices you create or receive will show up here.", "actionLabel": "New invoice" } },
+    { "id": "navbar", "file": "components/navbar.tsx", "export": "Navbar", "props": { "brand": "Northwind", "activeHref": "/dashboard", "userName": "Maya Patel", "unread": 3, "links": [{ "label": "Dashboard", "href": "/dashboard" }, { "label": "Projects", "href": "/projects" }, { "label": "Team", "href": "/team" }] },
+      "steps": [
+        { "name": "open the menu", "action": "click", "target": { "role": "button", "name": "Open menu" }, "wait": 400 },
+        { "name": "close the menu", "action": "click", "target": { "role": "button", "name": "Open menu" }, "wait": 400 }
+      ] },
+    { "id": "sidebar-nav", "file": "components/sidebar-nav.tsx", "export": "SidebarNav", "props": { "activeId": "projects", "sections": [{ "title": "Workspace", "items": [{ "id": "dashboard", "label": "Dashboard", "icon": "dashboard" }, { "id": "projects", "label": "Projects", "icon": "projects", "badge": 8 }, { "id": "team", "label": "Team", "icon": "team" }] }, { "title": "Admin", "items": [{ "id": "reports", "label": "Reports", "icon": "reports" }, { "id": "settings", "label": "Settings", "icon": "settings" }] }] },
+      "steps": [
+        { "name": "go to Team", "action": "click", "target": { "role": "button", "name": "Team" } },
+        { "name": "collapse Admin", "action": "click", "target": { "role": "button", "name": "Admin" } },
+        { "name": "collapse Workspace", "action": "click", "target": { "role": "button", "name": "Workspace" } }
+      ] },
+    { "id": "search-field", "file": "components/search-field.tsx", "export": "SearchField", "props": { "placeholder": "Search projects…", "shortcut": "/" },
+      "steps": [
+        { "name": "the shortcut focuses it", "action": "press", "key": "/" },
+        { "name": "type a query", "action": "type", "target": { "selector": "input[type=\"search\"]" }, "text": "billing" },
+        { "name": "Escape clears it", "action": "press", "key": "Escape" },
+        { "name": "type another", "action": "type", "target": { "selector": "input[type=\"search\"]" }, "text": "api" },
+        { "name": "the clear button clears it", "action": "click", "target": { "role": "button", "name": "Clear search" } }
+      ] },
+    { "id": "tag-input", "file": "components/tag-input.tsx", "export": "TagInput", "props": { "label": "Topics", "defaultTags": ["design", "react", "billing"], "maxTags": 6 },
+      "steps": [
+        { "name": "type a tag", "action": "type", "target": { "role": "textbox", "name": "Topics" }, "text": "vue" },
+        { "name": "Enter adds it", "action": "press", "key": "Enter" },
+        { "name": "Backspace removes the last tag", "action": "press", "key": "Backspace" },
+        { "name": "remove react", "action": "click", "target": { "role": "button", "name": "Remove react" } },
+        { "name": "a comma adds a tag", "action": "type", "target": { "role": "textbox", "name": "Topics" }, "text": "ops," }
+      ] },
+    { "id": "rating", "file": "components/rating.tsx", "export": "Rating", "props": { "defaultValue": 4, "size": "md" },
+      "steps": [
+        { "name": "hover previews two stars", "action": "hover", "target": { "role": "radio", "name": "2 stars" }, "wait": 200 },
+        { "name": "click picks two stars", "action": "click", "target": { "role": "radio", "name": "2 stars" }, "wait": 200 },
+        { "name": "clicking it again clears it", "action": "click", "target": { "role": "radio", "name": "2 stars" }, "wait": 200 },
+        { "name": "leaving ends the preview", "action": "leave", "wait": 200 }
+      ] },
+    { "id": "range-slider", "file": "components/range-slider.tsx", "export": "RangeSlider", "props": { "label": "Monthly budget", "min": 0, "max": 500, "step": 10, "defaultValue": 220, "unit": " USD" },
+      "steps": [
+        { "name": "ArrowRight steps up", "action": "press", "key": "ArrowRight", "target": { "role": "slider", "name": "Monthly budget" } },
+        { "name": "End goes to the maximum", "action": "press", "key": "End" },
+        { "name": "Home goes to the minimum", "action": "press", "key": "Home" },
+        { "name": "a click on the track jumps there", "action": "click", "target": { "selector": "div:has(> [role=\"slider\"])" } }
+      ] },
+    { "id": "segmented-control", "file": "components/segmented-control.tsx", "export": "SegmentedControl", "props": { "options": ["Day", "Week", "Month", "Year"], "defaultValue": "Week" },
+      "steps": [
+        { "name": "pick Month", "action": "click", "target": { "role": "radio", "name": "Month" }, "wait": 500 },
+        { "name": "pick Day", "action": "click", "target": { "role": "radio", "name": "Day" }, "wait": 500 },
+        { "name": "pick Year", "action": "click", "target": { "role": "radio", "name": "Year" }, "wait": 500 }
+      ] },
+    { "id": "dropzone", "file": "components/dropzone.tsx", "export": "Dropzone", "props": { "maxSizeMb": 25, "hint": "PNG, JPG or PDF up to 25 MB" } },
+    { "id": "kbd", "file": "components/kbd.tsx", "export": "Shortcut", "props": { "keys": "mod+shift+k", "label": "Open command menu" } },
+    { "id": "particle-field", "file": "components/particle-field.tsx", "export": "ParticleField", "props": { "count": 50 }, "fill": true },
+    { "id": "motion-button", "file": "components/motion-button.tsx", "export": "MotionButton", "props": { "tone": "brand" }, "children": "Start free trial",
+      "steps": [
+        { "name": "Tab focuses it", "action": "press", "key": "Tab" }
+      ] },
+    { "id": "activity-feed", "file": "components/activity-feed.tsx", "export": "ActivityFeed", "props": { "items": [{ "id": "a1", "kind": "deploy", "actor": "Leo", "text": "deployed main to production", "time": "2m" }, { "id": "a2", "kind": "comment", "actor": "Maya", "text": "commented on Pricing page copy", "time": "18m" }, { "id": "a3", "kind": "invite", "actor": "Sofia", "text": "invited kenji@northwind.io", "time": "1h" }] } },
+    { "id": "expandable-card", "file": "components/expandable-card.tsx", "export": "ExpandableCard", "props": { "title": "Usage-based billing", "summary": "Pay only for the builds you run.", "details": ["First 1,000 build minutes are free", "$0.008 per minute after that", "Invoiced on the 1st of each month"] },
+      "steps": [
+        { "name": "expand", "action": "click", "target": { "text": "Usage-based billing" }, "wait": 700 },
+        { "name": "collapse", "action": "click", "target": { "text": "Usage-based billing" }, "wait": 700 }
+      ] },
+    { "id": "copy-button", "file": "components/copy-button.tsx", "export": "CopyButton", "props": { "value": "npm install @northwind/sdk", "label": "Copy install command" },
+      "steps": [
+        { "name": "copy", "action": "click", "target": { "role": "button", "name": "Copy install command" } },
+        { "name": "it resets", "action": "wait", "wait": 1700 }
+      ] }
+  ]
+}

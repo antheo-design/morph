@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-*/
+.test-build/
+.test-build-*/
+.corpus-out/
+.corpus-out-*/
+.verify-out/
+.scorecard/
+.benchmark/
+.typecheck-virtual/
+.ng-virtual/

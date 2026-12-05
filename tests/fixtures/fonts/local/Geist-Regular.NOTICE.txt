@@ -1,0 +1,9 @@
+Geist-Regular.ttf
+
+Font: Geist Regular (family Geist)
+Copyright 2024 The Geist Project Authors (https://github.com/vercel/geist-font.git)
+Licence: SIL Open Font License 1.1 (https://openfontlicense.org), as stated in the font's own name table.
+
+Source of this copy: node_modules/next/dist/compiled/@vercel/og/Geist-Regular.ttf in the `next` package, version 16.3.3.
+The file is unmodified and is used only as a test fixture (tests/unit/fonts-local.test.ts); it is not part of the
+published package.

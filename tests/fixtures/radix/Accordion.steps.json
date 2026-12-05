@@ -1,0 +1,5 @@
+[
+  { "name": "open the returns item", "action": "click", "target": { "role": "button", "name": "What is the return policy?" } },
+  { "name": "close it with Enter", "action": "press", "key": "Enter" },
+  { "name": "open support", "action": "click", "target": { "role": "button", "name": "How do I reach support?" } }
+]

@@ -1,0 +1,5 @@
+[
+  { "name": "hover the link", "action": "hover", "target": { "selector": "[data-slot=hover-card-trigger]" }, "wait": 600 },
+  { "name": "Escape closes it", "action": "press", "key": "Escape", "wait": 600 },
+  { "name": "focus the link", "action": "focus", "target": { "selector": "[data-slot=hover-card-trigger]" }, "wait": 600 }
+]

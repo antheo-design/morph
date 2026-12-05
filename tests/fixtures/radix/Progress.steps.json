@@ -1,0 +1,4 @@
+[
+  { "name": "upload more", "action": "click", "target": { "role": "button", "name": "Upload more" } },
+  { "name": "upload more again", "action": "click", "target": { "role": "button", "name": "Upload more" } }
+]

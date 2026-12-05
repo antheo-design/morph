@@ -1,0 +1,5 @@
+[
+  { "name": "hover the trigger", "action": "hover", "target": { "role": "button", "name": "Hover me" }, "wait": 600 },
+  { "name": "Escape closes it", "action": "press", "key": "Escape", "wait": 600 },
+  { "name": "focus the trigger", "action": "focus", "target": { "role": "button", "name": "Hover me" }, "wait": 600 }
+]

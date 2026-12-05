@@ -1,0 +1,5 @@
+[
+  { "name": "pick Password", "action": "click", "target": { "role": "tab", "name": "Password" } },
+  { "name": "next tab with ArrowRight", "action": "press", "key": "ArrowRight" },
+  { "name": "wrap to the first", "action": "press", "key": "ArrowRight" }
+]

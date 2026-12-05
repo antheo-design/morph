@@ -1,0 +1,5 @@
+[
+  { "name": "scroll a page down", "action": "press", "key": "PageDown", "target": { "selector": "[data-slot=scroll-area-viewport]" }, "wait": 600 },
+  { "name": "scroll to the end", "action": "press", "key": "End", "wait": 600 },
+  { "name": "scroll back to the start", "action": "press", "key": "Home", "wait": 600 }
+]

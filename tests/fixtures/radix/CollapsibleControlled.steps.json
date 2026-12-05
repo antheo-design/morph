@@ -1,0 +1,5 @@
+[
+  { "name": "open the list", "action": "click", "target": { "role": "button", "name": "Pinned repositories" } },
+  { "name": "a close the parent refuses", "action": "click", "target": { "role": "button", "name": "Pinned repositories" } },
+  { "name": "refused again with Enter", "action": "press", "key": "Enter" }
+]

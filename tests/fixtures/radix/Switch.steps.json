@@ -1,0 +1,6 @@
+[
+  { "name": "turn airplane mode on", "action": "click", "target": { "role": "switch", "name": "Airplane mode" } },
+  { "name": "turn it off with Space", "action": "press", "key": "Space" },
+  { "name": "turn it on with Enter", "action": "press", "key": "Enter" },
+  { "name": "turn Wi-Fi off", "action": "click", "target": { "role": "switch", "name": "Wi-Fi" } }
+]

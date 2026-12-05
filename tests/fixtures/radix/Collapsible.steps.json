@@ -1,0 +1,6 @@
+[
+  { "name": "show all", "action": "click", "target": { "role": "button", "name": "Show all" } },
+  { "name": "hide them with Enter", "action": "press", "key": "Enter" },
+  { "name": "show them with Space", "action": "press", "key": "Space" },
+  { "name": "close the release notes", "action": "click", "target": { "role": "button", "name": "Release notes" } }
+]

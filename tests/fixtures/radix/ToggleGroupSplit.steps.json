@@ -1,0 +1,6 @@
+[
+  { "name": "turn italic on", "action": "click", "target": { "selector": "[aria-label=Italic]" } },
+  { "name": "move to Underline with ArrowRight", "action": "press", "key": "ArrowRight" },
+  { "name": "press Underline with Space", "action": "press", "key": "Space" },
+  { "name": "turn bold off", "action": "click", "target": { "selector": "[aria-label=Bold]" } }
+]

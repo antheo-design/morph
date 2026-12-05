@@ -1,0 +1,51 @@
+# Command line and API
+
+## Install and quick start
+
+Needs Node 20 or later. Angular output needs the Node its packages ask for (Angular 22.2: `^22.22.3`, `^24.15.0` or 26 and later); on an older Node npm leaves some Angular packages out without an error, and Vue and Svelte still work.
+
+The package is not on npm yet. Until it is, build it from this repository (see the [README](../README.md#quick-start)) and run `node dist/cli.js` where the lines below say `npx antheo-morph`. Building from source needs that newer Node too, because the source is compiled against the Angular packages and `@babel/core` 8 (which asks for `^22.18.0` or 24.11 and later).
+
+```sh
+npm i -D @antheo/morph   # once it is published
+
+# what is in a file, without converting it
+npx antheo-morph analyze src/components/Button.tsx
+
+# convert; Vue and Svelte by default, Angular and React Native by name
+# (Angular is held to the same checks as Vue and Svelte; only React Native is experimental)
+npx antheo-morph convert src/components/Button.tsx --out morph-out
+npx antheo-morph convert src/components/Button.tsx --target vue,svelte,angular --out morph-out
+
+# convert a whole folder and write a report
+npx antheo-morph batch src/components --out morph-out --report report.json
+
+# a shadcn-format registry item into this Vue, Svelte or Angular project (prints the npm install line, never runs it)
+npx antheo-morph add https://ui.shadcn.com/r/styles/new-york-v4/checkbox.json
+
+# a folder of React components as shadcn-format registries for Vue, Svelte and Angular, with a scorecard
+npx antheo-morph publish src/components --out registry-out
+
+# render React and the output side by side and compare (Vue and Svelte by default, Angular with --target)
+npx antheo-morph verify src/components/Button.tsx --states idle,hover,active --report-dir verify-out
+npx antheo-morph verify src/components/Button.tsx --target vue,svelte,angular
+```
+
+Output goes to `<out>/<target>/`. Without `--out`, `convert` only prints the result. `convert` exits with 2 when the file is `unsupported`; `verify` exits with 3 when a target scores under 99 percent or leaks after unmount; `gate` exits with 3 when a gate fails. Other failures exit with 1. `--json` prints the full result for every command.
+
+```ts
+import { analyze, compile, batch, verify } from '@antheo/morph';
+
+const result = await compile('src/components/Button.tsx', { targets: ['vue', 'svelte', 'angular'] });
+for (const t of result.targets) console.log(t.target, t.status, t.validated, t.diagnostics);
+```
+
+`compile` options: `targets`, `validate` (run the real compilers, default on), `typecheck` (strict type check of Vue and Svelte output, default on, needs `validate`), `root` and `aliases` (imports may not leave the root; aliases default to `tsconfig` `paths`), and `signal` (an `AbortSignal`). `compile` returns diagnostics and does not throw on unconvertible code. It rejects only for input problems: a file that is not valid TSX, a missing file, a path outside the root, or an entry file over 512 KB. An imported file that is too large or cannot be parsed is a located error on that file, and an import graph over 400 local files stops at 400 with a `graph-too-large` error; the files already read still convert.
+
+Packages your code imports (anything other than the framework runtime and its motion and icon packages) are resolved from your own project, its `node_modules` and its `tsconfig` `paths`, both for the type check of the Vue and Svelte output and for the Angular compile. Pass `root` when the project is not the nearest folder with a `tsconfig.json` or `package.json`. The `tsconfig` is read for `paths` (keys ending in `*` and exact keys), `baseUrl` and `extends`. A component written `const Card: FC<Props> = ...` (also `React.FC`, `FunctionComponent`) takes its props type from the annotation.
+
+An optional assisted mode, `--ai --provider <name>` on `convert` and `verify`, asks a model to write what the compiler refused, and keeps its file only if it passes every gate (see [Assisted mode](assisted-mode.md#assisted-mode) and [Providers](assisted-mode.md#providers)). It sends your component's source to the provider you name, and only when you give the option. `gate` runs the same gates on a file you or an agent in your editor wrote, with no model and no key ([Gate](gate.md#gate), [SKILL.md](gate.md#skillmd-the-loop-for-an-agent-in-your-editor), [MCP server](gate.md#mcp-server)). `add` fetches a shadcn-format registry item you name, over HTTPS from public addresses only ([Add](registry.md#add)). `--fonts` downloads `next/font/google` files from Google Fonts (see [Fonts](what-converts.md#fonts-nextfont)). Everything else here runs offline.
+
+---
+
+[Back to the README](../README.md)

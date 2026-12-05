@@ -1,0 +1,8 @@
+[
+  { "name": "pick Default", "action": "click", "target": { "role": "radio", "name": "Default" } },
+  { "name": "next with ArrowDown", "action": "press", "key": "ArrowDown", "hold": 60 },
+  { "name": "next again with ArrowDown", "action": "press", "key": "ArrowDown", "hold": 60 },
+  { "name": "wrap with ArrowDown", "action": "press", "key": "ArrowDown", "hold": 60 },
+  { "name": "back with ArrowUp", "action": "press", "key": "ArrowUp", "hold": 60 },
+  { "name": "pick Comfortable with Space", "action": "press", "key": "Space", "target": { "role": "radio", "name": "Comfortable" } }
+]

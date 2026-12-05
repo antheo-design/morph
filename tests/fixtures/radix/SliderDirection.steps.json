@@ -1,0 +1,6 @@
+[
+  { "name": "focus the thumb", "action": "focus", "target": { "role": "slider" } },
+  { "name": "ArrowRight goes down in right to left", "action": "press", "key": "ArrowRight" },
+  { "name": "ArrowLeft goes up in right to left", "action": "press", "key": "ArrowLeft" },
+  { "name": "drag the thumb right (down in right to left)", "action": "drag", "target": { "role": "slider" }, "to": { "dx": 80, "dy": 0 } }
+]

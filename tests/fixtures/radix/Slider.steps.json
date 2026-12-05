@@ -1,0 +1,7 @@
+[
+  { "name": "focus the thumb", "action": "focus", "target": { "role": "slider" } },
+  { "name": "step up with ArrowRight", "action": "press", "key": "ArrowRight" },
+  { "name": "step down with ArrowLeft", "action": "press", "key": "ArrowLeft" },
+  { "name": "Home goes to the minimum", "action": "press", "key": "Home" },
+  { "name": "End goes to the maximum", "action": "press", "key": "End" }
+]

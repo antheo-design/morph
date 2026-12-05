@@ -1,0 +1,5 @@
+[
+  { "name": "pick alpha", "action": "click", "target": { "role": "button", "name": "alpha 0" } },
+  { "name": "pick gamma", "action": "click", "target": { "role": "button", "name": "gamma 1" } },
+  { "name": "pick delta", "action": "click", "target": { "role": "button", "name": "delta 2" } }
+]

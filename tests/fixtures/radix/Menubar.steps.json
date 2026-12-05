@@ -1,0 +1,12 @@
+[
+  { "name": "open File", "action": "click", "target": { "role": "menuitem", "name": "File" } },
+  { "name": "move to Edit with ArrowRight", "action": "press", "key": "ArrowRight", "hold": 60 },
+  { "name": "move to Redo", "action": "press", "key": "ArrowDown", "hold": 60 },
+  { "name": "pick Redo with Enter", "action": "press", "key": "Enter", "hold": 60 },
+  { "name": "open View", "action": "click", "target": { "role": "menuitem", "name": "View" } },
+  { "name": "hide the bookmarks", "action": "click", "target": { "role": "menuitemcheckbox", "name": "Show bookmarks" } },
+  { "name": "open View again", "action": "click", "target": { "role": "menuitem", "name": "View" } },
+  { "name": "pick Benoit", "action": "click", "target": { "role": "menuitemradio", "name": "Benoit" } },
+  { "name": "open File again", "action": "click", "target": { "role": "menuitem", "name": "File" } },
+  { "name": "Escape closes it", "action": "press", "key": "Escape" }
+]

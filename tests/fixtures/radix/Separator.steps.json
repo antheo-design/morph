@@ -1,0 +1,5 @@
+[
+  { "name": "line them up", "action": "click", "target": { "role": "button", "name": "Line them up" } },
+  { "name": "stack them with Enter", "action": "press", "key": "Enter" },
+  { "name": "line them up with Space", "action": "press", "key": "Space" }
+]

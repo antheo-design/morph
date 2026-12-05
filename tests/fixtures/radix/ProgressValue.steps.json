@@ -1,0 +1,5 @@
+[
+  { "name": "start with 25 minutes", "action": "click", "target": { "role": "button", "name": "Add 25 minutes" } },
+  { "name": "add 25 more", "action": "click", "target": { "role": "button", "name": "Add 25 minutes" } },
+  { "name": "complete it", "action": "click", "target": { "role": "button", "name": "Add 25 minutes" } }
+]

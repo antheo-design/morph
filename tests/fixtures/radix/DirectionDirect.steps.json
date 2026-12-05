@@ -1,0 +1,7 @@
+[
+  { "name": "pick One", "action": "click", "target": { "selector": "[aria-label=One]" } },
+  { "name": "ArrowLeft moves on in right to left", "action": "press", "key": "ArrowLeft" },
+  { "name": "pick Two with Space", "action": "press", "key": "Space" },
+  { "name": "ArrowRight moves back", "action": "press", "key": "ArrowRight" },
+  { "name": "pick One with Enter", "action": "press", "key": "Enter" }
+]

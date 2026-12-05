@@ -1,0 +1,14 @@
+[
+  { "name": "focus the volume thumb", "action": "focus", "target": { "selector": "[aria-label=Volume] [role=slider]" } },
+  { "name": "PageUp moves ten steps", "action": "press", "key": "PageUp" },
+  { "name": "PageDown moves back ten steps", "action": "press", "key": "PageDown" },
+  { "name": "End goes to the maximum", "action": "press", "key": "End" },
+  { "name": "drag the volume thumb left", "action": "drag", "target": { "selector": "[aria-label=Volume] [role=slider]" }, "to": { "dx": -90, "dy": 0 } },
+  { "name": "click the volume track", "action": "click", "target": { "selector": "[aria-label=Volume] [data-slot=slider-track]" } },
+  { "name": "focus the balance thumb", "action": "focus", "target": { "selector": "[aria-label=Balance] [role=slider]" } },
+  { "name": "ArrowRight goes down in right to left", "action": "press", "key": "ArrowRight" },
+  { "name": "ArrowLeft goes up in right to left", "action": "press", "key": "ArrowLeft" },
+  { "name": "drag the balance thumb left (up in right to left)", "action": "drag", "target": { "selector": "[aria-label=Balance] [role=slider]" }, "to": { "dx": -60, "dy": 0 } },
+  { "name": "drag the upper range thumb left", "action": "drag", "target": { "selector": "[aria-label=Range] [aria-label=Maximum]" }, "to": { "dx": -100, "dy": 0 } },
+  { "name": "Home moves the lower range thumb to the minimum", "action": "press", "key": "Home" }
+]

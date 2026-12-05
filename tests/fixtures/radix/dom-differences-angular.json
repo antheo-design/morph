@@ -1,0 +1,1378 @@
+{
+  "Toggle": {
+    "differences": []
+  },
+  "Separator": {
+    "differences": []
+  },
+  "Label": {
+    "differences": []
+  },
+  "Switch": {
+    "why": "radix-ng puts a native checkbox input (aria-hidden, tabindex -1) after each switch button and keeps it checked with the switch; Radix adds one only inside a form. The verify facts read it as an unnamed checkbox.",
+    "differences": [
+      {
+        "step": "turn Wi-Fi off",
+        "fact": "checkbox \"\" #2 checked",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "turn Wi-Fi off",
+        "fact": "checkbox \"\" checked",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "turn airplane mode on",
+        "fact": "checkbox \"\" #2 checked",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "turn airplane mode on",
+        "fact": "checkbox \"\" checked",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "turn it off with Space",
+        "fact": "checkbox \"\" #2 checked",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "turn it off with Space",
+        "fact": "checkbox \"\" checked",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "turn it on with Enter",
+        "fact": "checkbox \"\" #2 checked",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "turn it on with Enter",
+        "fact": "checkbox \"\" checked",
+        "react": null,
+        "actual": "true"
+      }
+    ]
+  },
+  "Progress": {
+    "differences": []
+  },
+  "AspectRatio": {
+    "differences": []
+  },
+  "ProgressValue": {
+    "differences": []
+  },
+  "ToggleGroup": {
+    "why": "Radix renders the items of a single-selection group as radios (role=radio with aria-checked); radix-ng renders them as toggle buttons (aria-pressed), so the facts name the same items under another role. The pressed item, its data-state and the focus are the same as React's.",
+    "differences": [
+      {
+        "step": "align center",
+        "fact": "radio \"Left\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "align center",
+        "fact": "radio \"Left\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "align center",
+        "fact": "radio \"Center\" aria-checked",
+        "react": "true",
+        "actual": null
+      },
+      {
+        "step": "align center",
+        "fact": "radio \"Center\" data-state",
+        "react": "on",
+        "actual": null
+      },
+      {
+        "step": "align center",
+        "fact": "radio \"Right\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "align center",
+        "fact": "radio \"Right\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "align center",
+        "fact": "focus",
+        "react": "radio \"Center\"",
+        "actual": "button \"Center\""
+      },
+      {
+        "step": "align center",
+        "fact": "button \"Left\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "align center",
+        "fact": "button \"Left\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "align center",
+        "fact": "button \"Center\" aria-pressed",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "align center",
+        "fact": "button \"Center\" data-state",
+        "react": null,
+        "actual": "on"
+      },
+      {
+        "step": "align center",
+        "fact": "button \"Right\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "align center",
+        "fact": "button \"Right\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "radio \"Left\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "radio \"Left\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "radio \"Center\" aria-checked",
+        "react": "true",
+        "actual": null
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "radio \"Center\" data-state",
+        "react": "on",
+        "actual": null
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "radio \"Right\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "radio \"Right\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "focus",
+        "react": "radio \"Right\"",
+        "actual": "button \"Right\""
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "button \"Left\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "button \"Left\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "button \"Center\" aria-pressed",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "button \"Center\" data-state",
+        "react": null,
+        "actual": "on"
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "button \"Right\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "button \"Right\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "radio \"Left\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "radio \"Left\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "radio \"Center\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "radio \"Center\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "radio \"Right\" aria-checked",
+        "react": "true",
+        "actual": null
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "radio \"Right\" data-state",
+        "react": "on",
+        "actual": null
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "focus",
+        "react": "radio \"Right\"",
+        "actual": "button \"Right\""
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "button \"Left\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "button \"Left\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "button \"Center\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "button \"Center\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "button \"Right\" aria-pressed",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "button \"Right\" data-state",
+        "react": null,
+        "actual": "on"
+      },
+      {
+        "step": "turn italic on",
+        "fact": "radio \"Left\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "turn italic on",
+        "fact": "radio \"Left\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "turn italic on",
+        "fact": "radio \"Center\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "turn italic on",
+        "fact": "radio \"Center\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "turn italic on",
+        "fact": "radio \"Right\" aria-checked",
+        "react": "true",
+        "actual": null
+      },
+      {
+        "step": "turn italic on",
+        "fact": "radio \"Right\" data-state",
+        "react": "on",
+        "actual": null
+      },
+      {
+        "step": "turn italic on",
+        "fact": "button \"Left\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "turn italic on",
+        "fact": "button \"Left\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "turn italic on",
+        "fact": "button \"Center\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "turn italic on",
+        "fact": "button \"Center\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "turn italic on",
+        "fact": "button \"Right\" aria-pressed",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "turn italic on",
+        "fact": "button \"Right\" data-state",
+        "react": null,
+        "actual": "on"
+      },
+      {
+        "step": "turn bold off",
+        "fact": "radio \"Left\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "turn bold off",
+        "fact": "radio \"Left\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "turn bold off",
+        "fact": "radio \"Center\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "turn bold off",
+        "fact": "radio \"Center\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "turn bold off",
+        "fact": "radio \"Right\" aria-checked",
+        "react": "true",
+        "actual": null
+      },
+      {
+        "step": "turn bold off",
+        "fact": "radio \"Right\" data-state",
+        "react": "on",
+        "actual": null
+      },
+      {
+        "step": "turn bold off",
+        "fact": "button \"Left\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "turn bold off",
+        "fact": "button \"Left\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "turn bold off",
+        "fact": "button \"Center\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "turn bold off",
+        "fact": "button \"Center\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "turn bold off",
+        "fact": "button \"Right\" aria-pressed",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "turn bold off",
+        "fact": "button \"Right\" data-state",
+        "react": null,
+        "actual": "on"
+      }
+    ]
+  },
+  "ToggleGroupContext": {
+    "why": "Radix renders the items of a single-selection group as radios (role=radio with aria-checked); radix-ng renders them as toggle buttons (aria-pressed), so the facts name the same items under another role. The pressed item, its data-state and the focus are the same as React's.",
+    "differences": [
+      {
+        "step": "align center",
+        "fact": "radio \"Left\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "align center",
+        "fact": "radio \"Left\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "align center",
+        "fact": "radio \"Center\" aria-checked",
+        "react": "true",
+        "actual": null
+      },
+      {
+        "step": "align center",
+        "fact": "radio \"Center\" data-state",
+        "react": "on",
+        "actual": null
+      },
+      {
+        "step": "align center",
+        "fact": "radio \"Right\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "align center",
+        "fact": "radio \"Right\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "align center",
+        "fact": "focus",
+        "react": "radio \"Center\"",
+        "actual": "button \"Center\""
+      },
+      {
+        "step": "align center",
+        "fact": "button \"Left\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "align center",
+        "fact": "button \"Left\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "align center",
+        "fact": "button \"Center\" aria-pressed",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "align center",
+        "fact": "button \"Center\" data-state",
+        "react": null,
+        "actual": "on"
+      },
+      {
+        "step": "align center",
+        "fact": "button \"Right\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "align center",
+        "fact": "button \"Right\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "radio \"Left\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "radio \"Left\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "radio \"Center\" aria-checked",
+        "react": "true",
+        "actual": null
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "radio \"Center\" data-state",
+        "react": "on",
+        "actual": null
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "radio \"Right\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "radio \"Right\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "focus",
+        "react": "radio \"Right\"",
+        "actual": "button \"Right\""
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "button \"Left\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "button \"Left\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "button \"Center\" aria-pressed",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "button \"Center\" data-state",
+        "react": null,
+        "actual": "on"
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "button \"Right\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "move to Right with ArrowRight",
+        "fact": "button \"Right\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "radio \"Left\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "radio \"Left\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "radio \"Center\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "radio \"Center\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "radio \"Right\" aria-checked",
+        "react": "true",
+        "actual": null
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "radio \"Right\" data-state",
+        "react": "on",
+        "actual": null
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "focus",
+        "react": "radio \"Right\"",
+        "actual": "button \"Right\""
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "button \"Left\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "button \"Left\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "button \"Center\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "button \"Center\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "button \"Right\" aria-pressed",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "press Right with Space",
+        "fact": "button \"Right\" data-state",
+        "react": null,
+        "actual": "on"
+      },
+      {
+        "step": "turn italic on",
+        "fact": "radio \"Left\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "turn italic on",
+        "fact": "radio \"Left\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "turn italic on",
+        "fact": "radio \"Center\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "turn italic on",
+        "fact": "radio \"Center\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "turn italic on",
+        "fact": "radio \"Right\" aria-checked",
+        "react": "true",
+        "actual": null
+      },
+      {
+        "step": "turn italic on",
+        "fact": "radio \"Right\" data-state",
+        "react": "on",
+        "actual": null
+      },
+      {
+        "step": "turn italic on",
+        "fact": "button \"Left\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "turn italic on",
+        "fact": "button \"Left\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "turn italic on",
+        "fact": "button \"Center\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "turn italic on",
+        "fact": "button \"Center\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "turn italic on",
+        "fact": "button \"Right\" aria-pressed",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "turn italic on",
+        "fact": "button \"Right\" data-state",
+        "react": null,
+        "actual": "on"
+      },
+      {
+        "step": "turn bold off",
+        "fact": "radio \"Left\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "turn bold off",
+        "fact": "radio \"Left\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "turn bold off",
+        "fact": "radio \"Center\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "turn bold off",
+        "fact": "radio \"Center\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "turn bold off",
+        "fact": "radio \"Right\" aria-checked",
+        "react": "true",
+        "actual": null
+      },
+      {
+        "step": "turn bold off",
+        "fact": "radio \"Right\" data-state",
+        "react": "on",
+        "actual": null
+      },
+      {
+        "step": "turn bold off",
+        "fact": "button \"Left\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "turn bold off",
+        "fact": "button \"Left\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "turn bold off",
+        "fact": "button \"Center\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "turn bold off",
+        "fact": "button \"Center\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "turn bold off",
+        "fact": "button \"Right\" aria-pressed",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "turn bold off",
+        "fact": "button \"Right\" data-state",
+        "react": null,
+        "actual": "on"
+      }
+    ]
+  },
+  "Accordion": {
+    "differences": []
+  },
+  "RadioGroup": {
+    "differences": []
+  },
+  "Checkbox": {
+    "why": "radix-ng puts a native checkbox input (aria-hidden, tabindex -1) beside each checkbox button and keeps it checked with the button; Radix adds one only inside a form. The verify facts read it as an unnamed checkbox.",
+    "differences": [
+      {
+        "step": "accept the terms",
+        "fact": "checkbox \"\" checked",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "accept the terms",
+        "fact": "checkbox \"\" #2 checked",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "untick with Space",
+        "fact": "checkbox \"\" checked",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "untick with Space",
+        "fact": "checkbox \"\" #2 checked",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "untick the newsletter",
+        "fact": "checkbox \"\" checked",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "untick the newsletter",
+        "fact": "checkbox \"\" #2 checked",
+        "react": null,
+        "actual": "false"
+      }
+    ]
+  },
+  "ToggleGroupSplit": {
+    "differences": []
+  },
+  "DirectionDirect": {
+    "why": "Radix renders the items of a single-selection group as radios (role=radio with aria-checked); radix-ng renders them as toggle buttons (aria-pressed), so the facts name the same items under another role. The pressed item, its data-state and the focus are the same as React's.",
+    "differences": [
+      {
+        "step": "pick One",
+        "fact": "radio \"One\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "pick One",
+        "fact": "radio \"One\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "pick One",
+        "fact": "radio \"Two\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "pick One",
+        "fact": "radio \"Two\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "pick One",
+        "fact": "radio \"Three\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "pick One",
+        "fact": "radio \"Three\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "pick One",
+        "fact": "focus",
+        "react": "radio \"One\"",
+        "actual": "button \"One\""
+      },
+      {
+        "step": "pick One",
+        "fact": "button \"One\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "pick One",
+        "fact": "button \"One\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "pick One",
+        "fact": "button \"Two\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "pick One",
+        "fact": "button \"Two\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "pick One",
+        "fact": "button \"Three\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "pick One",
+        "fact": "button \"Three\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "ArrowLeft moves on in right to left",
+        "fact": "radio \"One\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "ArrowLeft moves on in right to left",
+        "fact": "radio \"One\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "ArrowLeft moves on in right to left",
+        "fact": "radio \"Two\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "ArrowLeft moves on in right to left",
+        "fact": "radio \"Two\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "ArrowLeft moves on in right to left",
+        "fact": "radio \"Three\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "ArrowLeft moves on in right to left",
+        "fact": "radio \"Three\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "ArrowLeft moves on in right to left",
+        "fact": "focus",
+        "react": "radio \"Two\"",
+        "actual": "button \"Two\""
+      },
+      {
+        "step": "ArrowLeft moves on in right to left",
+        "fact": "button \"One\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "ArrowLeft moves on in right to left",
+        "fact": "button \"One\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "ArrowLeft moves on in right to left",
+        "fact": "button \"Two\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "ArrowLeft moves on in right to left",
+        "fact": "button \"Two\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "ArrowLeft moves on in right to left",
+        "fact": "button \"Three\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "ArrowLeft moves on in right to left",
+        "fact": "button \"Three\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "pick Two with Space",
+        "fact": "radio \"One\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "pick Two with Space",
+        "fact": "radio \"One\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "pick Two with Space",
+        "fact": "radio \"Two\" aria-checked",
+        "react": "true",
+        "actual": null
+      },
+      {
+        "step": "pick Two with Space",
+        "fact": "radio \"Two\" data-state",
+        "react": "on",
+        "actual": null
+      },
+      {
+        "step": "pick Two with Space",
+        "fact": "radio \"Three\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "pick Two with Space",
+        "fact": "radio \"Three\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "pick Two with Space",
+        "fact": "focus",
+        "react": "radio \"Two\"",
+        "actual": "button \"Two\""
+      },
+      {
+        "step": "pick Two with Space",
+        "fact": "button \"One\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "pick Two with Space",
+        "fact": "button \"One\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "pick Two with Space",
+        "fact": "button \"Two\" aria-pressed",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "pick Two with Space",
+        "fact": "button \"Two\" data-state",
+        "react": null,
+        "actual": "on"
+      },
+      {
+        "step": "pick Two with Space",
+        "fact": "button \"Three\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "pick Two with Space",
+        "fact": "button \"Three\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "ArrowRight moves back",
+        "fact": "radio \"One\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "ArrowRight moves back",
+        "fact": "radio \"One\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "ArrowRight moves back",
+        "fact": "radio \"Two\" aria-checked",
+        "react": "true",
+        "actual": null
+      },
+      {
+        "step": "ArrowRight moves back",
+        "fact": "radio \"Two\" data-state",
+        "react": "on",
+        "actual": null
+      },
+      {
+        "step": "ArrowRight moves back",
+        "fact": "radio \"Three\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "ArrowRight moves back",
+        "fact": "radio \"Three\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "ArrowRight moves back",
+        "fact": "focus",
+        "react": "radio \"One\"",
+        "actual": "button \"One\""
+      },
+      {
+        "step": "ArrowRight moves back",
+        "fact": "button \"One\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "ArrowRight moves back",
+        "fact": "button \"One\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "ArrowRight moves back",
+        "fact": "button \"Two\" aria-pressed",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "ArrowRight moves back",
+        "fact": "button \"Two\" data-state",
+        "react": null,
+        "actual": "on"
+      },
+      {
+        "step": "ArrowRight moves back",
+        "fact": "button \"Three\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "ArrowRight moves back",
+        "fact": "button \"Three\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "pick One with Enter",
+        "fact": "radio \"One\" aria-checked",
+        "react": "true",
+        "actual": null
+      },
+      {
+        "step": "pick One with Enter",
+        "fact": "radio \"One\" data-state",
+        "react": "on",
+        "actual": null
+      },
+      {
+        "step": "pick One with Enter",
+        "fact": "radio \"Two\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "pick One with Enter",
+        "fact": "radio \"Two\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "pick One with Enter",
+        "fact": "radio \"Three\" aria-checked",
+        "react": "false",
+        "actual": null
+      },
+      {
+        "step": "pick One with Enter",
+        "fact": "radio \"Three\" data-state",
+        "react": "off",
+        "actual": null
+      },
+      {
+        "step": "pick One with Enter",
+        "fact": "focus",
+        "react": "radio \"One\"",
+        "actual": "button \"One\""
+      },
+      {
+        "step": "pick One with Enter",
+        "fact": "button \"One\" aria-pressed",
+        "react": null,
+        "actual": "true"
+      },
+      {
+        "step": "pick One with Enter",
+        "fact": "button \"One\" data-state",
+        "react": null,
+        "actual": "on"
+      },
+      {
+        "step": "pick One with Enter",
+        "fact": "button \"Two\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "pick One with Enter",
+        "fact": "button \"Two\" data-state",
+        "react": null,
+        "actual": "off"
+      },
+      {
+        "step": "pick One with Enter",
+        "fact": "button \"Three\" aria-pressed",
+        "react": null,
+        "actual": "false"
+      },
+      {
+        "step": "pick One with Enter",
+        "fact": "button \"Three\" data-state",
+        "react": null,
+        "actual": "off"
+      }
+    ]
+  },
+  "DialogPlain": {
+    "why": "radix-ng gives the dialog overlay role=\"presentation\" (Radix: no role), so the verify facts name the same element under that role; its data-state is the same.",
+    "differences": [
+      {
+        "step": "open the dialog",
+        "fact": "div \"\" data-state",
+        "react": "open",
+        "actual": null
+      },
+      {
+        "step": "open the dialog",
+        "fact": "presentation \"\" data-state",
+        "react": null,
+        "actual": "open"
+      },
+      {
+        "step": "open it again",
+        "fact": "div \"\" data-state",
+        "react": "open",
+        "actual": null
+      },
+      {
+        "step": "open it again",
+        "fact": "presentation \"\" data-state",
+        "react": null,
+        "actual": "open"
+      },
+      {
+        "step": "open it a third time",
+        "fact": "div \"\" data-state",
+        "react": "open",
+        "actual": null
+      },
+      {
+        "step": "open it a third time",
+        "fact": "presentation \"\" data-state",
+        "react": null,
+        "actual": "open"
+      },
+      {
+        "step": "Tab to Save changes",
+        "fact": "div \"\" data-state",
+        "react": "open",
+        "actual": null
+      },
+      {
+        "step": "Tab to Save changes",
+        "fact": "presentation \"\" data-state",
+        "react": null,
+        "actual": "open"
+      }
+    ]
+  },
+  "Sheet": {
+    "why": "radix-ng gives the dialog overlay role=\"presentation\" (Radix: no role), so the verify facts name the same element under that role; its data-state is the same.",
+    "differences": [
+      {
+        "step": "open the sheet",
+        "fact": "div \"\" data-state",
+        "react": "open",
+        "actual": null
+      },
+      {
+        "step": "open the sheet",
+        "fact": "presentation \"\" data-state",
+        "react": null,
+        "actual": "open"
+      },
+      {
+        "step": "open it again",
+        "fact": "div \"\" data-state",
+        "react": "open",
+        "actual": null
+      },
+      {
+        "step": "open it again",
+        "fact": "presentation \"\" data-state",
+        "react": null,
+        "actual": "open"
+      },
+      {
+        "step": "open it a third time",
+        "fact": "div \"\" data-state",
+        "react": "open",
+        "actual": null
+      },
+      {
+        "step": "open it a third time",
+        "fact": "presentation \"\" data-state",
+        "react": null,
+        "actual": "open"
+      }
+    ]
+  }
+}

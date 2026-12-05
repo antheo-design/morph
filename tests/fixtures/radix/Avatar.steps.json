@@ -1,0 +1,4 @@
+[
+  { "name": "break the image", "action": "click", "target": { "role": "button", "name": "Break the image" }, "wait": 300 },
+  { "name": "show it again", "action": "click", "target": { "role": "button", "name": "Show the image" }, "wait": 300 }
+]

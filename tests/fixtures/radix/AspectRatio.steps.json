@@ -1,0 +1,4 @@
+[
+  { "name": "make it square", "action": "click", "target": { "role": "button", "name": "Make it square" } },
+  { "name": "make it wide again with Enter", "action": "press", "key": "Enter" }
+]

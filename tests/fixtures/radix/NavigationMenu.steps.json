@@ -1,0 +1,11 @@
+[
+  { "name": "focus Getting started", "action": "focus", "target": { "role": "button", "name": "Getting started" } },
+  { "name": "open it with Enter", "action": "press", "key": "Enter", "wait": 600 },
+  { "name": "Escape closes it", "action": "press", "key": "Escape", "wait": 600 },
+  { "name": "Tab to Components", "action": "press", "key": "Tab" },
+  { "name": "open Components with Enter", "action": "press", "key": "Enter", "wait": 600 },
+  { "name": "hover Getting started", "action": "hover", "target": { "role": "button", "name": "Getting started" }, "wait": 800 },
+  { "name": "leave the menu", "action": "leave", "wait": 1200 },
+  { "name": "click Components", "action": "click", "target": { "role": "button", "name": "Components" }, "wait": 600 },
+  { "name": "click Components again to close", "action": "click", "target": { "role": "button", "name": "Components" }, "wait": 600 }
+]
