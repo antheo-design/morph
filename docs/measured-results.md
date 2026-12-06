@@ -77,7 +77,7 @@ A gated package keeps its map (checked against the type declarations by the map 
 
 `tests/visual/radix.test.ts` requires, for each cell, no error-level diagnostic, zero type errors, a pixel match at threshold 0.1 with a 99 percent pass bar in idle and after each scripted step, and a clean unmount leak check.
 
-**Tests.** 1,290 tests: unit, integration, visual (React against each target in a headless browser) and security. On the 0.3.4 tree (6 December 2026, in the maintainers' monorepo) all 1,290 passed in one run. A standalone clone of the public repository runs fewer: about 60 of the tests read the maintainers' own components and are left out there.
+**Tests.** 1,291 tests: unit, integration, visual (React against each target in a headless browser) and security. On the 0.3.5 tree (6 December 2026, in the maintainers' monorepo) all 1,291 passed in one run. A standalone clone of the public repository runs fewer: about 60 of the tests read the maintainers' own components and are left out there.
 
 **When these were measured.** All on 6 December 2026 unless a line says otherwise. The maintainers' library: on 0.3.4. shadcn/ui and Magic UI: on 0.3.3, and Angular again on 0.3.4 with the same counts (the only change between the two versions is in the Angular target). The benchmark: on 0.3.3. A second run on 0.3.4 gave the same counts, but in it one accordion step timed out in React itself, so that step and the two after it were not compared in that run. The leak sweep and the shadcn/ui and Radix proof table are from 0.1 (3 and 4 December) and have not been run again as measurements; the tests behind the proof table are part of the suite and pass on 0.3.4.
 

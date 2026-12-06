@@ -72,10 +72,12 @@ test('registry paths: absolute, drive letters, .. segments, NUL, reserved Window
   refuses(() => parseRegistryItem(item({ files: [{ path: 'p.tsx', type: 'registry:file', target: 'C:/Users/x/.bashrc', content: '' }] }), 'a'), 'registry-path');
 });
 
-test('imports: the registry path alias and the npm cn package are rewritten for the shadcn layout; others stay', () => {
+test('imports: the registry path alias is rewritten for the shadcn layout; packages stay, the npm cn package among them', () => {
   const src = "import { cn } from \"cn\";\nimport { Button } from '@/registry/new-york-v4/ui/button';\nimport { useX } from '@/registry/new-york-v4/hooks/use-x';\nimport { f } from '@/registry/new-york-v4/lib/f';\nimport { Hero } from '@/registry/new-york-v4/blocks/hero/hero';\nimport { Card } from '@/components/ui/card';\nimport { clsx } from 'clsx';\nimport cnx from 'cnx';";
   const out = rewriteImports(src);
-  assert.match(out, /from "@\/lib\/utils"/);
+  // (the cn package is not clsx with tailwind-merge: the output imports what the item imports)
+  assert.match(out, /^import \{ cn \} from "cn";/);
+  assert.equal(out.includes('@/lib/utils'), false);
   assert.match(out, /from '@\/components\/ui\/button'/);
   assert.match(out, /from '@\/hooks\/use-x'/);
   assert.match(out, /from '@\/lib\/f'/);
@@ -120,9 +122,9 @@ test('target detection from package.json: vue, svelte, @angular/core; none or se
 
 const FRAMEWORK_DEP: Record<WebTarget, Record<string, string>> = { vue: { vue: '^3.5.0' }, svelte: { svelte: '^5.0.0' }, angular: { '@angular/core': '^22.0.0' } };
 const EXPECTED: Record<WebTarget, { files: string[]; install: string[] }> = {
-  vue: { files: ['components/terms-card/TermsCard.vue', 'components/ui/Checkbox.vue', 'lib/utils.ts'], install: ['@lucide/vue', 'clsx', 'motion-v', 'reka-ui', 'tailwind-merge'] },
-  svelte: { files: ['components/terms-card/TermsCard.svelte', 'components/ui/Checkbox.svelte', 'lib/utils.ts', 'motion-action.ts'], install: ['@lucide/svelte', 'bits-ui', 'clsx', 'motion@^12', 'tailwind-merge'] },
-  angular: { files: ['components/terms-card/terms-card.ts', 'components/ui/checkbox.ts', 'lib/utils.ts', 'motion.directive.ts'], install: ['@lucide/angular', '@radix-ng/primitives', 'clsx', 'motion@^12', 'tailwind-merge'] },
+  vue: { files: ['components/terms-card/TermsCard.vue', 'components/ui/Checkbox.vue', 'lib/utils.ts'], install: ['@lucide/vue', 'clsx', 'cn', 'motion-v', 'reka-ui', 'tailwind-merge'] },
+  svelte: { files: ['components/terms-card/TermsCard.svelte', 'components/ui/Checkbox.svelte', 'lib/utils.ts', 'motion-action.ts'], install: ['@lucide/svelte', 'bits-ui', 'clsx', 'cn', 'motion@^12', 'tailwind-merge'] },
+  angular: { files: ['components/terms-card/terms-card.ts', 'components/ui/checkbox.ts', 'lib/utils.ts', 'motion.directive.ts'], install: ['@lucide/angular', '@radix-ng/primitives', 'clsx', 'cn', 'motion@^12', 'tailwind-merge'] },
 };
 
 const show = (label: string, r: AddResult): void => console.log(`  ${label}: ${r.status}, ${r.written.length} written, ${r.unchanged.length} unchanged, refused ${r.refused ? 'yes' : 'no'}, ${r.installCommand ?? 'nothing to install'}`);
@@ -262,6 +264,53 @@ test('add: references that are not followed, and a local item whose relative dep
   }
 });
 
+test('add: the cn package stays a package: a utils item that re-exports it, an item that imports it, and the install line', { timeout: 300_000 }, async () => {
+  // (shadcn's utils item is `export { cn } from "cn"` since September 2026. Rewriting that import to @/lib/utils, as add
+  // did up to 0.3.4, made lib/utils.ts export from itself.)
+  const dir = mkdtempSync(join(tmpdir(), 'morph-add-cn-'));
+  const p = project({ vue: '^3.5.0' }, false);
+  try {
+    writeFileSync(join(dir, 'utils.json'), JSON.stringify({ name: 'utils', type: 'registry:lib', dependencies: ['cn'], files: [{ path: 'registry/new-york-v4/lib/utils.ts', type: 'registry:lib', content: 'export { cn } from "cn"\n' }] }));
+    writeFileSync(
+      join(dir, 'tag.json'),
+      JSON.stringify({
+        name: 'tag',
+        type: 'registry:ui',
+        registryDependencies: ['./utils.json'],
+        files: [{ path: 'registry/new-york-v4/ui/tag.tsx', type: 'registry:ui', content: "import { cn } from '@/lib/utils';\nexport function Tag({ className }: { className?: string }) { return <span className={cn('rounded px-2', className)}>New</span>; }\n" }],
+      }),
+    );
+    writeFileSync(
+      join(dir, 'chip.json'),
+      JSON.stringify({
+        name: 'chip',
+        type: 'registry:ui',
+        dependencies: ['cn@^0.5.2'],
+        files: [{ path: 'registry/new-york-v4/ui/chip.tsx', type: 'registry:ui', content: "import { cn } from 'cn';\nexport function Chip({ className }: { className?: string }) { return <span className={cn('rounded px-2', className)}>New</span>; }\n" }],
+      }),
+    );
+    const tag = await addFromRegistry(join(dir, 'tag.json'), { projectDir: p.dir });
+    assert.equal(tag.status, 'clean', JSON.stringify(tag.entries));
+    assert.deepEqual(tag.items.map((i) => i.name), ['tag', 'utils']);
+    const utils = readFileSync(join(p.dir, 'lib', 'utils.ts'), 'utf8');
+    assert.match(utils, /export \{ cn \} from ['"]cn['"]/);
+    assert.equal(utils.includes('./utils'), false, utils);
+    assert.deepEqual(tag.install, ['cn']);
+    // no helper of morph's own was written over the item's
+    assert.equal(tag.notes.some((n) => n.includes('was added')), false, tag.notes.join('\n'));
+
+    const chip = await addFromRegistry(join(dir, 'chip.json'), { projectDir: p.dir });
+    assert.equal(chip.status, 'clean', JSON.stringify(chip.entries));
+    assert.match(readFileSync(join(p.dir, 'components', 'ui', 'Chip.vue'), 'utf8'), /import \{ cn \} from 'cn';/);
+    // the install line names the package as the item declares it
+    assert.deepEqual(chip.install, ['cn@^0.5.2']);
+    assert.equal(chip.installCommand, 'npm install cn@^0.5.2');
+  } finally {
+    p.remove();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('add: an unsupported file writes nothing and names the ways out; the temp folder goes on an error and on an abort', { timeout: 300_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'morph-add-fail-'));
   const p = project({ vue: '^3.5.0' });
@@ -363,12 +412,12 @@ test('add CLI: prints the install line and never runs it; exit 2 for unsupported
   const dir = mkdtempSync(join(tmpdir(), 'morph-add-cli-'));
   const p = project({ vue: '^3.5.0' });
   try {
-    writeFileSync(join(dir, 'badge.json'), JSON.stringify({ name: 'badge', type: 'registry:ui', dependencies: ['clsx', 'tailwind-merge'], files: [{ path: 'registry/new-york-v4/ui/badge.tsx', type: 'registry:ui', content: "import { cn } from 'cn';\nexport function Badge() { return <span className={cn('rounded')}>New</span>; }\n" }] }));
+    writeFileSync(join(dir, 'badge.json'), JSON.stringify({ name: 'badge', type: 'registry:ui', dependencies: ['clsx', 'tailwind-merge'], files: [{ path: 'registry/new-york-v4/ui/badge.tsx', type: 'registry:ui', content: "import { cn } from '@/lib/utils';\nexport function Badge() { return <span className={cn('rounded')}>New</span>; }\n" }] }));
     const ok = spawnSync(process.execPath, [CLI, 'add', join(dir, 'badge.json')], { cwd: p.dir, encoding: 'utf8', timeout: 240_000 });
     assert.equal(ok.status, 0, ok.stderr);
     assert.match(ok.stdout, /badge -> vue: clean/);
     assert.match(ok.stdout, /install \(not run\): npm install clsx tailwind-merge/);
-    assert.match(ok.stdout, /note: lib\/utils\.ts \(cn: clsx and tailwind-merge/);
+    assert.match(ok.stdout, /note: lib\/utils\.ts \(cn as clsx with tailwind-merge/);
     assert.ok(existsSync(join(p.dir, 'src', 'components', 'ui', 'Badge.vue')));
     assert.equal(existsSync(join(p.dir, 'node_modules')), false, 'nothing was installed');
     const json = spawnSync(process.execPath, [CLI, 'add', join(dir, 'badge.json'), '--json'], { cwd: p.dir, encoding: 'utf8', timeout: 240_000 });

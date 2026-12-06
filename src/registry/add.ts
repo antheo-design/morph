@@ -115,13 +115,14 @@ export function unplaceable(at: string): string | null {
 
 /**
  * The shadcn aliases of an item's code, rewritten for the temp project: `@/registry/<style>/ui/x` to
- * `@/components/ui/x` (lib, hooks likewise; any other folder to `@/components/`), and the npm `cn` package (newer
- * items: `import { cn } from "cn"`) to `@/lib/utils`. `@/components/...`, `@/lib/...` and `@/hooks/...` stay.
+ * `@/components/ui/x` (lib, hooks likewise; any other folder to `@/components/`). `@/components/...`, `@/lib/...` and
+ * `@/hooks/...` stay, and so does every package: the npm `cn` package newer items import (`import { cn } from "cn"`)
+ * is framework-neutral and is not the same function as clsx with tailwind-merge (a few class pairs merge differently),
+ * so the output imports it as the item does and the install line names it.
  */
 export function rewriteImports(code: string): string {
   return code.replace(/(\bfrom\s*|\bimport\s*)(['"])([^'"\r\n]+)\2/g, (all, head: string, q: string, spec: string) => {
     let next = spec;
-    if (spec === 'cn') next = '@/lib/utils';
     const m = /^@\/registry\/[^/]+\/([^/]+)\/(.+)$/.exec(spec);
     if (m) {
       const [, kind = '', rest = ''] = m;
@@ -241,7 +242,7 @@ export async function addFromRegistry(input: string, options: AddOptions = {}): 
     }
     if (wantsUtils && !['lib/utils.ts', 'lib/utils.tsx', 'lib/utils.js'].some((p) => placed.has(p))) {
       writeInside(work.dir, 'lib/utils.ts', UTILS);
-      notes.push('lib/utils.ts (cn: clsx and tailwind-merge, as shadcn\'s utils item and the cn package define it) was added, because the item imports it and no item read provides it.');
+      notes.push('lib/utils.ts (cn as clsx with tailwind-merge, the helper shadcn projects have at that path) was added, because the item imports it and no item read provides it.');
     }
 
     // compile every component file of the item the user named

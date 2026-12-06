@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.5 (6 December 2026)
+
+- **Fix (`add`): the `cn` package stays a package.** shadcn/ui items import `cn` from the npm package `cn` since September 2026, and shadcn's `utils` item is now `export { cn } from "cn"`. Up to 0.3.4 `add` rewrote that import to `@/lib/utils`. For an item that depends on `utils` this made `lib/utils.ts` export from itself: a helper file that does not work, reported only as a type warning. Now the import is left as the item wrote it, the install line names `cn`, and morph itself depends on `cn` so the type check can read it.
+- **Why not swap it for clsx with tailwind-merge.** They are not the same function: of 95,520 combinations of the class lists in shadcn/ui and Magic UI components, 20 merged differently (cn 0.5.2 against clsx 2.1.1 with tailwind-merge 3.7.3). The earlier docs said the two were the same; that was wrong. An item that imports `@/lib/utils` and brings no file for it still gets the clsx and tailwind-merge helper, as before.
+
 ## 0.3.4 (6 December 2026)
 
 - **Fix (Angular): a root element that spreads part of an object prop.** A component whose root element spreads a member of an object prop into its style (`style={{ ...props.style }}`) was written with a name the Angular class does not have. The output failed the Angular compiler, so the file was refused, not converted wrongly. A regression of 0.2, found by measuring the maintainers' library again: two of its 380 files were refused for it in 0.3.3 and are clean again. The same check for a loop row's value is corrected too; no known file was affected by that one.
