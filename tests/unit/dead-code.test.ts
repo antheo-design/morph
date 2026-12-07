@@ -189,6 +189,33 @@ test('emitters: a value only a dropped part of the React code read is not declar
 });
 
 
+test('emitters: a key a dependency list alone reads (`const key = JSON.stringify(rows.map(…))`) is not declared', async () => {
+  const p = tempProject({
+    'Pick.tsx': [
+      "import { useMemo, useState } from 'react';",
+      'export function Pick({ rows }: { rows: { id: string; label: string }[] }) {',
+      '  const [chosen, setChosen] = useState<string[]>([]);',
+      '  const key = JSON.stringify(rows.map((r) => [r.id, r.label, chosen.includes(r.id)]));',
+      '  const list = useMemo(() => rows.map((r) => ({ value: r.id, on: chosen.includes(r.id) })), [key]);',
+      '  return <ul>{list.map((r) => <li key={r.value} onClick={() => setChosen([...chosen, r.value])}>{r.value}{r.on ? " on" : ""}</li>)}</ul>;',
+      '}',
+      '',
+    ].join('\n'),
+  });
+  try {
+    const out = await compile(p.file('Pick.tsx'), { targets: ['vue', 'svelte'] });
+    for (const target of out.targets) {
+      for (const file of target.files) {
+        assert.deepEqual(detect(file), [], `${target.target} ${file.path}`);
+        // (a Svelte $derived is lazy: never read, its expression never runs, so it goes as Vue's computed does)
+        assert.doesNotMatch(file.contents, /\bkey = /, `${target.target} ${file.path}`);
+      }
+    }
+  } finally {
+    p.remove();
+  }
+});
+
 test('detector: the Svelte motion helper file is there only when imported, exporting what is imported', () => {
   const file = (path: string, contents: string): EmittedFile => ({ path, contents, kind: 'module' });
   const helper = file('motion-action.ts', 'export function motionAction() {}\nexport function motionExit() {}\n');

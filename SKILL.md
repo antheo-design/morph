@@ -17,6 +17,9 @@ the compiler's own output is `clean`, or when `gate` exits 0 on your file. Insta
    - exit 0: status `clean` or `partial`. For `clean`, stop. For `partial`, read every warning; each states a
      difference from React. If one matters, go to step 2 with the file it names.
    - exit 2: status `unsupported`. Read each error diagnostic (`code`, `file`, `line`, `message`) and go to step 2.
+   - A component on UI SDK (`definePrimitive` from `@ui-sdk/core`, parts from `createParts`) comes out on the target's
+     own UI SDK adapter with the primitive copied as it is. A `ui-sdk` error names the part and why it was not
+     converted: write that part by hand on the target's adapter and keep the primitive unchanged.
 2. Write the candidate: edit the generated file under `morph-out/<target>/` (its path is the JSON's `files[].path`),
    or write it from scratch with the same file name. Use only the target framework and the packages the generated
    files already import. Convert the code behind every `antheo-morph: not converted` comment and remove the comment.

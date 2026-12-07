@@ -45,8 +45,12 @@ export interface BundleRequest {
   fonts?: boolean;
 }
 
-/** The frameworks' own packages (and the runtimes their output imports): one copy, morph's, for every bundle. */
-const FRAMEWORK_PACKAGES = /^(react|react-dom|scheduler|framer-motion|motion|motion-v|vue|@vue\/[^/]+|svelte|@angular\/[^/]+|rxjs|tslib|zone\.js)(\/|$)/;
+/**
+ * The frameworks' own packages (and the runtimes their output imports): one copy, morph's, for every bundle. UI SDK's
+ * packages too: its core keeps page-wide state (the agent bridge's registry, the layer stack), so the component's own
+ * `@ui-sdk/core` and the one its adapter imports must be one module, as one install makes them in a project.
+ */
+const FRAMEWORK_PACKAGES = /^(react|react-dom|scheduler|framer-motion|motion|motion-v|vue|@vue\/[^/]+|svelte|@angular\/[^/]+|@ui-sdk\/[^/]+|rxjs|tslib|zone\.js)(\/|$)/;
 
 /**
  * Bare package imports. The frameworks' own resolve from morph's node_modules, so React, Vue, Svelte and Angular bundles

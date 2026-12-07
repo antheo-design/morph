@@ -612,3 +612,28 @@ export default function Panel() {
   // a parameter React typed from the prop's data keeps that type in the class
   assert.match(code, /onChange: \(v: string \| null\) => v && this\.pick\.set\(v as 'a' \| 'b'\)/);
 });
+
+test('Angular compile: a function value typed by its declaration (`const onKeys: KeyHandler = (e) => …`) keeps that type', async () => {
+  const { ng, src } = await angular({
+    'Entry.tsx': `
+import { useState } from 'react';
+type KeyHandler = (event: Pick<KeyboardEvent, 'key' | 'preventDefault'>) => void;
+function Field({ keys }: { keys: KeyHandler }) {
+  return <input aria-label="Name" onKeyDown={(e) => keys(e)} />;
+}
+export default function Entry() {
+  const [n, setN] = useState(0);
+  const onKeys: KeyHandler = (e) => {
+    if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setN(n + 1);
+    }
+  };
+  return <div><Field keys={onKeys} /><span>{n}</span></div>;
+}
+`,
+  });
+  assert.deepEqual(loud(ng).filter((d) => /implicitly has an 'any' type|validation-failed/.test(d)), []);
+  await assertCompiles(ng);
+  assert.match(src('entry.ts'), /readonly onKeys: KeyHandler = \(e\) =>/);
+});

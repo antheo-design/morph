@@ -1,6 +1,6 @@
 {
   "name": "@antheo/morph",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "Compile animated React UI components to Vue 3, Svelte 5, Angular and React Native, and verify the web output pixel by pixel in a sandboxed browser.",
   "license": "FSL-1.1-MIT",
   "repository": {
@@ -69,6 +69,9 @@
     "@internationalized/date": "^3.12.4",
     "@lucide/svelte": "^1.84.0",
     "@lucide/vue": "^1.84.0",
+    "@ui-sdk/core": "0.1.0-beta.24",
+    "@ui-sdk/svelte": "0.1.0-beta.24",
+    "@ui-sdk/vue": "0.1.0-beta.24",
     "@volar/typescript": "2.4.30",
     "@vue/compiler-sfc": "^3.5.46",
     "@vue/language-core": "3.3.14",
@@ -105,6 +108,7 @@
     "@internationalized/number": "^3.6.10",
     "@lucide/angular": "^1.84.0",
     "@radix-ng/primitives": "^1.4.2",
+    "@ui-sdk/angular": "0.1.0-beta.24",
     "playwright-core": "^1.65.1",
     "rxjs": "^7.8.2"
   },

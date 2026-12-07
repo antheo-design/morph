@@ -61,8 +61,11 @@ function dedupe(list: Diagnostic[]): Diagnostic[] {
 
 /** Babel's "(12:4)" and Svelte's "12:4" positions, read back out of a failure message. */
 function failureOf(error: unknown): ConvertFailure {
-  const code = error instanceof MorphError ? error.code : 'internal-error';
-  const message = errorMessage(error).replaceAll(`${VFS_ROOT}/`, '');
+  return failureFrom(error instanceof MorphError ? error.code : 'internal-error', errorMessage(error));
+}
+
+function failureFrom(code: string, text: string): ConvertFailure {
+  const message = text.replaceAll(`${VFS_ROOT}/`, '');
   const at = message.match(/^([\w./@-]+\.[a-z]+): .*?\((\d+):(\d+)\)/);
   return at ? { code, message, file: at[1], line: Number(at[2]) } : { code, message };
 }
@@ -95,6 +98,12 @@ export async function convertSource(files: Record<string, string>, entry: string
     const file = `${VFS_ROOT}/${entry.replace(/^\/+/, '')}`;
     const project = makeProject(file, { root: VFS_ROOT, aliases: { '@/': `${VFS_ROOT}/src/` } });
     const { nodes, diagnostics: graphDiagnostics } = buildGraph(file, project);
+    // the entry itself could not be read or parsed: a failure at its line, as compileFile refuses it, not an output
+    // that claims to have passed a compiler with no files in it
+    if (!nodes.some((n) => n.file === file)) {
+      const reason = graphDiagnostics.find((d) => d.severity === 'error');
+      return { ok: false, error: failureFrom(reason?.code ?? 'parse-error', reason?.message ?? `${entry} could not be read.`), ms: ms() };
+    }
     const analysis: AnalyzeResult = buildAnalysis(file, nodes, project, graphDiagnostics);
     // extract-UI (opt-in): the entry's component sliced from its app before any target is lowered, as compileFile does
     const extracted = options.extractUi ? sliceOf(file, entry.replace(/^\/+/, ''), nodes, project) : null;

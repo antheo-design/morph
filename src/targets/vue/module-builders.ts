@@ -2,6 +2,7 @@ import * as t from '@babel/types';
 import type { ComponentIR, ModuleIR, TNode } from '../../ir/model.js';
 import type { TypeOracle } from '../../ir/oracle.js';
 import { writeMarkup } from './render-fn/h.js';
+import { isUiSdkPartTag } from '../../ir/ui-sdk.js';
 
 /**
  * Module functions that build elements in statements (`function marked(text, ranges)` pushing strings and `<mark>`s
@@ -218,6 +219,7 @@ export function planElementBuilders(
         return null;
       },
       markupProp: () => null,
+      uiSdkPart: (tag) => isUiSdkPartTag(mod ?? null, tag),
       use: (source, n) => void imports.push([source, n]),
       helper: () => {
         refused = true;

@@ -5,6 +5,7 @@ import { svgHostAttribute } from './svg-hosts.js';
 import type { NgDirective, NgPartMap, NgProp } from './radix/part.js';
 // (M3: domEventName, the DOM event a React handler listens to)
 import { NG_PLANS, domEventName, radixNeedsOf, radixRestMapOf, radixRestPartOf, writtenContext } from './radix/prepare.js';
+import { NG_UI_SDK_PLANS } from './ui-sdk.js';
 import { injectedDirectives, radixInputsAndOutputs } from './radix/template.js';
 
 /**
@@ -244,7 +245,8 @@ export function plainHostFor(comp: ComponentIR | null | undefined): PlainHost | 
 
 function decidePlainHost(comp: ComponentIR): PlainHost | null {
   const el = comp.template;
-  if (HOST_FORMS.has(comp) || el.type !== 'element' || el.component || NG_PLANS.has(el) || !HOSTLESS_TAGS.has(el.tag)) return null;
+  // (a UI SDK part's element carries its directive, which a host's attributes cannot apply: targets/angular/ui-sdk)
+  if (HOST_FORMS.has(comp) || el.type !== 'element' || el.component || NG_PLANS.has(el) || NG_UI_SDK_PLANS.has(el) || !HOSTLESS_TAGS.has(el.tag)) return null;
   if (comp.forwardRef || comp.rest || comp.fragments.length || comp.markupValues?.length || comp.keptMarkup?.length) return null;
   if (el.motion || el.portal || el.asChild) return null;
   for (const a of el.attrs) if (a.kind !== 'static' && a.kind !== 'expr' && a.kind !== 'bool' && a.kind !== 'event' && a.kind !== 'style') return null;

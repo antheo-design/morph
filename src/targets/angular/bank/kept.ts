@@ -8,6 +8,7 @@ import { templateExpressions } from '../../shared/inline.js';
 import type { BankPiece } from './helpers.js';
 import { BANK_READS } from './plan.js';
 import { walk } from './receivers.js';
+import { prepareBankedUiSdk } from '../ui-sdk.js';
 // M4: the DOM event and element types of a handler carried with its event parameter
 import { elementType, eventType, plainEventParams } from '../emit.js';
 
@@ -190,6 +191,8 @@ function bankPiecesOf(mod: ModuleIR, comp: ComponentIR, code: t.Node[], prefix: 
     // a handler's own parameters (`onChange={(val) => …}`) are the event's, not names the element carries
     const own = boundInside([copy]);
     const lowered = lowerModuleMarkup(mod, copy, new Set([...locals, ...lifted.keys()].filter((n) => !own.has(n))));
+    // UI SDK parts in the markup: each the element it renders with its directive, as in the component's own template
+    if (!prepareBankedUiSdk(mod, comp, lowered.template)) return null;
     if (lowered.diagnostics.some((d) => d.severity === 'error' || d.severity === 'warning') || carriesBehaviour(lowered.template, inlined)) return null;
     // (a name both bound inside the element and read from outside it: not followed)
     if ([...own].some((n) => locals.has(n))) return null;

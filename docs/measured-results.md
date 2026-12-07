@@ -77,7 +77,114 @@ A gated package keeps its map (checked against the type declarations by the map 
 
 `tests/visual/radix.test.ts` requires, for each cell, no error-level diagnostic, zero type errors, a pixel match at threshold 0.1 with a 99 percent pass bar in idle and after each scripted step, and a clean unmount leak check.
 
-**Tests.** 1,291 tests: unit, integration, visual (React against each target in a headless browser) and security. On the 0.3.5 tree (6 December 2026, in the maintainers' monorepo) all 1,291 passed in one run. A standalone clone of the public repository runs fewer: about 60 of the tests read the maintainers' own components and are left out there.
+**UI SDK proof (unreleased, 7 December 2026).** The UI SDK pilots, copied into `tests/fixtures/ui-sdk/`, rendered in React and in the converted output with scripted pointer and keyboard steps and agent actions (each one `createAgent().act(...)` on the page). Each cell is the lowest match over idle, every step and every agent action.
+
+| | Vue 3 | Svelte 5 | Angular |
+|---|---|---|---|
+| Menu (the pilot's `menuBehaviour` and panel keys; 10 steps, 4 agent actions) | 100% | 100% | 100% (noted: the element ref given to a part is a box with no setter) |
+| Dropdown (the pilot's `selectBehaviour`; 9 steps, 3 agent actions) | 100% | 100% | 100% (noted, the same) |
+| Command palette (the pilot's file as it ships; 13 steps, 2 agent actions) | 99.74% | 100% | 100% |
+
+Every other component of the maintainers' library that rendered UI SDK parts at the end of 7 December (27 files), through `scripts/ui-sdk-proof.mjs`: its `Demo.tsx` when it has one, else the component itself, with a script found on the React page. Where a component scores short, it was measured on its version before its UI SDK conversion too, or converted statically, to tell what holds it back:
+
+| | Vue 3 | Svelte 5 | Angular |
+|---|---|---|---|
+| Toast | same | same | same (100%; its root element is now kept out of Angular's hostless form, which cannot carry a part's directive) |
+| Expanding search | same | noted | blocked: module-level markup in its data (`module-jsx`), as before UI SDK |
+| Feedback | same | same | close: a checkbox's checked state and focus, the same before UI SDK |
+| Menu morph | close: focus not returned after Escape | close (94.85%) | close (84.15%); the same scores before UI SDK |
+| Command palette, through its demo | broken: the demo's `{...props}` passes `items` as undefined (`props-spread`) | same | blocked: the demo's module-level icons (`module-jsx`) |
+| Agent cursors, through its demo | broken: the demo reads a React context at run time (`react-api`) | broken: the same | blocked: the same, and module-level markup |
+| Agent checkpoints, agent handoff, autonomy dial, catch-up, bridge board, context menu | blocked | blocked | blocked |
+| The 15 generated menus (dropdown menu, dropdown, menu bar, in five effects) | blocked | blocked | blocked |
+
+The blocked rows were blocked by the same constructs before their UI SDK conversion: markup held in script values (`jsx-in-script`, `jsx-in-expression`, `module-jsx`), a loop that counts while it renders (`loop-mutation`), markup passed as data (`slot-prop`), and, through their demos, React's runtime APIs. The agent pieces' own files convert clean on Vue and Svelte (checkpoints, cursors, handoff) and on Angular (cursors); their demos do not. Where the map itself refuses, it says so: the generated menus give `render` as a value (`asPart={(panel) => <MenuParts.Content render={panel} />}`) and onto the menu's own `Slot` component, and on Angular their parts and the context menu's sit in other components than their `Root`; the bridge board's `onAccess` callback takes three arguments, which an Angular output does not pass.
+
+**UI SDK proof, the pieces converted after that (7 and 8 December 2026).** The other 87 files of the maintainers' library that import `@ui-sdk/react/primitive` and were not in the list above: the agent pieces, the blocks (ink blocks, grouped table, invite panel, invoice table, preferences), the interactions, the sliders, the kit's chat screen, context meter and settings, and ten widgets of the kit's shared app core (the eight app screens themselves are left out, they were being edited). The same script and rules: the `Demo.tsx` beside a component when it renders it, else the component with no props. Verdicts per target (same, noted, close, broken, blocked, unmeasured):
+
+| | Vue 3 | Svelte 5 | Angular |
+|---|---|---|---|
+| All 87 files | 16, 5, 12, 9, 40, 5 | 15, 13, 9, 5, 41, 4 | 9, 0, 8, 4, 64, 2 |
+
+Where a file scored short, its version from before its UI SDK conversion (`git show <commit>^`, with the files it imports from the same commit) was measured in the browser, or compiled for the blocked ones, to tell what holds it back. "Broken" here is mostly a step React carries out that fails in the target, or a verify that ran past its 60 seconds; "unmeasured" is a component that does not render with no props (React itself throws).
+
+| | Vue 3 | Svelte 5 | Angular |
+|---|---|---|---|
+| Feature voting, What's new | same | same | same |
+| Trial ended | noted | same | same |
+| Forecast card | noted | noted | same |
+| Sliders: editor, glow, gooey | same | noted | same |
+| Newsletter | close (97.45%, the same before UI SDK) | noted | same |
+| Account checkup, delivery tracker, revenue bridge, trend lens, two-factor, welcome tour, maintenance | same or noted (99.59% to 100%) | same or noted | blocked: `jsx-in-expression` (checkup, tracker), `module-jsx` (tour), `validation-failed` for the other four (below); all blocked before too (`angular-dynamic-tag`, `jsx-in-expression`) |
+| Run trail, split morph, segmented control, tabs, confirm flow | same or noted (100%) | same or noted | blocked: `jsx-in-script`, `module-jsx`, `angular-spread`; run trail is new: it compiled before UI SDK, and is now refused for the Root's `onPress` taking more than one argument (`ui-sdk`) |
+| Image compare | close (98.68%, the same before) | close (98.68%) | same |
+| Wheel picker | same | close (98.24%; 98.25% before) | close (98.24%; 98.25% before) |
+| Reaction bar | close (98.97%, the same before) | close (97.95%; 98.97% before) | close (97.95%; 98.97% before) |
+| Hold morph | close (17.93%; 0% before) | close (97.71%; noted before) | close (87.79%; 85.12% before) |
+| Form morph | close (0%; 8.58% before) | noted (close before) | close (88.51%; 89.32% before) |
+| Confirm morph, publish morph | close (0%, 7.16%; the same before) | close (98.82%, 98.99%; noted 100% before) | blocked: `render-prop`, as before |
+| Peek card | close (84.71%, the same before) | close (47.52%, the same) | blocked: `validation-failed`; close 84.71% before UI SDK |
+| Type morph | broken (verify past 60 s; close 0% before) | broken (noted 99.09% before) | broken (close 89.64% before) |
+| Smart scheduler | close (18.87%, the same before) | close (96.06%; same 100% before) | close (90.86%; 96.16% before) |
+| Pricing | close (17.79%; 46.07% before) | close (47.04%; 45.59% before) | blocked: `module-jsx`, as before |
+| API keys | close (88.16%, the same before) | same (99.65%) | close (88.16%, the same) |
+| Lead radar | broken (the same before) | same (99.62%) | blocked: `jsx-in-expression`, as before |
+| Invite panel | broken (the same before: a textbox the step types into is missing in Vue) | same | close (53.35%, the same before) |
+| Invoice table | close (83.69%, the same before) | same | blocked: `angular-render-write`, as before |
+| Preferences | broken (same 100% before: the radio buttons of a choice are missing in Vue) | same | blocked: `ui-sdk` (noted 100% before) |
+| Build tier card | same | same | close (79.93%; blocked before) |
+| Dispatch queue | broken (the tab labels are not found; blocked before: `react-library`) | noted | blocked: `ui-sdk`, `module-jsx`, `react-api` |
+| Prompt dock | broken (the same before) | broken (the same) | blocked: `module-jsx`, `react-api`, as before |
+| Cancel flow | broken (a step selects a radio by its React-generated id; blocked before: `react-library`) | broken (the same) | broken (the same) |
+| Contribution graph, usage graph | broken (verify past 60 s, the same before) | broken (the same) | broken (the same) |
+| Mood wheel, context meter, settings | unmeasured (no props: React itself throws) | unmeasured | unmeasured (mood wheel); blocked (context meter `validation-failed`, settings `ui-sdk`; settings compiled before) |
+| 20 agent pieces through their demos (engine dial, eval board, MCP servers, memory ledger, model router, parallel attempts, proof chip, quick choice, redline edit, research run, scope check, search trail, shell feed, span cascade, starter prompts, step blueprint, stream reply, swarm map, thought fold, tool call card) | blocked | blocked | blocked |
+| Grouped table, setup checklist, cd player, mood pals, pixel menu (two files), action bar, command bar, timeline feed, toggle checklist, chat screen, sliders steps | blocked | blocked | blocked |
+| 10 app-core widgets (segmented, menu button, select field, date pick, dialog, side panel, form panel, sidebar, header, overlays) | blocked (`module-jsx`, `unknown-hook`; `ui-sdk` for date pick); segmented and menu button unmeasured | blocked (adds `ref-expression`) | blocked (adds `motion-hook`, `angular-dynamic-tag`) |
+
+The blocked Vue and Svelte rows were blocked by the same constructs before UI SDK (`jsx-in-script`, `jsx-in-expression`, `module-jsx`, `slot-prop`, `map-statement`, `loop-mutation`, `react-useReducer`, `imperative-handle`); where UI SDK adds a code (grouped table, tool call card and the pixel menu add `ui-sdk`, `react-library` or `slot-prop` for a `render` that is a component or has children beside it) the file was blocked on the other codes first. No file that compiled to Vue or Svelte before is blocked now. The app-core widgets were not measured on their version before the conversion: their blocking codes (`module-jsx`, `unknown-hook`) are not UI SDK constructs, and only date pick adds a `ui-sdk` one.
+
+What UI SDK changed, from the pre-conversion measurements:
+
+- **Angular refuses a Root whose handler takes a second value.** Run trail (`onPress`), settings (`onSet`), preferences (`onChoose`) and, in the blocked rows, MCP servers, memory ledger, redline edit, search trail, step blueprint, swarm map, timeline feed, toggle checklist and dispatch queue (`onSettle`): the map says "Not converted to Angular", an honest refusal of the same kind as the bridge board's three-argument `onAccess`, and it is followed by an `angular-dynamic-tag` for the Root. Run trail, settings and preferences compiled to Angular before. Fixed in 0.3.6 (below).
+- **Angular output declares an input and an output of one name.** When an option and its change handler share a name once `on` is dropped (`prep` and `onPrep`; `email`, `move`, `metric`, `code`), the emitted class has `readonly prep = input(...)` and `readonly prep = output(...)`, and Angular's validation fails with "Duplicate identifier". It hits peek card (compiled and scored 84.71% before) and maintenance, revenue bridge, trend lens and two-factor (blocked on `angular-dynamic-tag` before). A map bug, fixed in 0.3.6 (below).
+- **Vue loses the radios of preferences.** Preferences' choice rows pass `render` as a vnode: `h(PrefParts.Option, { render: h('button', ..., [label]) })`. In Vue the buttons are not in the page (the step `click radio "Right away"` matches nothing); the version before UI SDK was 100%, and Svelte is the same as React. A map bug: Vue's part takes `render` as a slot, and `h()` gave it as a prop. Fixed in 0.3.6 (below).
+- **Small drops.** Smart scheduler on Svelte (100% to 96.06%) and Angular (96.16% to 90.86%), pricing on Vue (46.07% to 17.79%), reaction bar on Svelte and Angular (98.97% to 97.95%), confirm morph, publish morph and hold morph on Svelte (noted to close, 97.71% to 98.99%), type morph on all three (verify now past 60 s). Measured again below: the scores move from run to run on the same output, and type morph is verify's time limit. Hold morph on Vue (0% to 17.93%), form morph on Svelte (close to noted) and pricing on Svelte (45.59% to 47.04%) went up.
+- Everything else short here (API keys, newsletter, lead radar, invite panel, invoice table, image compare, prompt dock, contribution and usage graph, wheel picker) scored the same before UI SDK.
+
+**Fixed in 0.3.6, measured again (8 December 2026).** The regressions above were fixed in the map (each with a test that fails on the code before; see the changelog), and the files they touched were measured again with the same script, before the fixes (at the commit of the measurement above) and after them:
+
+| | Vue 3 | Svelte 5 | Angular |
+|---|---|---|---|
+| Maintenance, revenue bridge, trend lens, two-factor | same (100%), unchanged | same (100%), unchanged | blocked (`validation-failed`, "Duplicate identifier") → **same, 100%** (all four were blocked before UI SDK too) |
+| Peek card | close (84.71%), unchanged | close (47.52%), unchanged | blocked (`validation-failed`) → **close, 84.71%**, as before UI SDK |
+| Run trail | same, unchanged | noted, unchanged | blocked (`ui-sdk`: `onPress` takes two values) → **same, 100%** |
+| Preferences | broken (its radios missing) → **same, 100%** | same, unchanged | blocked (`ui-sdk`) → **noted, 100%**, as before UI SDK |
+| Settings | unmeasured, unchanged | unmeasured, unchanged | blocked (`ui-sdk`, then a typed key handler that lost its type) → converts; unmeasured, as on Vue and Svelte (with no props React itself throws) |
+| Type morph | broken (verify past 60 s) → close (0%) | broken → noted (99.09%) | broken → close (89.64%): each exactly its score before UI SDK |
+
+Peek card was measured one target at a time: React and all three targets in one verify ran past verify's 60-second limit on this machine while another heavy job was running (on 7 December the same verify finished in 50 s). Type morph's verify ran past 60 s in two runs and finished in 42 s in the third, with the scores above: the limit, not the map.
+
+What is left of the smaller drops, and why each is not a map bug or is not fixed:
+
+- **Smart scheduler.** The one short step is ArrowRight on the time wheel, whose spring is in flight when the step is shot. On the same output it scored, on Svelte, 96.06%, 90.81% and 92.70% in three runs (100% in the one run before UI SDK), and on Angular 90.86%, 100% and 90.75% (96.16% before). The keys moved into the primitive's slot listener (`on: { keydown }`), so the wheel starts from another listener than React's own handler; the step after it and the DOM facts match. A difference of timing in flight, not of state; not fixed.
+- **Pricing on Vue.** 17.79%, 45.67% and 42.01% on the same output (46.07% before UI SDK): the worst step is a different one in each run (Previous plan, Yearly), mid-transition. What is wrong in every run, before UI SDK too, is the seats field: typing 47 into it leaves 7 on Vue and Svelte.
+- **Reaction bar on Svelte and Angular** (97.95%, three runs alike; 98.97% before). After Add reaction, React and Vue match exactly; on Svelte 440 pixels differ, all in the tray's row of emojis after the first: the tray's staggered entrance is at another point when the step is shot. The tray, the bar and every DOM fact match. Not traced further; not fixed.
+- **Confirm, publish and hold morph on Svelte.** The Cancel step, mid-fold, scored 100% and 98.82% for confirm morph on the same output, 98.99% twice for publish morph and 97.71% and 99.11% for hold morph. The fold's last frames, not its end state (the step after Cancel matches). Not fixed.
+- **Type morph** is the 60-second limit above.
+
+The raw results of these runs are `.benchmark/ui-sdk-proof-fix-before.json`, `ui-sdk-proof-fix-after-1.json`, `ui-sdk-proof-fix-after-2.json` and `ui-sdk-proof-fix-peek-<target>.json` in the maintainers' working copy (the folder is not published).
+
+**The kit's eight app screens (8 December 2026).** The entry components of the kit's whole apps (CRM, files, inbox, invoices, month calendar, project board, revenue dashboard, team directory: `CrmApp.tsx`, `Files.tsx` and so on, with no props, as the script does), measured with the same script after the fixes above, and their versions from before their UI SDK conversion (the kit as it was at the parent of the first UI SDK commit on it, `17b7b37a^`, app-core included) measured the same way:
+
+| | Vue 3 | Svelte 5 | Angular |
+|---|---|---|---|
+| All eight, after the conversion | blocked | blocked | blocked |
+| All eight, before it | blocked | blocked | blocked |
+
+They are blocked by the same constructs before and after UI SDK, none of them UI SDK's: markup built in script code by the shared app frame (`frameCommands`, `jsx-in-script`), markup in expressions and module data (`jsx-in-expression`, `module-jsx`), markup passed as data (`slot-prop`), React 19's `useEffectEvent` (`unknown-hook`; `hook-return` on the revenue dashboard), and on Angular spreads, refs and dynamic tags as well. UI SDK adds one code on five of them (CRM, invoices, month calendar, project board, team directory; not files, inbox or the revenue dashboard): the shared date picker's trigger gives `render` a value chosen at run time (`<DateParts.Trigger render={…}>` with a condition), which no target's part can be given (`ui-sdk`, with `react-library` for the React adapter imports that then stay). No screen that converted before is refused now, and none converts on either side: the screens are measured here so the record has them, and they are a measure of morph's general reach (app-frame markup in script, `useEffectEvent`), not of the UI SDK map. Raw results: `.benchmark/ui-sdk-proof-kit-apps.json` and `ui-sdk-proof-kit-apps-pre.json`.
+
+**Tests.** 1,320 tests: unit, integration, visual (React against each target in a headless browser) and security. On the 0.3.6 tree (8 December 2026, in the maintainers' monorepo) one full run passed 1,316. Of the other four, one was dead code in two Svelte files of the maintainers' library (a value only a dependency list read), fixed in 0.3.6 and passing since; three are security tests that count every sandbox Chrome on the machine, which other jobs' Chromes running at the same time entered, and they passed when run again (two in a run of the changed files, the third on its own). On the 0.3.5 tree (6 December 2026) all 1,291 then present passed in one run. A standalone clone of the public repository runs fewer: about 60 of the tests read the maintainers' own components and are left out there.
 
 **When these were measured.** All on 6 December 2026 unless a line says otherwise. The maintainers' library: on 0.3.4. shadcn/ui and Magic UI: on 0.3.3, and Angular again on 0.3.4 with the same counts (the only change between the two versions is in the Angular target). The benchmark: on 0.3.3. A second run on 0.3.4 gave the same counts, but in it one accordion step timed out in React itself, so that step and the two after it were not compared in that run. The leak sweep and the shadcn/ui and Radix proof table are from 0.1 (3 and 4 December) and have not been run again as measurements; the tests behind the proof table are part of the suite and pass on 0.3.4.
 

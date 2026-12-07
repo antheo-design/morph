@@ -2377,7 +2377,9 @@ function lowerBody(
             (tctx.renderFnAfter ??= new Map()).set(id.name, ir.items[ir.items.length - 1] ?? null);
             continue;
           }
-          ir.items.push({ kind: 'function', name: id.name, node: init });
+          // (`const onKeys: KeyHandler = (e) => …`: the declaration's type types its parameters)
+          const declared = t.isTSTypeAnnotation(id.typeAnnotation) ? id.typeAnnotation.typeAnnotation : null;
+          ir.items.push({ kind: 'function', name: id.name, node: init, ...(declared ? { type: declared } : {}) });
           declare(ir, { name: id.name, kind: 'function', reactive: false });
           continue;
         }

@@ -1,0 +1,76 @@
+{
+ "PilotMenu": {
+  "component": "menu",
+  "actions": [
+   [
+    "agent: open",
+    "open",
+    []
+   ],
+   [
+    "agent: select Billing",
+    "select",
+    [
+     "Billing"
+    ]
+   ],
+   [
+    "agent: toggle",
+    "toggle",
+    []
+   ],
+   [
+    "agent: close",
+    "close",
+    []
+   ]
+  ]
+ },
+ "PilotSelect": {
+  "component": "select",
+  "actions": [
+   [
+    "agent: setValue small",
+    "setValue",
+    [
+     "small"
+    ]
+   ],
+   [
+    "agent: open",
+    "open",
+    []
+   ],
+   [
+    "agent: close",
+    "close",
+    []
+   ]
+  ]
+ },
+ "PaletteDemo": {
+  "component": "command-palette",
+  "actions": [
+   [
+    "agent: setQuery inbox",
+    "setQuery",
+    [
+     "inbox"
+    ]
+   ],
+   [
+    "agent: run Inbox",
+    "run",
+    [
+     "Inbox"
+    ]
+   ]
+  ],
+  "viewport": {
+   "width": 900,
+   "height": 700
+  },
+  "fill": true,
+  "trigger": "key"
+ }
+}

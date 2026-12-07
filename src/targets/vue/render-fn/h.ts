@@ -32,6 +32,8 @@ export interface HContext {
    * value it reads (refused); null when the component is not of this conversion (the markup is passed as a value)
    */
   markupProp(component: string, prop: string): 'slot' | 'value' | null;
+  /** whether a tag is a UI SDK part this conversion keeps (`MenuParts.Item`): its `render` is a slot (ir/ui-sdk) */
+  uiSdkPart?(tag: string): boolean;
   /** an import the output needs (`h`, `Fragment`, `isVNode`, `cloneVNode` from vue, `motion` from motion-v) */
   use(source: 'vue' | 'motion-v', name: string): void;
   /** a run-time helper of the script, written once when used */
@@ -400,8 +402,48 @@ class HWriter {
     return t.objectExpression(props);
   }
 
+  /**
+   * A UI SDK part's `render={<button …/>}` (ir/ui-sdk) as the part's `render` slot, as a template writes it
+   * (targets/vue/ui-sdk): Vue's `createParts` renders that slot with the part's props, which the element takes. React
+   * merges them with `mergeProps(partProps, elementProps)`: the element's handlers run first, its other attributes win,
+   * classes and styles join; Vue's `mergeProps` gives the same with the element's listeners before the part's props and
+   * its other attributes after them. Passed as a prop (`h(Part, { render: h('button') })`) the part would ignore it and
+   * render nothing of the element.
+   */
+  private partRender(a: t.JSXAttribute, tag: string): t.ObjectProperty {
+    const raw = a.value;
+    const written = t.isJSXExpressionContainer(raw) ? raw.expression : raw;
+    if (!t.isJSXElement(written) || !t.isJSXIdentifier(written.openingElement.name) || !/^[a-z]/.test(written.openingElement.name.name)) {
+      return this.refuse('ui-sdk', `render on <${tag}> is ${t.isArrowFunctionExpression(written) || t.isFunctionExpression(written) ? 'a function' : 'not one element of the page'}: a render function writes a part's render slot only from one element (render={<button …/>}).`, a);
+    }
+    const vnode = this.markup(written);
+    if (!t.isCallExpression(vnode)) return this.refuse('ui-sdk', `render on <${tag}> has no render-function form here.`, a);
+    const own = vnode.arguments[1];
+    const partProps = t.identifier('partProps');
+    if (own && t.isObjectExpression(own) && own.properties.every((p): p is t.ObjectProperty => t.isObjectProperty(p))) {
+      const listens = (p: t.ObjectProperty): boolean => (t.isIdentifier(p.key) || t.isStringLiteral(p.key)) && /^on[A-Z]/.test(t.isIdentifier(p.key) ? p.key.name : p.key.value);
+      const listeners = own.properties.filter(listens);
+      const rest = own.properties.filter((p) => !listens(p));
+      this.ctx.use('vue', 'mergeProps');
+      vnode.arguments[1] = t.callExpression(t.identifier('mergeProps'), [t.objectExpression(listeners), partProps, t.objectExpression(rest)]);
+    } else if (own === undefined || t.isNullLiteral(own)) {
+      vnode.arguments[1] = partProps;
+    } else return this.refuse('ui-sdk', `render on <${tag}> spreads values onto its element: a render function has no exact merge for them with the part's props here.`, a);
+    const param = Object.assign(t.objectPattern([t.objectProperty(t.identifier('props'), partProps)]), {
+      typeAnnotation: t.tsTypeAnnotation(t.tsTypeLiteral([t.tsPropertySignature(t.identifier('props'), t.tsTypeAnnotation(t.tsTypeReference(t.identifier('Record'), t.tsTypeParameterInstantiation([t.tsStringKeyword(), t.tsUnknownKeyword()]))))])),
+    });
+    return t.objectProperty(t.identifier('render'), t.arrowFunctionExpression([param], vnode));
+  }
+
   private component(type: t.Expression, tag: string, attrs: (t.JSXAttribute | t.JSXSpreadAttribute)[], kids: t.Expression[]): t.Expression {
     const named: t.ObjectProperty[] = [];
+    if (this.ctx.uiSdkPart?.(tag)) {
+      const render = attrs.find((a): a is t.JSXAttribute => t.isJSXAttribute(a) && t.isJSXIdentifier(a.name, { name: 'render' }));
+      if (render) {
+        named.push(this.partRender(render, tag));
+        attrs = attrs.filter((a) => a !== render);
+      }
+    }
     const props = this.componentProps(attrs, tag, named);
     const args: t.Expression[] = [type];
     const slots = kids.length ? [t.objectProperty(t.identifier('default'), t.arrowFunctionExpression([], t.arrayExpression(kids))), ...named] : named;

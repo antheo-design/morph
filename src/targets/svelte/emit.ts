@@ -3031,7 +3031,7 @@ export function emitSvelte(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext)
     const generics = comp.typeParams ? ` generics="${genericsAttr(comp.typeParams)}"` : '';
     // nothing the file declares stays unless the script or the markup reads it
     const templateNames = wordsIn(generics, markupNames(markup, 'svelte'));
-    const [prunedModule = [], prunedBody = []] = pruneUnused([moduleScript, body], templateNames, { calls: PURE_RUNES, props: { calls: new Set(['$props']), whenUnread: 'empty', declares: new Set(['$bindable']) } });
+    const [prunedModule = [], prunedBody = []] = pruneUnused([moduleScript, body], templateNames, { calls: PURE_RUNES, lazy: new Set(['$derived']), props: { calls: new Set(['$props']), whenUnread: 'empty', declares: new Set(['$bindable']) } });
     moduleScript.splice(0, moduleScript.length, ...prunedModule);
     body = prunedBody;
     // a name the component declares itself shadows the module's: never import it into the component

@@ -1,0 +1,101 @@
+[
+ {
+  "name": "open with a click",
+  "action": "click",
+  "target": {
+   "role": "button",
+   "name": "Search"
+  },
+  "wait": 400
+ },
+ {
+  "name": "ArrowDown to Projects",
+  "action": "press",
+  "key": "ArrowDown"
+ },
+ {
+  "name": "ArrowDown to Calendar",
+  "action": "press",
+  "key": "ArrowDown"
+ },
+ {
+  "name": "ArrowUp back to Projects",
+  "action": "press",
+  "key": "ArrowUp"
+ },
+ {
+  "name": "type cre",
+  "action": "type",
+  "target": {
+   "role": "combobox"
+  },
+  "text": "cre"
+ },
+ {
+  "name": "Enter runs Create issue",
+  "action": "press",
+  "key": "Enter",
+  "wait": 800
+ },
+ {
+  "name": "open again",
+  "action": "click",
+  "target": {
+   "role": "button",
+   "name": "Search"
+  },
+  "wait": 400
+ },
+ {
+  "name": "type theme",
+  "action": "type",
+  "target": {
+   "role": "combobox"
+  },
+  "text": "theme"
+ },
+ {
+  "name": "Enter opens its page",
+  "action": "press",
+  "key": "Enter",
+  "wait": 400
+ },
+ {
+  "name": "ArrowDown to Dark",
+  "action": "press",
+  "key": "ArrowDown"
+ },
+ {
+  "name": "Backspace goes back",
+  "action": "press",
+  "key": "Backspace",
+  "wait": 400
+ },
+ {
+  "name": "Escape closes it",
+  "action": "press",
+  "key": "Escape",
+  "wait": 400
+ },
+ {
+  "name": "open for the agent",
+  "action": "click",
+  "target": {
+   "role": "button",
+   "name": "Search"
+  },
+  "wait": 400
+ },
+ {
+  "name": "agent: setQuery inbox",
+  "action": "press",
+  "key": "PageDown",
+  "wait": 200
+ },
+ {
+  "name": "agent: run Inbox",
+  "action": "press",
+  "key": "PageDown",
+  "wait": 800
+ }
+]

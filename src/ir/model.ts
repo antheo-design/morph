@@ -81,7 +81,7 @@ export type ScriptItem =
    * derived value reading `name.member`.
    */
   | { kind: 'block'; name: string; statements: t.Statement[]; type: t.TSType | null; returns?: boolean; members?: string[] }
-  | { kind: 'function'; name: string; node: t.FunctionDeclaration | t.ArrowFunctionExpression | t.FunctionExpression }
+  | { kind: 'function'; name: string; node: t.FunctionDeclaration | t.ArrowFunctionExpression | t.FunctionExpression; /** the type its declaration gives it (`const onKeys: KeyHandler = (e) => …`), which types its parameters */ type?: t.TSType | null }
   /**
    * `returnsExpression`: the callback was an expression (`() => stop`, `() => subscribe(fn)`), lowered as `return <it>`
    * because its value may be the cleanup React runs; a pass with React's types (ir/effect-returns) keeps the return only
@@ -158,7 +158,8 @@ export type AttrNode =
   | { kind: 'static'; name: string; value: string }
   | { kind: 'expr'; name: string; expr: t.Expression }
   | { kind: 'bool'; name: string }
-  | { kind: 'spread'; expr: t.Expression }
+  /** `uiSdk`: a UI SDK part's props spread onto its render element by the conversion (ir/ui-sdk), spread as they are */
+  | { kind: 'spread'; expr: t.Expression; uiSdk?: boolean }
   | { kind: 'event'; name: string; react: string; capture: boolean; handler: t.Expression }
   | { kind: 'ref'; expr: t.Expression }
   | { kind: 'style'; expr: t.Expression }
@@ -169,7 +170,7 @@ export type AttrNode =
    * (`actions={(picked) => <Bar/>}`): `children` is its markup, reading the function's parameters (scoped slot props
    * in Vue, snippet parameters in Svelte); the function node is kept for its parameters and their types.
    */
-  | { kind: 'slotProp'; name: string; children: TNode[]; when?: t.Expression; render?: t.ArrowFunctionExpression | t.FunctionExpression };
+  | { kind: 'slotProp'; name: string; children: TNode[]; when?: t.Expression; render?: t.ArrowFunctionExpression | t.FunctionExpression; /** a UI SDK part's render element: the name its scope gives the part's props (ir/ui-sdk) */ uiSdkScope?: string };
 
 export interface ElementNode {
   type: 'element';

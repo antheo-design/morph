@@ -280,6 +280,10 @@ function svelteParts(file: EmittedFile): Parts {
       snippetDeclared.push(n.expression.name);
       declaring.add(n.expression);
     }
+    // a snippet written directly inside a component's tag is that component's prop of its name (a UI SDK part's `render`)
+    if ((n.type === 'Component' || n.type === 'RegularComponent') && isObj(n.fragment) && Array.isArray(n.fragment.nodes)) {
+      for (const child of n.fragment.nodes) if (isObj(child) && child.type === 'SnippetBlock' && isObj(child.expression) && typeof child.expression.name === 'string') snippetUsed.add(child.expression.name);
+    }
   });
   const skipKeys = new Set<unknown>();
   walkObjects(root.fragment, (n) => {

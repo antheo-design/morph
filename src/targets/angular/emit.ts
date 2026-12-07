@@ -23,6 +23,7 @@ import { SVG_TAGS, VOID_TAGS, escapeAttr, innerHtmlWarning, printExpr, printProg
 import { sourceTypes } from './source-types.js';
 // R3 (Radix on Angular): the radix-ng bindings of claimed Radix parts (targets/angular/radix)
 import { angularRadixBindings, angularRadixImports } from './radix/template.js';
+import { angularUiSdkBindings, angularUiSdkDirectives, angularUiSdkImports } from './ui-sdk.js';
 // M3 (headless Radix cores): where a core's directive is imported from (targets/angular/radix/cores)
 import { angularRadixSource } from './radix/cores/index.js';
 // H6 (host form): a component whose root is a Radix part is that element (host-form.ts)
@@ -2529,6 +2530,13 @@ class AngularTemplate {
         use: (name) => this.cls.uses.add(name),
       });
       if (radixNg) attrs.push(...radixNg);
+      // UI SDK (targets/angular/ui-sdk): a part's directive, its slot props as inputs and its callbacks as outputs
+      const uiSdk = angularUiSdkBindings(n, {
+        expr: (e, hint) => this.expr(e, hint),
+        handler: (e, event) => this.handler(e, event, true, null),
+        use: (name) => this.cls.uses.add(name),
+      });
+      if (uiSdk) attrs.push(...uiSdk);
     }
     // H6 (host form, host-form.ts): Radix's props as the directive's inputs, the child's props as its inputs, the rest as
     // the element's own attributes
@@ -3850,7 +3858,8 @@ function declareItem(item: ScriptItem, ir: FunctionIR, cls: AngularScope): void 
         arrow.typeParameters = (node.typeParameters as t.TSTypeParameterDeclaration | null | undefined) ?? null;
         fn = arrow;
       }
-      cls.member(ORDER.function, item.name, fn);
+      // (a value typed by its declaration, `const onKeys: KeyHandler = (e) => …`, keeps the type: it types `e`)
+      cls.member(ORDER.function, item.name, fn, item.type ? { type: cls.type(item.type) } : {});
       return;
     }
     case 'id': {
@@ -5217,13 +5226,13 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
     // a component drawn inside SVG content is selected on the SVG <g> its parent writes (see svg-hosts.ts)
     const svgHost = deps.svg.hosts.has(comp.name);
     const selector = svgHost ? `g[${svgHostAttribute(selectorOf(comp.name))}]` : selectorOf(comp.name);
-    // (the bank is never in a template: no selector, no host; it is declared before the file's components, so one it
-    // renders is a forward reference, read when the bank is first used)
+    // (the bank is never in a template: no selector, no host; it is declared before the file's components and UI SDK
+    // directives, so one it renders is a forward reference, read when the bank is first used)
     const meta: t.ObjectProperty[] = [
       ...(comp === bank ? [] : [t.objectProperty(t.identifier('selector'), t.stringLiteral(selector))]),
       t.objectProperty(t.identifier('changeDetection'), t.memberExpression(t.identifier(api('ChangeDetectionStrategy')), t.identifier('OnPush'))),
     ];
-    const later = (u: string): boolean => comp === bank && mod.components.some((c) => c.name === u);
+    const later = (u: string): boolean => comp === bank && (mod.components.some((c) => c.name === u) || angularUiSdkDirectives(mod).has(u));
     if (uses.length) meta.push(t.objectProperty(t.identifier('imports'), t.arrayExpression(uses.sort().map((u) => (later(u) ? t.callExpression(t.identifier(api('forwardRef')), [t.arrowFunctionExpression([], t.identifier(u))]) : t.identifier(u))))));
     if (providers.length) meta.push(t.objectProperty(t.identifier('providers'), t.arrayExpression(providers)));
     // the host renders no box of its own, as a React component has no wrapper element (a <g> draws none either way)
@@ -5425,6 +5434,12 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
     else addOriginalImport(decl, set, outPath, ctx);
   }
   for (const [name, local] of [...core].sort(([a], [b]) => a.localeCompare(b))) set.named('@angular/core', name, local);
+  // UI SDK's directives (targets/angular/ui-sdk): what they use, named where the file has no import of it already
+  for (const i of angularUiSdkImports(mod)) {
+    if (i.source === '@angular/core' && core.has(i.name)) continue;
+    if (i.type) set.type(i.source, i.name);
+    else set.named(i.source, i.name);
+  }
   if (classes.some((c) => c.uses.has('LucideDynamicIcon'))) set.named('@lucide/angular', 'LucideDynamicIcon');
   if (classes.some((c) => c.uses.has('NgTemplateOutlet'))) set.named('@angular/common', 'NgTemplateOutlet');
   if (classes.some((c) => c.uses.has('NgComponentOutlet'))) set.named('@angular/common', 'NgComponentOutlet');

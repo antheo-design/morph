@@ -17,6 +17,11 @@ export interface PurityRules {
   /** an expression of the emitter's own making that is safe to drop although it is not built from the above */
   also?: (e: t.Node) => boolean;
   /**
+   * callee names whose argument is not run where the value is declared, only when it is read (Svelte's `$derived`, which
+   * is lazy): a call of one of them is safe to drop whatever its argument does, as Vue's `computed(() => …)` is
+   */
+  lazy?: ReadonlySet<string>;
+  /**
    * the props declaration (`const { a, b } = defineProps<Props>()`, `let { a } = $props()`): a prop it destructures and
    * nothing reads is taken out of the destructuring; when none is left the declaration becomes the bare call
    * ('call', for Vue, where the call itself declares the props) or an empty destructuring that keeps its type ('empty',
@@ -71,6 +76,7 @@ export function isPure(e: t.Node | null | undefined, rules: PurityRules): boolea
     }
     const name = calleeName(e.callee);
     if (!name) return false;
+    if (rules.lazy?.has(name)) return true;
     const root = name.split('.')[0] ?? '';
     const ok = rules.calls.has(name) || PURE_OBJECT.has(name) || (name.includes('.') && PURE_STATIC.has(root));
     return ok && e.arguments.every((x) => isPure(x, rules));

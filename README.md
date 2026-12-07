@@ -198,6 +198,7 @@ The four checks, in order: the target's compiler, a strict type check, the brows
 - **React itself:** function components, hooks, context, refs and `forwardRef`, compound components, controlled and uncontrolled state.
 - **Styling:** Tailwind classes, CSS and JSON imports, variant maps, `clsx` and `tailwind-merge`.
 - **Radix UI and shadcn/ui:** mapped to reka-ui on Vue, bits-ui on Svelte and radix-ng on Angular. Where a library behaves differently from Radix, morph writes the part itself or refuses it and says why.
+- **UI SDK:** a component built on your own UI SDK primitive (`definePrimitive`, rendered with `createParts`) comes out on `@ui-sdk/vue`, `@ui-sdk/svelte` or `@ui-sdk/angular` with the same parts, keys, focus and agent actions. See [UI SDK components](#ui-sdk-components).
 - **Framer Motion:** mapped to motion-v on Vue and to the `motion` package on Svelte and Angular, including `layout`, `layoutId` and `drag`.
 - **Markup built in code:** lists filled in loops, render helpers, helpers that call themselves, tables of elements.
 - **`next/font`:** local fonts carried over, Google fonts on request.
@@ -209,6 +210,21 @@ When the compiler refuses a file, three opt-in modes can still get you there:
 - **[Bridge mode](docs/bridge-mode.md)** mounts the React original inside a thin target wrapper.
 - **[Extract-UI mode](docs/extract-ui.md)** slices a component that reads its app (router, store, server action) into a pure UI component with a typed contract.
 - **[Assisted mode](docs/assisted-mode.md)** asks a model to write the file, and keeps it only if it passes all four checks.
+
+## UI SDK components
+
+A component on [UI SDK](https://ui-sdk.dev) keeps its behaviour in a primitive: plain code over `@ui-sdk/core` that holds the keys, the focus, the dismissal, the state and the actions an agent can run. morph copies that primitive as it is, and renders its parts with the target's own adapter:
+
+| React | Vue 3 | Svelte 5 | Angular |
+|---|---|---|---|
+| `createParts(primitive, { trigger: 'button' })` | the same, from `@ui-sdk/vue/primitive` | the same, from `@ui-sdk/svelte/primitive` | one directive per part: `usePrimitive` on the root, `usePart` on each slot |
+| `<Parts.Root open={open} onOpenChange={setOpen}>` | `<Parts.Root :open="open" :onOpenChange="setOpen">` | `<Parts.Root {open} onOpenChange={…}>` | `<ng-container partsRoot [open]="open()" (openChange)="…">` |
+| `<Parts.Trigger render={<button …/>} />` | `<template #render="{ props }">` with `<button v-bind="props" …>` | `{#snippet render({ props })}` with `<button {...props} …>` | `<button partsTrigger …>` |
+| `createAgent()` from `@ui-sdk/react/agent` | from `@ui-sdk/vue/agent` | from `@ui-sdk/svelte/agent` | from `@ui-sdk/angular/agent` |
+
+The element you render keeps its own classes, styles, ref and handlers, and they merge with the part's as React merges them: your attributes win, and your handler runs first, so calling `preventDefault()` in it skips the part's. So the same keys move the same focus, the same Escape closes the same layer, and an agent's `open`, `select` or `setValue` does the same thing in every framework.
+
+The pilots, a menu, a dropdown and a command palette, match React in a real browser on Vue, Svelte and Angular at 99.74% or more: at rest, after every pointer and keyboard step, and after every agent action. On the maintainers' own library, its UI SDK components measured in the browser on 8 December 2026 score as they did before they moved to UI SDK, or better, apart from a few steps shot mid-animation, which [Measured results](docs/measured-results.md) lists. What the map does not convert is a `ui-sdk` error that says why. The details and the limits: [UI SDK in What converts](docs/what-converts.md#ui-sdk-vue-svelte-and-angular).
 
 ## Use it from your AI editor
 
@@ -241,7 +257,7 @@ Each cell is clean / partial / unsupported.
 | Benchmark: of 41 product components, the same as React in every state and step | 40, and 1 with a noted difference | 39, and 2 with a noted difference | 39, and 2 with a noted difference |
 | Unmount sweep: of 55 components, those that leave nothing running that React does not | 55 | 55 | 55 |
 
-How to read this: the first row is the best case, because the compiler was built against that code. The two outside libraries show what to expect on code written by other people. The three library rows and the benchmark were measured again on 6 December 2026: the library sweep on 0.3.4, the outside libraries and the benchmark on 0.3.3. The unmount sweep is from 0.1 (4 December) and has not been run again. The test suite, 1,291 tests, passes on 0.3.5. Full tables and method: [Measured results](docs/measured-results.md).
+How to read this: the first row is the best case, because the compiler was built against that code. The two outside libraries show what to expect on code written by other people. The three library rows and the benchmark were measured again on 6 December 2026: the library sweep on 0.3.4, the outside libraries and the benchmark on 0.3.3. The unmount sweep is from 0.1 (4 December) and has not been run again. The test suite, 1,320 tests, passes on 0.3.6 (see Measured results for how it was run). Full tables and method: [Measured results](docs/measured-results.md).
 
 Run `batch` on your own components to get your own number.
 

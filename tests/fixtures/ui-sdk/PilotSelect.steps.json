@@ -1,0 +1,80 @@
+[
+ {
+  "name": "open with a click",
+  "action": "click",
+  "target": {
+   "role": "combobox",
+   "name": "Size"
+  }
+ },
+ {
+  "name": "ArrowDown to Small",
+  "action": "press",
+  "key": "ArrowDown"
+ },
+ {
+  "name": "ArrowDown to Medium",
+  "action": "press",
+  "key": "ArrowDown"
+ },
+ {
+  "name": "Enter picks Medium",
+  "action": "press",
+  "key": "Enter"
+ },
+ {
+  "name": "ArrowDown opens on the first option",
+  "action": "press",
+  "key": "ArrowDown"
+ },
+ {
+  "name": "End goes to the last option",
+  "action": "press",
+  "key": "End"
+ },
+ {
+  "name": "Escape closes it",
+  "action": "press",
+  "key": "Escape"
+ },
+ {
+  "name": "click opens it",
+  "action": "click",
+  "target": {
+   "role": "combobox",
+   "name": "Size"
+  }
+ },
+ {
+  "name": "click Huge",
+  "action": "click",
+  "target": {
+   "role": "option",
+   "name": "Huge"
+  }
+ },
+ {
+  "name": "agent: setValue small",
+  "action": "hover",
+  "target": {
+   "role": "button",
+   "name": "agent: setValue small"
+  }
+ },
+ {
+  "name": "agent: open",
+  "action": "hover",
+  "target": {
+   "role": "button",
+   "name": "agent: open"
+  }
+ },
+ {
+  "name": "agent: close",
+  "action": "hover",
+  "target": {
+   "role": "button",
+   "name": "agent: close"
+  }
+ }
+]

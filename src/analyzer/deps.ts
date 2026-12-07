@@ -221,6 +221,8 @@ export function classifyImport(source: string): ModuleImport['kind'] {
   // `swiper/react`, `@lottiefiles/player/react-lottie`: a package's React binding, whatever the package is
   if (source.slice(pkg.length + 1).split('/').some((segment) => /^react($|[-.])/.test(segment))) return 'react-lib';
   if (AGNOSTIC.has(pkg) || pkg.startsWith('d3-')) return 'agnostic';
+  // UI SDK's framework-free core, and the adapters a converted UI SDK component imports (ir/ui-sdk)
+  if (pkg === '@ui-sdk/core' || pkg === '@ui-sdk/vue' || pkg === '@ui-sdk/svelte' || pkg === '@ui-sdk/angular') return 'agnostic';
   if (/react|radix|headlessui|vaul|cmdk|sonner/.test(source)) return 'react-lib';
   return 'unknown';
 }

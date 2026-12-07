@@ -1,0 +1,89 @@
+[
+ {
+  "name": "open with a click",
+  "action": "click",
+  "target": {
+   "role": "button",
+   "name": "Account"
+  }
+ },
+ {
+  "name": "ArrowDown to the first row",
+  "action": "press",
+  "key": "ArrowDown"
+ },
+ {
+  "name": "ArrowDown to Billing",
+  "action": "press",
+  "key": "ArrowDown"
+ },
+ {
+  "name": "ArrowDown skips Team to Settings",
+  "action": "press",
+  "key": "ArrowDown"
+ },
+ {
+  "name": "Enter picks Settings",
+  "action": "press",
+  "key": "Enter"
+ },
+ {
+  "name": "ArrowUp opens on the last row",
+  "action": "press",
+  "key": "ArrowUp"
+ },
+ {
+  "name": "Home goes to the first row",
+  "action": "press",
+  "key": "Home"
+ },
+ {
+  "name": "Escape closes it",
+  "action": "press",
+  "key": "Escape"
+ },
+ {
+  "name": "Enter opens it again",
+  "action": "press",
+  "key": "Enter"
+ },
+ {
+  "name": "a press outside closes it",
+  "action": "click",
+  "target": {
+   "text": "Picked Settings"
+  }
+ },
+ {
+  "name": "agent: open",
+  "action": "hover",
+  "target": {
+   "role": "button",
+   "name": "agent: open"
+  }
+ },
+ {
+  "name": "agent: select Billing",
+  "action": "hover",
+  "target": {
+   "role": "button",
+   "name": "agent: select Billing"
+  }
+ },
+ {
+  "name": "agent: toggle",
+  "action": "hover",
+  "target": {
+   "role": "button",
+   "name": "agent: toggle"
+  }
+ },
+ {
+  "name": "agent: close",
+  "action": "hover",
+  "target": {
+   "role": "button",
+   "name": "agent: close"
+  }
+ }
+]

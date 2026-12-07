@@ -21,6 +21,7 @@ export const MARKUP_NODE_FILE = `import {
   Directive,
   EnvironmentInjector,
   Injectable,
+  Injector,
   Input,
   ViewContainerRef,
   createComponent,
@@ -116,6 +117,9 @@ interface Shown {
 export class MorphNode implements OnChanges {
   @Input({ required: true }) morphNode: MarkupNode = null;
   private readonly container = inject(ViewContainerRef);
+  // a view of a bank's template finds what the place it is shown is inside (a UI SDK part its Root, a provided
+  // value), as React's element finds the context of where it renders; its own template is declared in the bank
+  private readonly injector = inject(Injector);
   private readonly banks = inject(MarkupBanks);
   private shown: Shown[] = [];
 
@@ -144,7 +148,7 @@ export class MorphNode implements OnChanges {
         return;
       }
       const context: Record<string, unknown> = { ...item.context };
-      const view = this.container.createEmbeddedView(this.banks.template(item.bank, item.name), context, index);
+      const view = this.container.createEmbeddedView(this.banks.template(item.bank, item.name), context, { index, injector: this.injector });
       next.push({ bank: item.bank, name: item.name, key: item.key, view, context });
     });
     for (const s of old) s.view.destroy();

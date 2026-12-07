@@ -37,6 +37,7 @@ import { childComponent, domElementType, forwardedElement, forwardsElement, hand
 import { propWrites } from '../shared/prop-writes.js';
 import { vueDomEvent } from './events.js';
 import { settlesLikeReact } from '../shared/ref-callback.js';
+import { isUiSdkPartTag } from '../../ir/ui-sdk.js';
 
 const VUE_APIS = ['ref', 'computed', 'watch', 'watchEffect', 'watchPostEffect', 'onMounted', 'onUnmounted', 'useAttrs', 'useId', 'useSlots', 'reactive', 'inject', 'provide', 'shallowRef'] as const;
 type VueApi = (typeof VUE_APIS)[number];
@@ -1573,6 +1574,7 @@ class VueTemplate {
         if (this.inline.comps.has(tag) || (own && !layout?.components.has(tag))) return 'is written in place in Vue, so there is no component to pass to h()';
         return null;
       },
+      uiSdkPart: (tag) => isUiSdkPartTag(mod ?? null, tag),
       markupProp: (tag, prop) => {
         const child = this.script.childOf(tag);
         return child ? (rendersSlot(child, prop) ? 'slot' : 'value') : null;
@@ -2056,6 +2058,12 @@ class VueTemplate {
       this.script.warn('slot-prop', droppedSlotMessage(tag, s.name), 'error');
       return `<!-- antheo-morph: not converted: markup for ${s.name} -->`;
     }
+    // a UI SDK part's render element (targets/vue/ui-sdk): the slot's scope names the props the element binds
+    const uiSdk = s.uiSdkScope;
+    if (uiSdk) {
+      const inner: Scope = { ...scope, loopNames: new Set([...scope.loopNames, uiSdk]) };
+      return `<template #render="${escapeAttr(`{ props: ${uiSdk} }`)}">${this.children(s.children, indent, inner)}</template>`;
+    }
     if (!s.render) return `<template${when} #${s.name}>${this.children(s.children, indent, scope)}</template>`;
     const child = component ? this.script.childOf(tag) : null;
     const signature = child ? renderPropOf(child, s.name) : null;
@@ -2104,7 +2112,8 @@ class VueTemplate {
    * Returns the attributes with each such one folded into the (first) spread; unchanged when no spread may hold one.
    */
   private foldIntoSpread(attrs: AttrNode[], scope: Scope): AttrNode[] {
-    const spreads = attrs.filter((a): a is Extract<AttrNode, { kind: 'spread' }> => a.kind === 'spread');
+    // (a UI SDK part's props: Vue joins classes and merges styles across v-bind and the attributes after it, as React does)
+    const spreads = attrs.filter((a): a is Extract<AttrNode, { kind: 'spread' }> => a.kind === 'spread' && !a.uiSdk);
     if (!spreads.length) return attrs;
     const reactKey = (a: AttrNode): string | null => {
       if (a.kind === 'style') return 'style';
@@ -2178,7 +2187,7 @@ class VueTemplate {
       return t.callExpression(t.identifier('domProps'), change === 'input' ? [e, t.stringLiteral('input')] : [e]);
     };
     return attrs.map((a): AttrNode => {
-      if (a.kind !== 'spread') return a;
+      if (a.kind !== 'spread' || a.uiSdk) return a;
       const inner = unwrap(a.expr);
       // a merged object (foldIntoSpread): each spread in it on its own; attributes folded in keep their place
       if (t.isObjectExpression(inner) && inner.properties.some((p) => t.isObjectProperty(p) && this.foldedText.has(p))) {
@@ -2232,7 +2241,11 @@ class VueTemplate {
         case 'expr':
           if (component && t.isIdentifier(unwrap(a.expr))) {
             const b = this.comp.bindings.get((unwrap(a.expr) as t.Identifier).name);
-            if (b && (b.kind === 'ref' || (b.kind === 'hook' && b.refKind === 'dom'))) {
+            // (a UI SDK part's value ref is a plain `{ current }` object, which a template does not unwrap)
+            const uiSdkBox = b?.kind === 'ref' && b.refKind !== 'dom' && b.escapes && isUiSdkPartTag(this.script.ctx.moduleOf?.(this.script.ctx.sourceFile) ?? null, tag);
+            if (uiSdkBox) {
+              // nothing to say
+            } else if (b && (b.kind === 'ref' || (b.kind === 'hook' && b.refKind === 'dom'))) {
               this.script.warn('ref-prop', `A ref passed to <${tag}> as "${a.name}": Vue templates unwrap refs, so the child receives the element (or null), not the ref.`);
             } else if (b && reactRefType(this.script.ctx.oracle?.typeOfExpression(this.script.ctx.sourceFile, a.expr.loc) ?? null)) {
               // a ref object that reaches the component another way (a hook's result): React's type says it is one

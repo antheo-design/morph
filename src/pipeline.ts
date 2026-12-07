@@ -36,6 +36,10 @@ import { inlineLatestRefs } from './ir/latest-refs.js';
 import { settleEffectReturns } from './ir/effect-returns.js';
 import { slotAsChild } from './ir/as-child.js';
 import { claimRadix, markRadix, type RadixTarget } from './ir/radix.js';
+import { claimUiSdk, markUiSdk } from './ir/ui-sdk.js';
+import { prepareVueUiSdk } from './targets/vue/ui-sdk.js';
+import { prepareSvelteUiSdk } from './targets/svelte/ui-sdk.js';
+import { prepareAngularUiSdk } from './targets/angular/ui-sdk.js';
 import { vueRadix } from './targets/vue/radix/index.js';
 import { svelteRadix } from './targets/svelte/radix/index.js';
 // M3 (headless Radix cores): the files of the Radix packages morph writes itself, once per conversion that uses one
@@ -475,6 +479,17 @@ export async function emitTarget(
     for (const mod of modules.values()) {
       markRadix(mod);
       if (radixMap) claimRadix(mod, radixMap, radixDiagnostics, target);
+    }
+  }
+  // UI SDK (@ui-sdk/react createParts over a definePrimitive), recognised by its imports: each part converts to the
+  // target's adapter, or the module is refused, located (ir/ui-sdk)
+  if (target !== 'react-native') {
+    for (const mod of modules.values()) {
+      markUiSdk(mod);
+      claimUiSdk(mod, target, radixDiagnostics);
+      if (target === 'vue') prepareVueUiSdk(mod);
+      else if (target === 'svelte') prepareSvelteUiSdk(mod);
+      else prepareAngularUiSdk(mod, radixDiagnostics);
     }
   }
   // R3: each claimed part becomes the element Radix renders, for every module before any is emitted (targets/angular/radix)
