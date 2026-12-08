@@ -158,7 +158,14 @@ function visit(n: TNode, at: At, text: t.Expression[]): void {
       return;
     }
     case 'element':
-      for (const a of n.attrs) if (a.kind === 'slotProp') for (const c of a.children) visit(c, at, text);
+      for (const a of n.attrs) {
+        if (a.kind !== 'slotProp') continue;
+        // a render function's parameters are what the render prop hands over (`part={(root) => <b>{root}</b>}`, an
+        // element the component built: MarkupArg)
+        const own = a.render ? a.render.params.flatMap((p) => (t.isIdentifier(p) ? [p.name] : [])) : [];
+        const inner = own.length ? { ...at, params: new Set([...(at.params ?? []), ...own]) } : at;
+        for (const c of a.children) visit(c, inner, text);
+      }
       for (const c of n.children) visit(c, at, text);
       return;
     case 'if':

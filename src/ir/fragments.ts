@@ -167,9 +167,13 @@ export function resolveMarkupReads(template: TNode, names: MarkupNames, shadowed
         n.args = n.args.map((a) => expr(a, false, shadow));
         return;
       case 'slot':
-        if (n.args) n.args = n.args.map((a) => expr(a, false, shadow));
+      {
+        // (an argument that is an element the component built names its markup, the fallback node: MarkupArg)
+        const markup = new Set((n.markup ?? []).map((m) => m.index));
+        if (n.args) n.args = n.args.map((a, i) => (markup.has(i) ? a : expr(a, false, shadow)));
         n.fallback.forEach((c) => node(c, shadow));
         return;
+      }
       case 'keyed':
         n.key = expr(n.key, false, shadow);
         n.children.forEach((c) => node(c, shadow));

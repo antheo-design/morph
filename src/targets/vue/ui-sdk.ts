@@ -1,6 +1,6 @@
 import * as t from '@babel/types';
 import type { AttrNode, ModuleIR } from '../../ir/model.js';
-import { claimedParts, freeUiSdkName, renderElementOf } from '../../ir/ui-sdk.js';
+import { claimedParts, freeUiSdkName, renderElementOf, renderValueOf } from '../../ir/ui-sdk.js';
 
 /** A part prop given a box over an element ref, or a value ref already a plain `{ current }` object: no ref-prop warning. */
 export const UI_SDK_BOXES = new WeakSet<object>();
@@ -38,11 +38,19 @@ export function prepareVueUiSdk(mod: ModuleIR): void {
       a.expr = t.objectExpression([t.objectMethod('get', t.identifier('current'), [], t.blockStatement([t.returnStatement(current)]))]);
       UI_SDK_BOXES.add(a);
     }
+    const names = taken.get(comp) ?? new Set<string>();
+    taken.set(comp, names);
+    // an element a render prop handed over (`render={root}`, a functional component): the render slot renders it with
+    // the part's props, which it binds on its element (see MarkupArg; the adapter's vnode hooks bind the element)
+    const value = renderValueOf(el);
+    if (value) {
+      const local = freeUiSdkName(mod, comp, `${part.slot.replace(/-(\w)/g, (_, c: string) => c.toUpperCase())}Props`, names);
+      el.attrs = [...el.attrs.filter((a) => !(a.kind === 'expr' && a.name === 'render')), { kind: 'slotProp', name: 'render', children: [], uiSdkScope: local, uiSdkValue: value }];
+      continue;
+    }
     const element = renderElementOf(el);
     const render = el.attrs.find((a): a is Extract<AttrNode, { kind: 'slotProp' }> => a.kind === 'slotProp' && a.name === 'render');
     if (!element || !render) continue;
-    const names = taken.get(comp) ?? new Set<string>();
-    taken.set(comp, names);
     const local = freeUiSdkName(mod, comp, `${part.slot.replace(/-(\w)/g, (_, c: string) => c.toUpperCase())}Props`, names);
     render.uiSdkScope = local;
     const spread: AttrNode = { kind: 'spread', expr: t.identifier(local), uiSdk: true };

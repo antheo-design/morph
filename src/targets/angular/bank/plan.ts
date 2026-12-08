@@ -19,6 +19,38 @@ export const BANKED = new WeakSet<ModuleIR>();
 export const BANK_READS = new WeakSet<TNode>();
 export const BANK_RECEIVERS = new WeakSet<ModuleIR>();
 
+/** Whether a component passes an element it built to a render prop as it is (a slot node with `markup`, MarkupArg). */
+function passesMarkupArgs(comp: ComponentIR): boolean {
+  let found = false;
+  const walk = (n: TNode): void => {
+    if (found) return;
+    switch (n.type) {
+      case 'slot':
+        if (n.markup?.length) found = true;
+        n.fallback.forEach(walk);
+        return;
+      case 'element':
+        for (const a of n.attrs) if (a.kind === 'slotProp') a.children.forEach(walk);
+        n.children.forEach(walk);
+        return;
+      case 'if':
+        n.branches.forEach((b) => b.children.forEach(walk));
+        return;
+      case 'for':
+      case 'fragment':
+      case 'keyed':
+      case 'presence':
+        n.children.forEach(walk);
+        return;
+      default:
+        return;
+    }
+  };
+  walk(comp.template);
+  for (const f of comp.fragments) walk(f.template);
+  return found;
+}
+
 /** The component a module renders as `<tag>`: its own, or the one an import names (directly, not through a barrel). */
 export function componentOf(mod: ModuleIR, tag: string, modules: Map<string, ModuleIR>, project: Project): { comp: ComponentIR; mod: ModuleIR } | null {
   const own = mod.components.find((c) => c.name === tag);
@@ -65,6 +97,9 @@ export function passesOn(comp: ComponentIR, local: string): string | null {
 }
 
 export function planBanks(modules: Map<string, ModuleIR>, project: Project, oracle: TypeOracle, diagnostics: Diagnostic[]): void {
+  // a component that hands an element it built to a render prop (MarkupArg) passes a markup value: the module types
+  // React's markup as the runtime's MarkupNode, which takes it
+  for (const mod of modules.values()) if (mod.components.some(passesMarkupArgs)) BANK_RECEIVERS.add(mod);
   for (const mod of modules.values()) {
     if (!mod.markupValues?.length) continue;
     const names = mod.markupValues.map((v) => v.name);

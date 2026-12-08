@@ -461,7 +461,15 @@ export function substituteTemplate(template: TNode, map: Map<string, t.Expressio
       case 'slot': {
         // a render prop called with arguments belongs to the component that declares it: never written in place (see
         // isPureComponent), so here it is in a render helper of that component
-        if (n.args) return [{ ...n, args: n.args.map((a) => sub(a, m)) }];
+        if (n.args) {
+          // (an argument that is an element the component built names its markup, the fallback node at its position)
+          const markup = new Set((n.markup ?? []).map((x) => x.index));
+          const fallback = n.fallback.map((c): TNode => {
+            const out = node(c, m);
+            return out.length === 1 && out[0] ? out[0] : { type: 'fragment', children: out };
+          });
+          return [{ ...n, args: n.args.map((a, i) => (markup.has(i) ? a : sub(a, m))), fallback }];
+        }
         const given = slots.get(n.prop);
         if (given) return given;
         const value = m.get(n.prop);

@@ -1,7 +1,8 @@
 import * as t from '@babel/types';
 import type { Diagnostic, Target } from '../types.js';
-import type { AttrNode, ElementNode, ModuleIR } from './model.js';
+import type { AttrNode, ComponentIR, ElementNode, ModuleIR, TNode } from './model.js';
 import { forEachElement } from './radix.js';
+import type { TypeOracle } from './oracle.js';
 
 /**
  * UI SDK (`@ui-sdk/core` with `@ui-sdk/react`), recognised by its imports, and converted to the same component on the
@@ -343,7 +344,7 @@ const AGENT_EXPORTS = new Set(['createAgent', 'agentTools', 'registerTools']);
  * to the target's adapter: `@ui-sdk/react/primitive` → `@ui-sdk/vue/primitive` (Vue, Svelte; Angular takes its
  * directives' imports itself, targets/angular/ui-sdk), `@ui-sdk/react/agent` → `@ui-sdk/<fw>/agent`.
  */
-export function claimUiSdk(mod: ModuleIR, target: Exclude<Target, 'react-native'>, diagnostics: Diagnostic[]): void {
+export function claimUiSdk(mod: ModuleIR, target: Exclude<Target, 'react-native'>, diagnostics: Diagnostic[], oracle?: TypeOracle): void {
   const info = mod.uiSdk;
   if (!info) return;
   let refused = false;
@@ -385,6 +386,7 @@ export function claimUiSdk(mod: ModuleIR, target: Exclude<Target, 'react-native'
     if (target === 'angular' && !p.schema) report(`${p.local}: the primitive ${p.primitive} is not written as \`const ${p.primitive} = definePrimitive({ … })\` in this module with literal options and slots, which Angular's directives are made from (one input per option and slot prop); not converted to ${label}.`, p.line);
   }
   for (const comp of mod.components) {
+    const handed = renderParamsAt(comp);
     forEachElement(comp, (el) => {
       const part = el.uiSdk;
       if (!part) return;
@@ -398,7 +400,29 @@ export function claimUiSdk(mod: ModuleIR, target: Exclude<Target, 'react-native'
       }
       const tag = p.tags.get(part.slot);
       const render = el.attrs.find((a): a is Extract<AttrNode, { kind: 'slotProp' }> => a.kind === 'slotProp' && a.name === 'render');
+      // render given an element as a value: an element a render prop hands over (`part={(root) => <Parts.Box render={root} />}`)
+      const value = render ? undefined : renderValueOf(el);
       const own = partPropNames(p, part.slot);
+      if (value) {
+        const x = unwrapExpr(value);
+        const kind = t.isIdentifier(x) && handed.get(el)?.has(x.name) ? oracle?.elementKind(mod.file, x.loc) : undefined;
+        if (!kind || !kind.element || kind.text || kind.unknown) {
+          report(`${where}: render is a value (\`render={…}\`), neither one element written in place (\`render={<button … />}\`) nor an element a render prop hands over (\`part={(root) => <Parts.Box render={root} />}\`, its parameter typed as an element), which are what the ${label} part can be given. Not converted.`, line);
+          return;
+        }
+        if (part.slot === 'root' && !tag) {
+          report(`${where}: render on a Root that renders no element (its tag map gives root no tag): React ignores it; write the element inside Root instead. Not converted.`, line);
+          return;
+        }
+        if (p.schema?.slots.get(part.slot)?.attrs) {
+          report(`${where}: the slot ${part.slot} writes attributes of its own (attrs or role) and render's element is one a render prop hands over, whose class and style morph cannot see here: React merges them with the element's winning, which ${label}'s part does not do the same way. Not converted.`, line);
+          return;
+        }
+        if (el.children.some((c) => !(c.type === 'text' && !c.value.trim()))) {
+          report(`${where}: the part has children beside render (React renders render's own children and drops these, or uses them only when render has none). Not converted.`, line);
+          return;
+        }
+      }
       if (render) {
         if (part.slot === 'root' && !tag) {
           report(`${where}: render on a Root that renders no element (its tag map gives root no tag): React ignores it; write the element inside Root instead. Not converted.`, line);
@@ -437,7 +461,8 @@ export function claimUiSdk(mod: ModuleIR, target: Exclude<Target, 'react-native'
         }
       }
       for (const a of el.attrs) {
-        if (a === render || a.kind === 'ref' && render) {
+        if (value && a.kind === 'expr' && a.name === 'render') continue;
+        if (a === render || a.kind === 'ref' && (render || value)) {
           if (a.kind === 'ref') report(`${where}: a ref on a part that renders \`render\`'s element: put the ref on that element. Not converted.`, line);
           continue;
         }
@@ -454,7 +479,7 @@ export function claimUiSdk(mod: ModuleIR, target: Exclude<Target, 'react-native'
         }
         // a part with an element passes the rest to it (with render, the element is render's: the attribute goes nowhere
         // the map can put it)
-        if (tag && !render) {
+        if (tag && !render && !value) {
           if (a.kind === 'ref' && target !== 'angular') {
             report(`${where}: a ref on a part with no \`render\` element holds the ${label} component, not the element; write the element with \`render={<${tag} ref={…} />}\`. Not converted.`, line);
           }
@@ -463,11 +488,11 @@ export function claimUiSdk(mod: ModuleIR, target: Exclude<Target, 'react-native'
         }
         if (!own) {
           // the primitive is imported: Vue and Svelte take any prop as the part's own, as the adapters read the schema
-          if (target !== 'angular' && part.slot === 'root' && !render) continue;
-          if (target !== 'angular' && render) continue;
+          if (target !== 'angular' && part.slot === 'root' && !render && !value) continue;
+          if (target !== 'angular' && (render || value)) continue;
         }
         report(
-          render
+          render || value
             ? `${where}: "${name ?? a.kind}" is not ${part.slot === 'root' ? 'an option of' : 'a prop of the slot of'} ${p.primitive}, and the part renders \`render\`'s element: put it on that element. Not converted.`
             : `${where}: "${name ?? a.kind}" is not ${part.slot === 'root' ? 'an option of' : 'a prop of the slot of'} ${p.primitive}, and the part renders no element of its own, so it goes nowhere. Not converted.`,
           line,
@@ -544,4 +569,57 @@ export function claimedParts(mod: ModuleIR): { comp: ModuleIR['components'][numb
 export function isUiSdkPartTag(mod: ModuleIR | null, tag: string): boolean {
   const root = tag.split('.')[0];
   return !!mod?.uiSdk?.claimed && !!root && tag.includes('.') && mod.uiSdk.parts.has(root);
+}
+
+/** The `render` a part is given as a value (`render={root}`), not an element written in place; null when there is none. */
+export function renderValueOf(el: ElementNode): t.Expression | null {
+  const value = el.attrs.find((a): a is Extract<AttrNode, { kind: 'expr' }> => a.kind === 'expr' && a.name === 'render');
+  return value && !el.attrs.some((a) => a.kind === 'slotProp' && a.name === 'render') ? value.expr : null;
+}
+
+/**
+ * For each element of a component's markup, the parameters of the render functions it sits in (`part={(root) => …}`):
+ * the values a render prop hands over, which the element may read (a loop's own names in between hide them).
+ */
+function renderParamsAt(comp: ComponentIR): Map<ElementNode, Set<string>> {
+  const out = new Map<ElementNode, Set<string>>();
+  const without = (names: Set<string>, hidden: Iterable<string>): Set<string> => {
+    const next = new Set(names);
+    for (const n of hidden) next.delete(n);
+    return next;
+  };
+  const walk = (n: TNode, names: Set<string>): void => {
+    switch (n.type) {
+      case 'element':
+        out.set(n, names);
+        for (const a of n.attrs) {
+          if (a.kind !== 'slotProp') continue;
+          const inner = a.render ? new Set([...names, ...a.render.params.flatMap((p) => Object.keys(t.getBindingIdentifiers(p)))]) : names;
+          a.children.forEach((c) => walk(c, inner));
+        }
+        n.children.forEach((c) => walk(c, names));
+        return;
+      case 'if':
+        n.branches.forEach((b) => b.children.forEach((c) => walk(c, names)));
+        return;
+      case 'slot':
+        n.fallback.forEach((c) => walk(c, names));
+        return;
+      case 'for': {
+        const own = [...(n.item ? Object.keys(t.getBindingIdentifiers(n.item)) : []), ...(n.index ? [n.index] : []), ...n.locals.flatMap((l) => Object.keys(t.getBindingIdentifiers(l)))];
+        n.children.forEach((c) => walk(c, without(names, own)));
+        return;
+      }
+      case 'fragment':
+      case 'keyed':
+      case 'presence':
+        n.children.forEach((c) => walk(c, names));
+        return;
+      default:
+        return;
+    }
+  };
+  walk(comp.template, new Set());
+  for (const f of comp.fragments) walk(f.template, new Set());
+  return out;
 }

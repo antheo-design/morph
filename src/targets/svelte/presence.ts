@@ -73,6 +73,10 @@ function walk(nodes: TNode[], where: Where, visit: (n: ElementNode, where: Where
       case 'keyed':
         walk(n.children, constantKey(n.key) ? where : enterBlock(where), visit);
         break;
+      case 'slot':
+        // an element the component hands to a render prop (MarkupArg): its snippet holds its own presence
+        if (n.markup?.length) walk(n.fallback, where, visit);
+        break;
       case 'element': {
         visit(n, where);
         const above = presenceAbove(where);
@@ -157,6 +161,9 @@ function exactWaits(mod: ModuleIR): Map<PresenceNode, ElementNode[]> {
         case 'fragment':
         case 'keyed':
           visit(n.children, false);
+          break;
+        case 'slot':
+          if (n.markup?.length) visit(n.fallback, false);
           break;
         default:
           break;

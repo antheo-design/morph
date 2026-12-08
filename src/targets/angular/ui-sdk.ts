@@ -4,7 +4,7 @@ import type { Diagnostic } from '../../types.js';
 import type { AttrNode, ComponentIR, ElementNode, ModuleIR, TNode } from '../../ir/model.js';
 import { domAttributeName, domEventName } from '../../ir/dom.js';
 import { forEachElement } from '../../ir/radix.js';
-import { claimedParts, pascalSlot, renderElementOf, uiSdkReactName, type UiSdkParts, type UiSdkSchema } from '../../ir/ui-sdk.js';
+import { claimedParts, pascalSlot, renderElementOf, renderValueOf, uiSdkReactName, type UiSdkParts, type UiSdkSchema } from '../../ir/ui-sdk.js';
 import { escapeAttr } from '../shared/markup.js';
 
 /**
@@ -34,6 +34,11 @@ export interface NgUiSdkPlan {
   inputs: Extract<AttrNode, { kind: 'static' | 'expr' | 'bool' }>[];
   /** the callbacks among them: each an output (`onOpenChange` → `(openChange)`) */
   outputs: { output: string; handler: t.Expression }[];
+  /**
+   * render given an element a render prop handed over (`render={root}`, a markup value, MarkupArg): the part is an
+   * `<ng-container [morphNode]>` rendering it, and its directive (the slot's `…Of`) binds the element it renders
+   */
+  value?: t.Expression;
 }
 
 export const NG_UI_SDK_PLANS = new WeakMap<ElementNode, NgUiSdkPlan>();
@@ -43,6 +48,14 @@ const NG_UI_SDK_IMPORTS = new WeakMap<ModuleIR, { source: string; name: string; 
 
 export function angularUiSdkImports(mod: ModuleIR): readonly { source: string; name: string; type?: boolean }[] {
   return NG_UI_SDK_IMPORTS.get(mod) ?? [];
+}
+
+/** By module, the slots given an element a render prop handed over (`render={root}`), by parts: each has an `…Of` directive. */
+const NG_UI_SDK_VALUES = new WeakMap<ModuleIR, Map<string, Set<string>>>();
+
+/** Whether the module's directives bind a part to an element a markup value renders (they import `markupPart`). */
+export function angularUiSdkMarkupPart(mod: ModuleIR): boolean {
+  return [...(NG_UI_SDK_VALUES.get(mod)?.values() ?? [])].some((slots) => slots.size > 0);
 }
 
 /** `onOpenChange` → `openChange`: the output a callback option becomes. */
@@ -57,6 +70,7 @@ export function angularUiSdkDirectives(mod: ModuleIR): ReadonlySet<string> {
     if (!p.schema) continue;
     out.add(directiveName(p, 'root').cls);
     for (const slot of p.tags.keys()) out.add(directiveName(p, slot).cls);
+    for (const slot of NG_UI_SDK_VALUES.get(mod)?.get(p.local) ?? []) out.add(`${directiveName(p, slot).cls}Of`);
   }
   return out;
 }
@@ -179,7 +193,7 @@ function directiveOutputs(info: UiSdkParts, schema: UiSdkSchema, slot: string, t
 }
 
 /** The directives one createParts call becomes, as code (`tuples`: by slot, the callbacks that carry every value). */
-function directivesOf(info: UiSdkParts, schema: UiSdkSchema, tuples: ReadonlyMap<string, ReadonlySet<string>>): string {
+function directivesOf(info: UiSdkParts, schema: UiSdkSchema, tuples: ReadonlyMap<string, ReadonlySet<string>>, values: ReadonlySet<string> = new Set()): string {
   const prim = info.primitive;
   const root = directiveName(info, 'root');
   const out: string[] = [];
@@ -216,6 +230,17 @@ function directivesOf(info: UiSdkParts, schema: UiSdkSchema, tuples: ReadonlyMap
       `  readonly part = usePart(inject(${root.cls}).handle, '${slot}', () => ({ ${m.values.join(', ')} }));`,
       '}',
     );
+    // the slot given an element a render prop handed over (`render={root}`): on the [morphNode] that renders it, the
+    // same part bound to the element it renders (markupPart)
+    if (values.has(slot)) {
+      out.push(
+        `@Directive({ selector: '[${d.attribute}Of]', exportAs: '${d.attribute}Of' })`,
+        `class ${d.cls}Of {`,
+        ...m.lines,
+        `  readonly part = markupPart(() => usePart(inject(${root.cls}).handle, '${slot}', () => ({ ${m.values.join(', ')} })));`,
+        '}',
+      );
+    }
   }
   return out.join('\n');
 }
@@ -391,9 +416,11 @@ function planPart(comp: ComponentIR, el: ElementNode, p: UiSdkParts, schema: UiS
   const inputs: NgUiSdkPlan['inputs'] = [];
   const outputs: NgUiSdkPlan['outputs'] = [];
   const rest: AttrNode[] = [];
+  const value = renderValueOf(el);
   for (const a of el.attrs) {
     const name = uiSdkReactName(a);
     if (a.kind === 'slotProp' && a.name === 'render') continue;
+    if (value && a.kind === 'expr' && a.name === 'render') continue;
     if (name && own.has(name)) {
       if (own.get(name) === 'callback') {
         const handler = handlerOf(a);
@@ -417,7 +444,15 @@ function planPart(comp: ComponentIR, el: ElementNode, p: UiSdkParts, schema: UiS
   const plan: NgUiSdkPlan = { directive: d.cls, attribute: d.attribute, inputs, outputs };
   const element = renderElementOf(el);
   const tag = p.tags.get(slot);
-  if (element) {
+  if (value) {
+    // render given an element a render prop handed over: the [morphNode] that renders it, with the slot's `…Of` directive
+    plan.directive = `${d.cls}Of`;
+    plan.attribute = `${d.attribute}Of`;
+    plan.value = value;
+    el.tag = 'ng-container';
+    el.attrs = [];
+    el.children = [];
+  } else if (element) {
     // the part becomes render's element, its attributes and children as written
     el.tag = element.tag;
     el.attrs = element.attrs;
@@ -460,7 +495,8 @@ export function prepareBankedUiSdk(mod: ModuleIR, comp: ComponentIR, template: T
         const p = root ? info.parts.get(root) : undefined;
         if (p && memberName && !more.length) {
           const slot = [...p.tags.keys()].find((s) => s !== 'root' && pascalSlot(s) === memberName);
-          if (!slot || !p.schema) ok = false;
+          // (a part given an element a render prop handed over is not taken into the bank)
+          if (!slot || !p.schema || renderValueOf(n)) ok = false;
           else found.push({ el: n, p, slot });
         }
         for (const a of n.attrs) if (a.kind === 'slotProp') a.children.forEach(walk);
@@ -523,10 +559,23 @@ export function prepareAngularUiSdk(mod: ModuleIR, diagnostics?: Diagnostic[]): 
     }
   }
   const tuplesOf = (p: UiSdkParts): ReadonlyMap<string, ReadonlySet<string>> => tuples.get(p.local) ?? new Map();
+  // the slots given an element a render prop handed over (`render={root}`): each gets its `…Of` directive
+  const values = new Map<string, Set<string>>();
+  NG_UI_SDK_VALUES.set(mod, values);
+  for (const { el, info: p, part } of claimed) {
+    if (!p.schema || outside.has(el) || part.slot === 'root' || !renderValueOf(el)) continue;
+    const slots = values.get(p.local) ?? new Set<string>();
+    values.set(p.local, slots);
+    slots.add(part.slot);
+  }
   for (const { comp, el, info: p, part } of claimed) {
     const schema = p.schema;
     if (!schema) continue;
     const line = el.attrs.map((a) => (a.kind === 'event' ? a.handler : 'expr' in a ? a.expr : null)?.loc?.start.line).find((l) => l !== undefined) ?? p.line;
+    if (!outside.has(el) && part.slot === 'root' && renderValueOf(el)) {
+      report(`<${el.tag}>: render on a Root given an element a render prop hands over: the Root's directive makes the instance where it is written, which an element shown elsewhere cannot carry. Not converted to Angular.`, line);
+      continue;
+    }
     if (outside.has(el)) {
       report(`<${el.tag}> is not inside <${p.local}.Root> in ${comp.name}'s own markup, nor is ${comp.name} rendered only inside it by this file: Angular finds a part's root through its injector, which follows where markup is written, so a part passed in as children (or in an exported component a caller places anywhere) would not find it. Not converted to Angular.`, line);
       continue;
@@ -535,7 +584,7 @@ export function prepareAngularUiSdk(mod: ModuleIR, diagnostics?: Diagnostic[]): 
   }
   // each createParts call becomes its directives, in its place
   const imports: { source: string; name: string; type?: boolean }[] = [];
-  const code = new Map([...info.parts.values()].filter((x) => x.schema).map((x) => [x, directivesOf(x, x.schema as UiSdkSchema, tuplesOf(x))]));
+  const code = new Map([...info.parts.values()].filter((x) => x.schema).map((x) => [x, directivesOf(x, x.schema as UiSdkSchema, tuplesOf(x), values.get(x.local))]));
   // (each type helper once per file, where an output uses it)
   const helpers = [...code.values()].join('\n');
   const decls = [...(helpers.includes(`${FIRST}<`) ? [FIRST_DECL] : []), ...(helpers.includes(`${ARGS}<`) ? [ARGS_DECL] : [])];
@@ -573,5 +622,10 @@ export function angularUiSdkBindings(n: ElementNode, p: NgUiSdkPrinter): string[
     out.push(`[${a.name}]="${escapeAttr(p.expr(value, a.name))}"`);
   }
   for (const o of plan.outputs) out.push(`(${o.output})="${escapeAttr(p.handler(o.handler, o.output))}"`);
+  // render given an element a render prop handed over: the [morphNode] that renders it (its directive binds the element)
+  if (plan.value) {
+    p.use('MorphNode');
+    out.push(`[morphNode]="${escapeAttr(p.expr(plan.value, 'node'))}"`);
+  }
   return out;
 }

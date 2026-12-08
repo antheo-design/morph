@@ -74,3 +74,18 @@ export function rendersSlot(comp: ComponentIR, key: string): boolean {
   for (const f of comp.fragments) walk(f.template);
   return found;
 }
+
+/**
+ * The one element of an element a component passes to a render prop as it is (MarkupArg), which takes the attributes
+ * a caller's part gives it (Vue and Svelte spread them first on it, React's `render={root}` merges them into it): its
+ * markup when that is one element of the page (not a component, a portal or a Slot), else null (the value renders,
+ * and takes nothing).
+ */
+export function markupArgElement(n: TNode): Extract<TNode, { type: 'element' }> | null {
+  if (n.type === 'fragment') {
+    const content = n.children.filter((c) => !(c.type === 'text' && !c.value.trim()));
+    return content.length === 1 && content[0] ? markupArgElement(content[0]) : null;
+  }
+  if (n.type !== 'element' || n.component || n.portal || n.asChild) return null;
+  return n;
+}

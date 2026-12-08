@@ -16,6 +16,7 @@ import type {
   HookIR,
   HookMarkup,
   HookSignature,
+  MarkupArg,
   MarkupValue,
   ModuleIR,
   ModuleJsx,
@@ -734,7 +735,7 @@ function lowerChild(e: t.Expression, ctx: TemplateCtx): TNode[] {
     const shadowed = (n: string): boolean => ctx.rows.some((r) => r.has(n)) || ctx.jsxLocals.has(n);
     const member = (t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)) && !callee.computed && ctx.propsObject && t.isIdentifier(callee.object, { name: ctx.propsObject }) ? callee.property : null;
     const prop = t.isIdentifier(callee) && !shadowed(callee.name) ? propByLocal(ctx, callee.name) : t.isIdentifier(member) ? ctx.ir.props?.find((p) => p.key === member.name) : undefined;
-    if (prop && renderSignature(prop.type)) return [{ type: 'slot', name: slotName(prop.key), prop: prop.local, fallback: [], args: expr.arguments.filter((a): a is t.Expression => t.isExpression(a)) }];
+    if (prop && renderSignature(prop.type)) return [renderPropCall(prop, expr.arguments.filter((a): a is t.Expression => t.isExpression(a)), ctx)];
   }
   // module-level markup: `{CLOCK}`, `{ICON.play}`, `{ICON[name]}` (unless a component binding shadows the name)
   const mj = ctx.moduleJsx;
@@ -798,6 +799,45 @@ function lowerChild(e: t.Expression, ctx: TemplateCtx): TNode[] {
     return [keptExpression(reason, expr, ctx)];
   }
   return [{ type: 'expr', expr }];
+}
+
+/** The names a component's markup arguments took (MarkupArg.name), so each is held under its own. */
+const markupArgNames = new WeakMap<object, Set<string>>();
+
+/**
+ * A render prop called where its markup goes (`{part(root)}`). An argument that is an element the component built, a
+ * markup local (`const root = <div>…</div>`) or an element written in place, is lowered here as the component's own
+ * markup (with its state, refs and children) and passed as a value of an element (MarkupArg): its markup is the slot's
+ * fallback node at the same position as its entry in `markup`, and the argument names it.
+ */
+function renderPropCall(prop: PropDecl, args: t.Expression[], ctx: TemplateCtx): TNode {
+  const fallback: TNode[] = [];
+  const markup: MarkupArg[] = [];
+  const taken = markupArgNames.get(ctx.ir) ?? new Set<string>();
+  markupArgNames.set(ctx.ir, taken);
+  const free = (base: string): string => {
+    const used = (n: string): boolean =>
+      taken.has(n) || ctx.ir.bindings.has(n) || !!ctx.ir.props?.some((p) => p.local === n || p.key === n) || ctx.ir.moduleNames.has(n) || ctx.renderFns.has(n) || (n !== base && ctx.jsxLocals.has(n)) || ctx.rows.some((r) => r.has(n));
+    let name = base;
+    for (let i = 2; used(name); i++) name = `${base}${i}`;
+    taken.add(name);
+    return name;
+  };
+  const out = args.map((arg, index) => {
+    const x = unwrap(arg);
+    const named = t.isIdentifier(x) && !ctx.ir.bindings.has(x.name) && !ctx.rows.some((r) => r.has(x.name)) ? ctx.jsxLocals.get(x.name) : undefined;
+    const written = t.isJSXElement(x) || t.isJSXFragment(x) ? x : undefined;
+    const source = named ?? written;
+    if (!source || ctx.depth >= 8) return arg;
+    ctx.depth++;
+    const nodes = lowerChild(named ? copyOfLocal(named) : t.cloneNode(source, true), ctx);
+    ctx.depth--;
+    const name = free(t.isIdentifier(x) ? x.name : 'markup');
+    markup.push({ index, name });
+    fallback.push(nodes.length === 1 && nodes[0] ? nodes[0] : { type: 'fragment', children: nodes });
+    return t.identifier(name);
+  });
+  return { type: 'slot', name: slotName(prop.key), prop: prop.local, fallback, args: out, ...(markup.length ? { markup } : {}) };
 }
 
 /**

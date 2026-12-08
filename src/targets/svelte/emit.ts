@@ -14,7 +14,7 @@ import { markupNames, pruneUnused, wordsIn } from '../shared/prune.js';
 import { reactValues, replaceElementTests, reportReactRuntime } from '../shared/react-values.js';
 import { ImportSet, importPath, keepProvidersFiled, type ModuleLayout } from '../shared/layout.js';
 import { expandUse, passesMarkup, snippetArgument, takesRef, templateExpressions } from '../shared/inline.js';
-import { droppedSlotMessage, rendersSlot, renderSignature } from '../../ir/render-props.js';
+import { droppedSlotMessage, markupArgElement, rendersSlot, renderSignature } from '../../ir/render-props.js';
 import { addOriginalImport, moduleFacts, namesIn, rewriteImportTypes, rewriteReexport, SVELTE_MOTION_HOOKS, transformModuleBody, type ModuleFacts, type WebContext } from '../shared/module.js';
 import { bareExpression, holdsMotionValue, isMotionTemplate, motionHookPlan, SCROLL_VALUES, type MotionHookPlan } from '../shared/motion-hooks.js';
 import { inheritedAttrType, mapReactTypes, type TypeImport } from '../shared/react-types.js';
@@ -1500,8 +1500,14 @@ class SvelteTemplate {
         const prop = this.comp.props.find((p) => p.local === n.prop);
         const name = this.comp.propsObject ? `${this.comp.propsObject}.${n.prop}` : n.prop;
         if (n.args) {
+          // an element the component built, passed as it is (MarkupArg): a snippet of its markup, declared beside the call
+          const passed = new Map((n.markup ?? []).map((m) => [m.index, m.name] as const));
+          (n.markup ?? []).forEach((m, k) => {
+            const template = n.fallback[k];
+            if (template) this.markupArgSnippet(m.name, template, indent, scope);
+          });
           // a render prop called with values: the caller's snippet, rendered with them
-          this.m.write(`{@render ${name}?.(${n.args.map((a) => this.expr(a, true)).join(', ')})}`);
+          this.m.write(`{@render ${name}?.(${n.args.map((a, i) => passed.get(i) ?? this.expr(a, true)).join(', ')})}`);
           return;
         }
         // children React types as text: the text, as React renders it (its default is the prop's own)
@@ -1630,6 +1636,24 @@ class SvelteTemplate {
     return ![...scope.loopNames].some((n) => read.has(n));
   }
 
+  /**
+   * An element the component passes to a render prop as it is (MarkupArg): a snippet of its markup, which renders with
+   * the component's state, refs and children, wherever the caller renders it. It takes the attributes a caller's part
+   * gives it (`{@render root(boxProps)}` for `render={root}`), spread first on its one element so its own win, as
+   * React merges them (`mergeProps(slotProps, elementProps)`); rendered plainly (`{@render root()}`) it takes none.
+   */
+  private markupArgSnippet(name: string, template: TNode, indent: string, scope: Scope): void {
+    const attrs = this.script.alloc.alloc(`${name}Attrs`);
+    this.script.alloc.reserve(attrs);
+    const element = markupArgElement(template);
+    if (element) element.attrs = [{ kind: 'spread', expr: t.identifier(attrs), uiSdk: true }, ...element.attrs];
+    this.typedMarkup = true;
+    this.m.breakLine(indent);
+    this.m.write(`{#snippet ${name}(${attrs}: Record<string, any> = {})}`);
+    this.nodes([template], indent + '  ', { ...scope, loopNames: new Set([...scope.loopNames, attrs]) });
+    this.m.write('{/snippet}');
+  }
+
   /** A render function's parameters as a snippet's: `picked: Row[], count: number` (the types React gave them). */
   private snippetParams(fn: t.ArrowFunctionExpression | t.FunctionExpression): string {
     return fn.params
@@ -1644,8 +1668,10 @@ class SvelteTemplate {
             this.typedMarkup = true;
           } else annotated.typeAnnotation = null;
         }
-        const head = printInline(t.arrowFunctionExpression([copy], t.blockStatement([])));
-        return head.slice(head.indexOf('(') + 1, head.lastIndexOf(') =>'));
+        // (a function expression keeps its parentheses: an arrow drops them around one untyped name, `root => {}`, as
+        // where the browser build has no type for it)
+        const head = printInline(t.functionExpression(null, [copy], t.blockStatement([])));
+        return head.slice(head.indexOf('(') + 1, head.lastIndexOf(') {'));
       })
       .join(', ');
   }
@@ -1795,7 +1821,14 @@ class SvelteTemplate {
         // a render prop: a snippet with the function's parameters, typed as React typed them
         this.m.write(`{#snippet ${s.name}(${this.snippetParams(s.render)})}`);
         const loopNames = new Set([...scope.loopNames, ...s.render.params.flatMap((p) => patternNames(p))]);
-        this.nodes(s.children, inner, { ...scope, loopNames });
+        if (s.uiSdkValue && s.uiSdkScope) {
+          // a UI SDK part's render given an element a render prop handed over (`render={root}`): its snippet, given the
+          // part's props (React typed the value as an element, a snippet taking no props: it takes them here)
+          const value = this.expr(s.uiSdkValue, true);
+          this.script.typeImports.push({ source: 'svelte', name: 'Snippet' });
+          this.typedMarkup = true;
+          this.m.write(`{#if typeof ${value} === 'function'}{@render (${value} as Snippet<[Record<string, any>]>)(${s.uiSdkScope})}{/if}`);
+        } else this.nodes(s.children, inner, { ...scope, loopNames });
       } else {
         this.m.write(`{#snippet ${s.name}()}`);
         this.nodes(s.children, inner, scope);

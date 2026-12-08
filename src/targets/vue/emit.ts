@@ -25,9 +25,10 @@ import { vueMotionAttrs } from './motion.js';
 import { DRAG_PROPS, elementLine, layoutDragParams } from '../shared/motion-layout.js';
 import { VUE_DRAG, VUE_LAYOUT, VUE_LAYOUT_FILE, useVueLayout } from './motion-layout.js';
 import { VUE_SLOT, VUE_SLOT_FILE, useVueSlot } from './slot.js';
+import { VUE_MARKUP_ARGS, VUE_MARKUP_ARGS_FILE, useVueMarkupArgs } from './markup-args.js';
 import { PRESS_FOCUS_LISTENER, PRESS_FOCUS_SOURCE, RADIX_PROPS_SOURCE, vueRadixPart, vueRadixRenames, vueRadixRestType } from './radix/index.js';
 import { readsPage } from '../shared/portal.js';
-import { droppedSlotMessage, renderProp as renderPropOf, rendersSlot, renderSignature, slotName } from '../../ir/render-props.js';
+import { droppedSlotMessage, markupArgElement, renderProp as renderPropOf, rendersSlot, renderSignature, slotName } from '../../ir/render-props.js';
 import { writeFragmentsInPlace } from '../shared/fragments.js';
 // M4: the function a tree helper was lowered from
 import { fragmentSource } from '../../ir/fragment-source.js';
@@ -1836,13 +1837,56 @@ class VueTemplate {
     return this.carrier(children, directive, indent, inner);
   }
 
+  /**
+   * A render prop called with an element the component built (MarkupArg): its slot, called by the conversion's
+   * `MarkupArgs` with that element as a functional component. The element is the helper's slot of the same name,
+   * written here in the component's own template, binding first (after its listeners, which run first, as React runs
+   * the element's handler before a part's) the attributes a caller's part gives it, so its own win.
+   */
+  private markupArgs(n: Extract<TNode, { type: 'slot' }>, key: (i: number) => string, scope: Scope, extra: string[]): string {
+    const passed = new Map((n.markup ?? []).map((m, k) => [m.index, k] as const));
+    const values = (n.args ?? []).flatMap((a, i) => (passed.has(i) ? [] : [`${key(i)}: ${this.expr(a, scope)}`]));
+    const slots = (n.markup ?? []).map((m, k) => {
+      const template = n.fallback[k];
+      if (!template) return '';
+      const attrs = this.script.alloc.alloc(`${key(m.index)}Attrs`);
+      this.script.alloc.reserve(attrs);
+      const element = markupArgElement(template);
+      if (element) {
+        const spread: AttrNode = { kind: 'spread', expr: t.identifier(attrs), uiSdk: true };
+        element.attrs = [...element.attrs.filter((a) => a.kind === 'event'), spread, ...element.attrs.filter((a) => a.kind !== 'event')];
+      }
+      const inner: Scope = { ...scope, loopNames: new Set([...scope.loopNames, attrs]) };
+      return `<template #${key(m.index)}="${attrs}">${this.children([template], '', inner)}</template>`;
+    });
+    const local = this.markupArgsHelper();
+    const slot = /^[A-Za-z_$][\w$]*$/.test(n.name) ? `$slots.${n.name}` : `$slots[${JSON.stringify(n.name)}]`;
+    const head = [...extra, `:render="${escapeAttr(slot)}"`, ...(values.length ? [`:values="${escapeAttr(`{ ${values.join(', ')} }`)}"`] : [])];
+    return `<${local} ${head.join(' ')}>${slots.join('')}</${local}>`;
+  }
+
+  /** The local name of the conversion's MarkupArgs helper (targets/vue/markup-args), imported once. */
+  private markupArgsLocal: string | null = null;
+  private markupArgsHelper(): string {
+    if (this.markupArgsLocal) return this.markupArgsLocal;
+    const local = this.script.alloc.has(VUE_MARKUP_ARGS) ? this.script.alloc.alloc(`Morph${VUE_MARKUP_ARGS}`) : VUE_MARKUP_ARGS;
+    this.script.alloc.reserve(local);
+    const ctx = this.script.ctx;
+    this.script.imports.defaultImport(importPath(this.script.outPath, ctx.helperPath?.(VUE_MARKUP_ARGS_FILE) ?? VUE_MARKUP_ARGS_FILE), local);
+    useVueMarkupArgs(ctx.diagnostics);
+    this.markupArgsLocal = local;
+    return local;
+  }
+
   private slot(n: Extract<TNode, { type: 'slot' }>, indent: string, scope: Scope, extra: string[]): string {
     const name = n.name === 'default' ? '' : ` name="${n.name}"`;
     const prop = this.comp.props.find((p) => p.local === n.prop);
     if (n.args) {
       // a render prop called with values: the slot passes them as its props, named as the prop's type names them
       const params = prop ? renderPropOf(this.comp, prop.key)?.params : undefined;
-      const bound = n.args.map((a, i) => this.attr(params?.[i]?.name ?? `arg${i}`, a, scope));
+      const key = (i: number): string => params?.[i]?.name ?? `arg${i}`;
+      if (n.markup?.length) return this.markupArgs(n, key, scope, extra);
+      const bound = n.args.map((a, i) => this.attr(key(i), a, scope));
       return `<slot${name}${[...extra, ...bound].map((x) => ` ${x}`).join('')} />`;
     }
     // a node prop given as a value: markup held as a value (a functional component) renders, anything else is text
@@ -2062,6 +2106,11 @@ class VueTemplate {
     const uiSdk = s.uiSdkScope;
     if (uiSdk) {
       const inner: Scope = { ...scope, loopNames: new Set([...scope.loopNames, uiSdk]) };
+      // an element a render prop handed over (`render={root}`): its functional component, given the part's props
+      if (s.uiSdkValue) {
+        const value = escapeAttr(this.expr(s.uiSdkValue, scope));
+        return `<template #render="${escapeAttr(`{ props: ${uiSdk} }`)}"><component :is="${value}" v-if="typeof ${value} === 'function'" v-bind="${uiSdk}" /></template>`;
+      }
       return `<template #render="${escapeAttr(`{ props: ${uiSdk} }`)}">${this.children(s.children, indent, inner)}</template>`;
     }
     if (!s.render) return `<template${when} #${s.name}>${this.children(s.children, indent, scope)}</template>`;

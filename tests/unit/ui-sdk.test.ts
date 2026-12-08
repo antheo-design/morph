@@ -490,7 +490,8 @@ export function Probe({ items = [{ id: 'a', options: ['x', 'y'], children: [{ id
   assert.match(ng, /<ng-template #Probe_row_1 [^>]*>[\s\S]*?<button\s+choicePartsOption\s+\[value\]="item\.id \+ ':' \+ o"\s+type="button"\s+role="radio"/);
   assert.match(ng, /imports: \[forwardRef\(\(\) => ChoicePartsOption\), MorphNode\]/);
   assert.match(ng, /<section choicePartsRoot [^>]*>\s*<ul>\s*@for \(item of items\(\); track \$index\) \{<ng-container \[morphNode\]="row\(item\)" \/>\}/);
-  assert.match(ng, /this\.container\.createEmbeddedView\(this\.banks\.template\(item\.bank, item\.name\), context, \{\s*index,\s*injector: this\.injector,?\s*\}\)/);
+  // (a banked value's template is the bank's; a template value, MarkupArg, is its own: both shown with this injector)
+  assert.match(ng, /const template = 'template' in item \? item\.template : this\.banks\.template\(item\.bank, item\.name\);\s*const view = this\.container\.createEmbeddedView\(template, context, \{\s*index,\s*injector: this\.injector,?\s*\}\)/);
 });
 
 test('ui-sdk on Angular: a part in a render helper the Root\'s markup calls is written in place inside the Root', async () => {

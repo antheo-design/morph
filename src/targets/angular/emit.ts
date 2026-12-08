@@ -1,7 +1,7 @@
 import * as t from '@babel/types';
 import type { EmittedFile } from '../../types.js';
 import type { AttrNode, ComponentIR, ElementNode, FunctionIR, HookIR, MarkupValue, ModuleIR, ScriptItem, TNode } from '../../ir/model.js';
-import { patternNames, ROW_HELPERS, unwrap } from '../../ir/lower.js';
+import { isNodeType, patternNames, ROW_HELPERS, unwrap } from '../../ir/lower.js';
 import { stripTypes, transform } from '../../ir/rewrite.js';
 import { isUnitless, kebabCase, numericLiteral, reactStyleValue, styleKey } from '../../ir/style.js';
 import { classifyImport, resolveLocal } from '../../analyzer/deps.js';
@@ -23,7 +23,7 @@ import { SVG_TAGS, VOID_TAGS, escapeAttr, innerHtmlWarning, printExpr, printProg
 import { sourceTypes } from './source-types.js';
 // R3 (Radix on Angular): the radix-ng bindings of claimed Radix parts (targets/angular/radix)
 import { angularRadixBindings, angularRadixImports } from './radix/template.js';
-import { angularUiSdkBindings, angularUiSdkDirectives, angularUiSdkImports } from './ui-sdk.js';
+import { angularUiSdkBindings, angularUiSdkDirectives, angularUiSdkImports, angularUiSdkMarkupPart } from './ui-sdk.js';
 // M3 (headless Radix cores): where a core's directive is imported from (targets/angular/radix/cores)
 import { angularRadixSource } from './radix/cores/index.js';
 // H6 (host form): a component whose root is a Radix part is that element (host-form.ts)
@@ -911,6 +911,16 @@ interface TemplateDeps {
 /** Prints one component's template: class reads without `this`, handlers as statements or methods. */
 class AngularTemplate {
   private scope: Set<string>[] = [new Set()];
+  /** the names of a scope (a render function's `let-` names) that hold markup a render prop hands over, by scope */
+  private readonly markupScopes = new WeakMap<Set<string>, Set<string>>();
+  /** Whether a name the template reads is a render function's parameter that holds markup (MarkupArg). */
+  private holdsHandedMarkup(name: string): boolean {
+    for (let i = this.scope.length - 1; i >= 0; i--) {
+      const s = this.scope[i];
+      if (s?.has(name)) return this.markupScopes.get(s)?.has(name) ?? false;
+    }
+    return false;
+  }
   /** the identifier that declares each name the template declares (null: a loop index) */
   private readonly declaredAt = new Map<string, t.Identifier | null>();
   /** the value a row's `@let` takes, by name */
@@ -1624,7 +1634,7 @@ class AngularTemplate {
         }
         // markup a file's data holds, passed in through a prop (bank/plan.ts): the bank's directive renders it, or its
         // text, with no element of its own
-        if (BANK_READS.has(n)) {
+        if (BANK_READS.has(n) || (t.isIdentifier(n.expr) && this.holdsHandedMarkup(n.expr.name))) {
           this.cls.uses.add(MARKUP_NODE);
           return `<ng-container [morphNode]="${escapeAttr(this.expr(n.expr, 'node'))}" />`;
         }
@@ -1793,11 +1803,28 @@ class AngularTemplate {
     const render = renderProp(this.comp, prop?.key ?? (n.name === 'default' ? 'children' : n.name));
     if (render && access?.kind === 'signal') {
       this.cls.uses.add('NgTemplateOutlet');
+      // an element the component built, passed as it is (MarkupArg): an <ng-template> of this template, beside the
+      // outlet, given as a markup value ({ template, context }) that the caller renders with [morphNode]
+      const passed = new Map((n.markup ?? []).map((m, k) => [m.index, k] as const));
+      let templates = '';
       const context = render.params.flatMap((p, i) => {
         const arg = n.args?.[i];
+        const k = passed.get(i);
+        const m = k === undefined ? undefined : n.markup?.[k];
+        if (arg && m && k !== undefined) {
+          const ref = this.cls.alloc.alloc(m.name);
+          this.cls.alloc.reserve(ref);
+          const template = n.fallback[k];
+          templates += `<ng-template #${ref}>${template ? this.children([template], indent) : ''}</ng-template>`;
+          return [`${p.name}: { template: ${ref}, context: {} }`];
+        }
         return arg ? [`${p.name}: ${this.expr(arg)}`] : [];
       });
-      return `<ng-container *ngTemplateOutlet="${escapeAttr(`${access.member}()${context.length ? `; context: { ${context.join(', ')} }` : ''}`)}" />`;
+      return `${templates}<ng-container *ngTemplateOutlet="${escapeAttr(`${access.member}()${context.length ? `; context: { ${context.join(', ')} }` : ''}`)}" />`;
+    }
+    if (n.markup?.length) {
+      this.cls.warn('render-prop', `${prop?.key ?? n.name} is called with an element ${this.comp.name} built, but it is not a render prop Angular holds as a template input here, so the element cannot be passed: not converted.`, 'error');
+      return '';
     }
     let fallback = this.children(n.fallback, indent);
     if (prop?.kind === 'node') {
@@ -2653,7 +2680,10 @@ class AngularTemplate {
         this.cls.warn('render-prop', `"${s.name}" on <${n.tag}> passes a render function whose parameters are neither names nor plain destructured names: not converted.`, 'error', line);
         continue;
       }
-      this.scope.push(new Set(lets.names));
+      const names = new Set(lets.names);
+      // a parameter React types as markup holds a markup value the component hands over (MarkupArg): rendered by [morphNode]
+      if (s.render && render) this.markupScopes.set(names, new Set(s.render.params.flatMap((p, i) => (t.isIdentifier(p) && isNodeType(render.params[i]?.type) ? [p.name] : []))));
+      this.scope.push(names);
       let inner: string;
       try {
         inner = lets.locals.join('') + this.children(s.children, indent);
@@ -5445,7 +5475,10 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
   if (classes.some((c) => c.uses.has('NgComponentOutlet'))) set.named('@angular/common', 'NgComponentOutlet');
   // the helper directives (bindRef, spreadProps, motion) are files of their own, written once per conversion
   // (the bank runtime also where the file only declares a bank: its values are made with its `markup`)
-  const directives = HELPER_DIRECTIVES.filter((d) => classes.some((c) => c.uses.has(d.name)) || (bank !== null && d.name === MARKUP_NODE));
+  // (and where a UI SDK part binds the element a markup value renders: its directive calls the runtime's markupPart)
+  const markupPart = angularUiSdkMarkupPart(mod);
+  const directives = HELPER_DIRECTIVES.filter((d) => classes.some((c) => c.uses.has(d.name)) || ((bank !== null || markupPart) && d.name === MARKUP_NODE));
+  if (markupPart) set.named(importPath(outPath, MARKUP_NODE_PATH), 'markupPart');
   if (bank) {
     set.named(importPath(outPath, MARKUP_NODE_PATH), 'markup', markupFn);
     set.type(importPath(outPath, MARKUP_NODE_PATH), 'MarkupBank');

@@ -14,6 +14,7 @@ import type { WebContext } from './targets/shared/module.js';
 import { emitVue } from './targets/vue/emit.js';
 import { emitSvelte } from './targets/svelte/emit.js';
 import { VUE_SLOT_FILE, vueSlotFiles } from './targets/vue/slot.js';
+import { VUE_MARKUP_ARGS_FILE, vueMarkupArgsFiles } from './targets/vue/markup-args.js';
 import { MOTION_HELPER_FILE, motionHelperFiles } from './targets/svelte/motion.js';
 // M2: the Svelte layout and drag actions, once per conversion that uses layout, layoutId or drag
 import { LAYOUT_HELPER_FILE, layoutHelperFiles } from './targets/svelte/motion-layout.js';
@@ -486,7 +487,7 @@ export async function emitTarget(
   if (target !== 'react-native') {
     for (const mod of modules.values()) {
       markUiSdk(mod);
-      claimUiSdk(mod, target, radixDiagnostics);
+      claimUiSdk(mod, target, radixDiagnostics, oracle);
       if (target === 'vue') prepareVueUiSdk(mod);
       else if (target === 'svelte') prepareSvelteUiSdk(mod);
       else prepareAngularUiSdk(mod, radixDiagnostics);
@@ -619,6 +620,8 @@ export async function emitTarget(
   if (target === 'svelte') files.push(...markupHelperFiles(diagnostics, helperPath(MARKUP_MODULE_FILE), helperPath(MARKUP_VIEW_FILE)));
   // Radix's Slot for Vue, once for every component of the conversion that renders one
   if (target === 'vue') files.push(...vueSlotFiles(diagnostics, helperPath(VUE_SLOT_FILE)));
+  // the Vue helper that passes an element a component built to a render prop, once for every component that does
+  if (target === 'vue') files.push(...vueMarkupArgsFiles(diagnostics, helperPath(VUE_MARKUP_ARGS_FILE)));
   // M3: the Svelte and Angular cores of the Radix packages a converted file uses (targets/*/radix/cores)
   if (target === 'svelte') files.push(...svelteCoreFiles(diagnostics, helperPath(SVELTE_CORES_FILE)));
   if (target === 'angular') files.push(...angularCoreFiles(diagnostics, helperPath));

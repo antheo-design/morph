@@ -170,7 +170,7 @@ export type AttrNode =
    * (`actions={(picked) => <Bar/>}`): `children` is its markup, reading the function's parameters (scoped slot props
    * in Vue, snippet parameters in Svelte); the function node is kept for its parameters and their types.
    */
-  | { kind: 'slotProp'; name: string; children: TNode[]; when?: t.Expression; render?: t.ArrowFunctionExpression | t.FunctionExpression; /** a UI SDK part's render element: the name its scope gives the part's props (ir/ui-sdk) */ uiSdkScope?: string };
+  | { kind: 'slotProp'; name: string; children: TNode[]; when?: t.Expression; render?: t.ArrowFunctionExpression | t.FunctionExpression; /** a UI SDK part's render element: the name its scope gives the part's props (ir/ui-sdk) */ uiSdkScope?: string; /** a UI SDK part's render given an element a render prop handed over (`render={root}`): that value, rendered with the part's props (targets/vue/ui-sdk, targets/svelte/ui-sdk) */ uiSdkValue?: t.Expression };
 
 export interface ElementNode {
   type: 'element';
@@ -234,8 +234,14 @@ export type TNode =
       locals: t.VariableDeclaration[];
       children: TNode[];
     }
-  /** a prop's markup rendered; `args`: a render prop called with them (`{actions(picked)}`, see ir/render-props) */
-  | { type: 'slot'; name: string; prop: string; fallback: TNode[]; args?: t.Expression[] }
+  /**
+   * a prop's markup rendered; `args`: a render prop called with them (`{actions(picked)}`, see ir/render-props).
+   * `markup`: the arguments that are elements the component built (`{part(root)}` with `const root = <div>…</div>`):
+   * each names its argument by position and the markup by a name, and that markup is the `fallback` node at the same
+   * position in the list (a render prop called with values has no fallback of its own), so every walk of the markup
+   * sees it where the component renders the slot. Each target passes it as its value of an element (see MarkupArg).
+   */
+  | { type: 'slot'; name: string; prop: string; fallback: TNode[]; args?: t.Expression[]; markup?: MarkupArg[] }
   | { type: 'fragment'; children: TNode[] }
   | { type: 'keyed'; key: t.Expression; children: TNode[] }
   | { type: 'presence'; attrs: AttrNode[]; children: TNode[] }
@@ -290,6 +296,22 @@ export type KeptMarkup =
     }
   | { kind: 'statement'; node: t.Statement; reactive: boolean; after: ScriptItem | null; diagnostic: Diagnostic }
   | { kind: 'expression'; id: string; expr: t.Expression; reactive: boolean; diagnostic: Diagnostic };
+
+/**
+ * An element a component builds and hands to a render prop as it is (`part ? <>{part(root)}</> : root`, with `const root =
+ * <div ref={rootRef}>…</div>`): React's caller renders it (`{root}`) or gives it to a part (`render={root}`). The markup is
+ * the component's own, live with its state, refs and children; each target passes it as the value it holds an element
+ * in: a functional component rendering a slot of the conversion's `markup-args.ts` (Vue), a snippet (Svelte), the
+ * component's `<ng-template>` as a markup value `{ template, context }` (Angular). A caller binds a part's props on it:
+ * Vue and Svelte hand them to the value, which spreads them first on its one element; Angular binds the part to the
+ * element that template renders.
+ */
+export interface MarkupArg {
+  /** the argument's position in the call */
+  index: number;
+  /** the name the markup is held under (the local's, or a free one), unique in the component */
+  name: string;
+}
 
 /**
  * A render helper of a component, as markup with parameters: `const row = (step: Step, sub: boolean) => { const time =
