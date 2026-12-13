@@ -1,4 +1,6 @@
 import * as t from '@babel/types';
+import { markPickedKey } from './picked-keys.js';
+import { componentFactoriesAsComponents } from './component-factories.js';
 import { childAt, isNodeValue, setChildAt } from './walk.js';
 import type { NodePath, Scope } from '@babel/traverse';
 import type { Diagnostic } from '../types.js';
@@ -329,6 +331,32 @@ interface Collected {
   moduleNames: Set<string>;
   /** binding name → paths referencing it */
   uses: Map<string, NodePath<t.Identifier>[]>;
+}
+
+/**
+ * The names a switch case or an if branch declares in its own block (`case 'balloon': { const hy = fy + 40; const hx =
+ * sideAt(shape, hy); … }`), which lowering makes values of the component: collectReferences sees only the function's own
+ * names, so their reads are added once they are declared (branchLocalUses).
+ */
+const BRANCH_LOCALS = new WeakSet<t.Node>();
+
+/**
+ * The reads of the branch values lowering made component values (BRANCH_LOCALS), added to `collected` as reads of the
+ * component's names: a value another one reads (`hx` reading `hy`) is then read as the value it became (`hy.value` in
+ * Vue's computed), and follows it. Without them the read was the bare name: on Vue a computed added to a number (NaN).
+ */
+function branchLocalUses(fnPath: NodePath<t.Function>, collected: Collected): void {
+  fnPath.traverse({
+    Identifier(p) {
+      if (!isReferenceLike(p)) return;
+      const binding = p.scope.getBinding(p.node.name);
+      if (!binding || binding.scope === fnPath.scope || !BRANCH_LOCALS.has(binding.identifier)) return;
+      collected.refs.set(p.node, p.node.name);
+      const list = collected.uses.get(p.node.name) ?? [];
+      if (!list.includes(p)) list.push(p);
+      collected.uses.set(p.node.name, list);
+    },
+  });
 }
 
 function collectReferences(fnPath: NodePath<t.Function>, programScope: Scope): Collected {
@@ -791,7 +819,10 @@ function lowerChild(e: t.Expression, ctx: TemplateCtx): TNode[] {
         const list = expr.object.name;
         const key = length === undefined ? expr.property : (substituteLength(t.cloneNode(expr.property, true), list, length) ?? expr.property);
         const branches = [...map.entries()].map(([k, v]) => ({ test: t.binaryExpression('===', t.cloneNode(key, true), length === undefined ? t.stringLiteral(k) : t.numericLiteral(Number(k))) as t.Expression | null, children: inlineModuleJsx(v, ctx) }));
-        return [{ type: 'if', branches }];
+        const pick: TNode = { type: 'if', branches };
+        // an entry the key's type cannot name is left out once types are known (ir/picked-keys)
+        if (length === undefined) markPickedKey(pick, expr.property);
+        return [pick];
       }
     }
     if (inlined) return inlineModuleJsx(inlined, ctx);
@@ -813,6 +844,18 @@ function lowerChild(e: t.Expression, ctx: TemplateCtx): TNode[] {
     return [{ type: 'slot', name: 'default', prop: 'children', fallback: [] }];
   }
   if (t.isCallExpression(expr) && t.isIdentifier(expr.callee) && ctx.renderFns.has(expr.callee.name) && ctx.depth < 8) {
+    // a pick of module markup (picksModuleMarkup) reads its component's names: written under a row that declares one of
+    // them again, it would read the row's; said, never written so
+    const fn = ctx.renderFns.get(expr.callee.name);
+    if (fn && !containsJSX(fn) && !t.isFunctionDeclaration(fn)) {
+      const params = new Set(fn.params.flatMap((p) => (t.isIdentifier(p) ? [p.name] : [])));
+      const hidden = [...freeReads(fn.body)].filter((n) => !params.has(n) && ctx.rows.some((r) => r.has(n)));
+      if (hidden.length) {
+        const reason = `${expr.callee.name} picks module markup reading ${hidden.join(', ')}, which a loop row here declares again: not written in place.`;
+        ctx.diag('module-jsx', 'error', reason, expr);
+        return [keptExpression(reason, expr, ctx)];
+      }
+    }
     const inlined = inlineRenderCall(expr, ctx);
     if (inlined) {
       ctx.depth++;
@@ -1046,6 +1089,35 @@ function substituteLength(key: t.Expression, list: string, length: number): t.Ex
   return other || !t.isExpression(out) ? null : out;
 }
 
+/** The names an expression reads (not member names or object keys). */
+function freeReads(e: t.Node): Set<string> {
+  const out = new Set<string>();
+  t.traverse(e, (n, ancestors) => {
+    if (!t.isIdentifier(n)) return;
+    const parent = ancestors[ancestors.length - 1];
+    if (parent && (t.isMemberExpression(parent.node) || t.isOptionalMemberExpression(parent.node)) && parent.key === 'property' && !parent.node.computed) return;
+    if (parent && t.isObjectProperty(parent.node) && parent.key === 'key' && !parent.node.computed) return;
+    out.add(n.name);
+  });
+  return out;
+}
+
+/**
+ * A component's function written as one expression of its identifier parameters (`(n) => icons?.[n] ?? ICONS[n]`),
+ * which inlineRenderCall writes in place: with its arguments for its parameters, the expression is what the call returns.
+ */
+function picksModuleMarkup(fn: t.ArrowFunctionExpression | t.FunctionExpression): boolean {
+  if (fn.async || fn.generator || !fn.params.every((p) => t.isIdentifier(p))) return false;
+  const body = t.isExpression(fn.body) ? fn.body : fn.body.body.length === 1 && t.isReturnStatement(fn.body.body[0]) ? fn.body.body[0].argument : null;
+  if (!body) return false;
+  // it only reads: no assignment, update, call or nested function (a call of the pick is the value it computes)
+  let reads = true;
+  t.traverseFast(body, (n) => {
+    if (t.isAssignmentExpression(n) || t.isUpdateExpression(n) || t.isCallExpression(n) || t.isOptionalCallExpression(n) || t.isNewExpression(n) || t.isFunction(n) || t.isAwaitExpression(n) || t.isYieldExpression(n) || t.isTaggedTemplateExpression(n)) reads = false;
+  });
+  return reads;
+}
+
 /** Whether an expression is or reads markup: JSX, a value holding elements, a render helper's call, module markup. */
 function holdsMarkup(e: t.Node, ctx: TemplateCtx): boolean {
   if (containsJSX(e) || refsModuleJsx(e, ctx)) return true;
@@ -1107,6 +1179,8 @@ function inlineRenderCall(call: t.CallExpression, ctx: TemplateCtx): t.Expressio
 
 /** What a literal is when tested (`'' `, `0`, `null`, `undefined` and `false` are falsy), or null if not a literal. */
 function literalTruth(e: t.Node): boolean | null {
+  // an array or object written in place (an inlined call's argument: `open(GRIN, [41, 15, 13])`) is always truthy
+  if (t.isArrayExpression(e) || t.isObjectExpression(e)) return true;
   if (t.isStringLiteral(e)) return e.value !== '';
   if (t.isNumericLiteral(e)) return e.value !== 0 && !Number.isNaN(e.value);
   if (t.isBooleanLiteral(e)) return e.value;
@@ -1165,6 +1239,32 @@ function foldConstants(e: t.Expression): t.Expression {
 }
 
 /**
+ * A render helper's call with each parameter that has a default given its value as JavaScript gives it: the default
+ * where the argument is left out or written `undefined`, the argument where it is a literal, and `arg === undefined ?
+ * default : arg` where it is a name or a member read (read twice, which changes nothing). A default must be a literal,
+ * which reads nothing the call's place lacks. Null for any other default or argument (the helper stays unconverted).
+ */
+function withDefaults(args: t.Expression[], params: t.Node[]): t.Expression[] | null {
+  if (!params.some((p) => t.isAssignmentPattern(p))) return args;
+  const literal = (e: t.Node): boolean => t.isStringLiteral(e) || t.isNumericLiteral(e) || t.isBooleanLiteral(e) || t.isNullLiteral(e) || (t.isTemplateLiteral(e) && !e.expressions.length) || (t.isUnaryExpression(e, { operator: '-' }) && t.isNumericLiteral(e.argument));
+  const plainRead = (e: t.Expression): boolean => t.isIdentifier(e) || ((t.isMemberExpression(e) || t.isOptionalMemberExpression(e)) && !e.computed && t.isExpression(e.object) && plainRead(e.object));
+  const out: t.Expression[] = [];
+  for (const [i, p] of params.entries()) {
+    const arg = args[i];
+    if (!t.isAssignmentPattern(p)) {
+      out.push(arg ?? t.identifier('undefined'));
+      continue;
+    }
+    if (!t.isIdentifier(p.left) || !literal(p.right)) return null;
+    if (!arg || t.isIdentifier(arg, { name: 'undefined' })) out.push(t.cloneNode(p.right, true));
+    else if (literal(arg)) out.push(arg);
+    else if (plainRead(arg)) out.push(t.conditionalExpression(t.binaryExpression('===', t.cloneNode(arg, true), t.identifier('undefined')), t.cloneNode(p.right, true), arg));
+    else return null;
+  }
+  return out;
+}
+
+/**
  * `row(step, false)` where `row` declares values before its markup, returns early, or renders itself: the helper is
  * lowered once as a fragment (its parameters, its values, its markup) and the call becomes a `render` node. Null when
  * the helper does anything else (statements other than `const` values and early returns, parameters that are not plain
@@ -1177,6 +1277,8 @@ function fragmentCall(call: t.CallExpression, ctx: TemplateCtx): TNode | null {
   if (!fn || call.arguments.length > fn.params.length || !call.arguments.every((a): a is t.Expression => t.isExpression(a))) return null;
   // markup passed as an argument (`row(e, i, <>…</>)`) would be a snippet passed to a snippet: not converted
   if (call.arguments.some((a) => holdsMarkup(a, ctx))) return null;
+  const args = withDefaults(call.arguments, fn.params);
+  if (!args) return null;
   const at = ctx.fragmentStack.indexOf(name);
   if (at >= 0) {
     // a call inside its own markup (or inside a fragment it renders): a tree
@@ -1184,13 +1286,13 @@ function fragmentCall(call: t.CallExpression, ctx: TemplateCtx): TNode | null {
       const def = ctx.fragments.get(n);
       if (def) def.recursive = true;
     }
-    return { type: 'render', name, args: call.arguments };
+    return { type: 'render', name, args };
   }
   if (!ctx.fragments.has(name)) {
     const def = lowerFragment(name, fn, ctx);
     ctx.fragments.set(name, def);
   }
-  return ctx.fragments.get(name) ? { type: 'render', name, args: call.arguments } : null;
+  return ctx.fragments.get(name) ? { type: 'render', name, args } : null;
 }
 
 /**
@@ -1303,7 +1405,15 @@ function withOwnNames<F extends t.ArrowFunctionExpression | t.FunctionExpression
 function lowerFragment(name: string, source: t.ArrowFunctionExpression | t.FunctionExpression | t.FunctionDeclaration, ctx: TemplateCtx): FragmentDef | null {
   // only a module-level helper is copied: it reads no value of the component (whose reads the copy would not carry)
   const fn = (ctx.moduleJsx?.renderFns.get(name) === source ? withOwnNames(source, ctx) : null) ?? source;
-  const params = fn.params.filter((p): p is t.Identifier => t.isIdentifier(p));
+  // a parameter with a default takes it at each call (withDefaults): the helper reads the name
+  // (with the type TypeScript gives it from its literal default, where it states none: `shine = true` is a boolean)
+  const defaultType = (e: t.Expression): t.TSType | null => (t.isBooleanLiteral(e) ? t.tsBooleanKeyword() : t.isNumericLiteral(e) || (t.isUnaryExpression(e, { operator: '-' }) && t.isNumericLiteral(e.argument)) ? t.tsNumberKeyword() : t.isStringLiteral(e) || t.isTemplateLiteral(e) ? t.tsStringKeyword() : null);
+  const params = fn.params.flatMap((p) => {
+    if (t.isIdentifier(p)) return [p];
+    if (!t.isAssignmentPattern(p) || !t.isIdentifier(p.left)) return [];
+    const type = p.left.typeAnnotation ? null : defaultType(p.right);
+    return [type ? Object.assign(t.cloneNode(p.left), { typeAnnotation: t.tsTypeAnnotation(type) }) : p.left];
+  });
   if (!ctx.fragments || params.length !== fn.params.length) return null;
   const locals: t.VariableDeclaration[] = [];
   const branches: { test: t.Expression; value: t.Expression | null }[] = [];
@@ -1706,6 +1816,31 @@ function rowLocals(
       const k = t.isExpression(n) ? pathKey(n) : null;
       if (k && facts.has(k)) reads = true;
     });
+    // a member of a member of a name the tests read (`if (p.type === 'text') return …; const v = map.get(p.claim.id)`):
+    // on a row that returned earlier it may not be there, and reading it would throw where React never read it
+    const tested = new Set<string>();
+    for (const g of guards) t.traverseFast(g.test, (n) => {
+      if (t.isIdentifier(n)) tested.add(n.name);
+    });
+    t.traverseFast(reader, (n) => {
+      if (reads || !(t.isMemberExpression(n) || t.isOptionalMemberExpression(n)) || t.isOptionalMemberExpression(n)) return;
+      const inner = n.object;
+      if (!(t.isMemberExpression(inner) && !t.isOptionalMemberExpression(inner))) return;
+      let root: t.Node = inner;
+      while (t.isMemberExpression(root)) root = root.object;
+      if (t.isIdentifier(root) && tested.has(root.name)) reads = true;
+    });
+    // a name told apart by a tag (`p.type === 'text'`): its other members exist only on the variants past the tests
+    const tagged = new Map<string, string>();
+    for (const g of guards) t.traverseFast(g.test, (n) => {
+      if (!t.isBinaryExpression(n) || !/^[!=]==?$/.test(n.operator)) return;
+      for (const [a, b] of [[n.left, n.right], [n.right, n.left]] as const) {
+        if (t.isMemberExpression(a) && !a.computed && t.isIdentifier(a.object) && t.isIdentifier(a.property) && (t.isStringLiteral(b) || t.isNumericLiteral(b) || t.isBooleanLiteral(b))) tagged.set(a.object.name, a.property.name);
+      }
+    });
+    if (!reads && tagged.size) t.traverseFast(reader, (n) => {
+      if (t.isMemberExpression(n) && !n.computed && t.isIdentifier(n.object) && t.isIdentifier(n.property) && tagged.has(n.object.name) && tagged.get(n.object.name) !== n.property.name) reads = true;
+    });
     if (!reads) return init;
     const failed = guards.map((g) => t.cloneNode(g.test, true)).reduce((a, b) => t.logicalExpression('||', a, b));
     return t.conditionalExpression(failed, t.tsNonNullExpression(t.identifier('undefined')), init);
@@ -1716,7 +1851,7 @@ function rowLocals(
     for (const b of before) nonNullFacts(b.test, false, facts);
     if (v.kind === 'local') {
       if (!v.decl.init) v.decl.init = t.identifier('undefined');
-      else if (facts.size) v.decl.init = onlyWhenFailed(v.decl.init, before, facts);
+      else if (before.length) v.decl.init = onlyWhenFailed(v.decl.init, before, facts);
       locals.push(t.variableDeclaration('const', [v.decl]));
       continue;
     }
@@ -2465,6 +2600,7 @@ function lowerBody(
             ir.items.push(item);
             branchFacts.set(item, facts);
             declare(ir, { name: d.id.name, kind: 'derived', reactive: false });
+            BRANCH_LOCALS.add(d.id);
           }
         }
       };
@@ -2520,6 +2656,7 @@ function lowerBody(
               ir.items.push(item);
               branchFacts.set(item, facts);
               declare(ir, { name: d.id.name, kind: 'derived', reactive: false });
+              BRANCH_LOCALS.add(d.id);
             }
           }
         };
@@ -2549,7 +2686,9 @@ function lowerBody(
         }
         if (t.isObjectPattern(id) && propsObject && t.isIdentifier(init, { name: propsObject }) && mergeProps(id)) continue;
         if (t.isIdentifier(id) && init && (t.isArrowFunctionExpression(init) || t.isFunctionExpression(init))) {
-          if (isComponent && containsJSX(init)) {
+          // a function that picks module markup by its arguments (`const ic = (n) => icons?.[n] ?? ICONS[n]`) is a render
+          // helper too: its body is written where the markup calls it, so the module table is read in markup only
+          if (isComponent && (containsJSX(init) || (picksModuleMarkup(init) && refsModuleJsx(init, tctx)))) {
             tctx.renderFns.set(id.name, init);
             (tctx.renderFnAfter ??= new Map()).set(id.name, ir.items[ir.items.length - 1] ?? null);
             continue;
@@ -2565,6 +2704,8 @@ function lowerBody(
           let found = false;
           t.traverseFast(e, (n) => {
             if (t.isIdentifier(n) && tctx.jsxLocals.has(n.name) && !ir.bindings.has(n.name)) found = true;
+            // (a call of the component's own render helper: `custom === 'pill' ? shapeBox(4, 9) : null`)
+            if (t.isCallExpression(n) && t.isIdentifier(n.callee) && tctx.renderFns.has(n.callee.name) && !ir.bindings.has(n.callee.name)) found = true;
           });
           return found;
         };
@@ -3807,7 +3948,8 @@ function lowerCustomHook(hook: string, call: t.CallExpression, id: t.LVal | null
     // the hook's whole value was markup: the name holds the values it reads, and renders the markup (movedMarkup)
     const whole = signature.markup?.some((m) => m.member === HOOK_VALUE_MARKUP);
     const functions = signature.returnShape.kind === 'object' ? members.filter((m) => m.fn).map((m) => m.name) : [];
-    declare(ir, { name: id.name, kind: 'hook', reactive: value?.reactive ?? false, fromHook: hook, ...(value?.isRef ? { refKind: 'dom' as const } : {}), ...(whole ? { hookMarkup: { member: HOOK_VALUE_MARKUP } } : {}), ...(value?.fn ? { hookFunction: true } : {}), ...(functions.length ? { hookFunctions: functions } : {}) });
+    const live = signature.returnShape.kind === 'object' ? members.filter((m) => m.reactive).map((m) => m.name) : [];
+    declare(ir, { name: id.name, kind: 'hook', reactive: value?.reactive ?? false, fromHook: hook, ...(value?.isRef ? { refKind: 'dom' as const } : {}), ...(whole ? { hookMarkup: { member: HOOK_VALUE_MARKUP } } : {}), ...(value?.fn ? { hookFunction: true } : {}), ...(functions.length ? { hookFunctions: functions } : {}), ...(live.length ? { hookReactiveMembers: live } : {}) });
     return;
   }
   const entries: [string, string][] = [];
@@ -4405,6 +4547,7 @@ function lowerComponent(
   for (const prop of ir.props) {
     for (const p of collected.uses.get(prop.local) ?? []) ir.refs.set(p.node, prop.local);
   }
+  branchLocalUses(fnPath, collected);
   classifyRefs(ir, collected.uses);
   linkPendingCopies(ir);
   computeReactivity(ir);
@@ -4426,6 +4569,7 @@ function lowerComponent(
   const markupNames = {
     holdsMarkup: (n: string) => !ir.bindings.has(n) && (tctx.jsxLocals.has(n) || tctx.jsxValues.has(n) || tctx.renderFns.has(n) || mj.constants.has(n) || mj.maps.has(n)),
     valueOf: (n: string) => tctx.jsxLocals.get(n) ?? mj.constants.get(n) ?? null,
+    renderFn: (n: string) => (ir.bindings.has(n) ? null : (tctx.renderFns.get(n) ?? null)),
   };
   const reads = resolveMarkupReads(ir.template, markupNames);
   for (const f of ir.fragments) {
@@ -4768,6 +4912,7 @@ function lowerHook(fnPath: NodePath<t.Function>, name: string, exported: boolean
   if (early.length && returns) {
     for (const b of [...early].reverse()) returns = t.conditionalExpression(b.test, b.value ?? t.identifier('undefined'), returns);
   } else if (early.length) diag('hook-early-return', 'error', 'Early returns in a hook body that returns nothing at its end.', fn);
+  branchLocalUses(fnPath, collected);
   classifyRefs(ir, collected.uses);
   // parameters ir/live-args keeps live are reactive: values derived from them follow them (computed, $derived)
   for (const p of fn.params) {
@@ -5164,6 +5309,8 @@ export function lowerModule(code: string, ctx: LowerContext): ModuleIR {
   const ast = parseSource(code, ctx.file);
   const program = ast.program;
   createElementAsJsx(program);
+  // `export const IconChevron = make(<path …/>)`: each component a factory makes, written as a component of its own
+  componentFactoriesAsComponents(program);
   const module: ModuleIR = {
     file: ctx.file,
     components: [],
@@ -5576,6 +5723,16 @@ function collectModuleJsx(module: ModuleIR, componentNames: string[], programSco
       const owner = fn.parentPath;
       const fnName = fn.isFunctionDeclaration() ? fn.node.id?.name : owner?.isVariableDeclarator() && t.isIdentifier(owner.node.id) ? owner.node.id.name : owner?.isCallExpression() && owner.parentPath?.isVariableDeclarator() && t.isIdentifier(owner.parentPath.node.id) ? owner.parentPath.node.id.name : undefined;
       if (fnName && componentNames.includes(fnName)) return !ref.findParent((p) => p.isVariableDeclarator() && p.parentPath?.parentPath === fn.get('body'));
+      // a component's function that only picks module markup by its arguments (`const ic = (n) => icons?.[n] ?? ICONS[n]`)
+      // and that only markup calls: it is written where it is called (picksModuleMarkup), so this is a read from markup
+      if (owner?.isVariableDeclarator() && t.isIdentifier(owner.node.id) && (fn.isArrowFunctionExpression() || fn.isFunctionExpression()) && picksModuleMarkup(fn.node)) {
+        const comp = owner.getFunctionParent();
+        const compOwner = comp?.parentPath;
+        const compName = comp?.isFunctionDeclaration() ? comp.node.id?.name : compOwner?.isVariableDeclarator() && t.isIdentifier(compOwner.node.id) ? compOwner.node.id.name : undefined;
+        const own = owner.scope.getBinding(owner.node.id.name);
+        const calledInMarkup = !!own && own.constantViolations.length === 0 && own.referencePaths.length > 0 && own.referencePaths.every((r) => r.parentPath?.isCallExpression() && r.parentPath.node.callee === r.node && !!r.findParent((p) => p.isJSXExpressionContainer()) && !!r.findParent((p) => p.node === comp?.node));
+        if (compName && componentNames.includes(compName) && owner.parentPath?.parentPath === comp?.get('body') && calledInMarkup) return false;
+      }
       return !candidates.has(fnName ?? '');
     });
   };

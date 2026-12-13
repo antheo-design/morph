@@ -1440,7 +1440,16 @@ class SvelteTemplate {
           // under its element test (`isValidElement(x) ? x : …`, `typeof x === 'function'` here) it is only a snippet
           if (n.markup === 'element') this.m.write(`{@render ${value}()}`);
           // React draws no boolean (`{true}` is nothing); Svelte would print "true", and null or undefined as nothing
-          else this.m.write(`{#if typeof ${value} === 'function'}{@render ${value}()}{:else if typeof ${value} !== 'boolean'}{${value}}{/if}`);
+          else {
+            // TypeScript narrows a name or a member path by the test, not an optional or computed read (`levels[i]?.icon`)
+            let call = value;
+            if (!/^[\w$]+(\.[\w$]+)*$/.test(value)) {
+              this.script.typeImports.push({ source: 'svelte', name: 'Snippet' });
+              this.typedMarkup = true;
+              call = `(${value} as Snippet)`;
+            }
+            this.m.write(`{#if typeof ${value} === 'function'}{@render ${call}()}{:else if typeof ${value} !== 'boolean'}{${value}}{/if}`);
+          }
           return;
         }
         {
@@ -3196,7 +3205,9 @@ function moduleDataFor(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext, fac
     if (t.isTSInterfaceDeclaration(decl) || t.isTSTypeAliasDeclaration(decl) || t.isTSEnumDeclaration(decl)) local.add(decl.id.name);
     else for (const n of Object.keys(t.getOuterBindingIdentifiers(s))) local.add(n);
   }
-  if ([...used].some((n) => local.has(n)) || script.helpers.size || script.motion.size || script.svelte.size || script.portalName || template.drewData) return null;
+  // the style and DOM-prop helpers are code of their own, declared in this file's module script beside the snippets
+  const ownHelpers = new Set(['toStyleString', 'toPx', 'toStyleObject', 'domProps', 'domPropsSvg']);
+  if ([...used].some((n) => local.has(n)) || [...script.helpers].some((h) => !ownHelpers.has(h)) || script.motion.size || script.svelte.size || script.portalName || template.drewData) return null;
   const imports = new ImportSet();
   for (const decl of mod.imports) addOriginalImport(decl, imports, path, ctx);
   for (const d of script.imports.declarations()) addDeclarationTo(imports, d);
@@ -3210,7 +3221,7 @@ function moduleDataFor(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext, fac
   plan.commit();
   useMarkupHelper(ctx.diagnostics);
   // (a side-effect import, a stylesheet, stays with the main file)
-  const head = [...imports.declarations(used).filter((d) => d.specifiers.length), t.exportNamedDeclaration(null, plan.sites.map((d) => t.exportSpecifier(t.identifier(d.name), t.identifier(d.name))))];
+  const head = [...imports.declarations(used).filter((d) => d.specifiers.length), ...script.helperStatements(path), t.exportNamedDeclaration(null, plan.sites.map((d) => t.exportSpecifier(t.identifier(d.name), t.identifier(d.name))))];
   ctx.diagnostics.push({ code: 'svelte-version', severity: 'info', message: `${path.split('/').pop() ?? path} exports snippets from its module script (the elements the file's module code builds: ${plan.names.join(', ')}), which needs Svelte 5.5.0 or later.`, file: ctx.sourceRel, target: 'svelte' });
   return { plan, file: { path, contents: `<script module lang="ts">${NL}${printProgram(head)}${NL}</script>${NL}${NL}${markup}${NL}`, kind: 'component' } };
 }

@@ -336,7 +336,7 @@ function readTargetAsCurrent(fn: t.Function, name: string): void {
 }
 
 /** The DOM event type a React event prop receives, by its name (onPointerDown → PointerEvent). */
-function eventTypeFor(prop: string): string {
+export function eventTypeFor(prop: string): string {
   const e = prop.slice(2);
   if (/^(Click|DoubleClick|Mouse|ContextMenu|AuxClick)/.test(e)) return 'MouseEvent';
   if (/^(Pointer|GotPointer|LostPointer)/.test(e)) return 'PointerEvent';

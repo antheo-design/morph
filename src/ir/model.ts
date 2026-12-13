@@ -44,6 +44,8 @@ export interface Binding {
   hookFunction?: boolean;
   /** for a name holding a hook's object: the members that are functions the hook declares */
   hookFunctions?: string[];
+  /** for a name holding a hook's object: the members the hook returns live (its state, values derived from it) */
+  hookReactiveMembers?: string[];
   /** for useCallback functions: the dependencies React re-created it on, which an effect listing the function follows */
   deps?: t.Expression[];
 }

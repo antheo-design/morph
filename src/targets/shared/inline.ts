@@ -245,11 +245,26 @@ export function inlinedComponents(mod: ModuleIR, mode: InlineMode, isPrivate: (c
     }
     return false;
   };
+  // a render helper that renders itself (a tree) is drawn as code, with h() on Vue and as template-bank values on Angular
+  // (whose layout takes this mode too): a component it renders keeps a component of its own, which that code can render
+  const inTrees = new Set<string>();
+  if (mode === 'vue') {
+    const visit = (n: TNode): void => {
+      if (n.type === 'element') {
+        if (n.component) inTrees.add(n.tag);
+        for (const a of n.attrs) if (a.kind === 'slotProp') a.children.forEach(visit);
+        n.children.forEach(visit);
+      } else if (n.type === 'if') for (const b of n.branches) b.children.forEach(visit);
+      else if (n.type === 'slot') n.fallback.forEach(visit);
+      else if (n.type === 'for' || n.type === 'fragment' || n.type === 'keyed' || n.type === 'presence') n.children.forEach(visit);
+    };
+    for (const c of mod.components) for (const f of c.fragments) if (f.recursive) visit(f.template);
+  }
   const out = new Set<string>();
   for (const name of candidates) {
     const comp = byName.get(name);
     const list = sites.get(name) ?? [];
-    if (!comp || !list.length || reaches(name, name) || referencedAsValue(mod, name)) continue;
+    if (!comp || !list.length || inTrees.has(name) || reaches(name, name) || referencedAsValue(mod, name)) continue;
     const ownLoops = loopNamesIn(comp.template);
     const safe = list.every((site) => {
       if (site.element.attrs.some((a) => a.kind === 'spread' || a.kind === 'ref' || a.kind === 'html')) return false;

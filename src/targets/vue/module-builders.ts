@@ -12,7 +12,8 @@ import { isUiSdkPartTag } from '../../ir/ui-sdk.js';
  * React renders a child). The call runs while the component renders, as React's did.
  *
  * Only where every read is known: the function is not exported, every mention of it outside its own declaration is a
- * component template's child that is exactly a call of it (`{marked(item.label, ranges)}`); it reads no React value and
+ * component template's child that is exactly a call of it (`{marked(item.label, ranges)}`) or a member of one
+ * (`{wordNodes(text, 0, 'r').nodes}`); it reads no React value and
  * no module `let`, writes only its own locals (and its parameters themselves), and calls no module function that is not
  * effect-free by the same rule; each element has an exact `h()` form with no helper of the component's. Anything else
  * keeps its module-jsx error.
@@ -27,9 +28,23 @@ export interface ElementBuilders {
 /** The template child nodes `markupNodes` renders, as the Vue template finds them. */
 const SITES = new WeakSet<object>();
 
-/** The template child renders a call of a module function that builds elements (see planElementBuilders). */
-export function buildsModuleElements(node: object): boolean {
-  return SITES.has(node);
+/** Per source file: the module functions taken as element builders (every mention of each is a site). */
+const TAKEN = new Map<string, Set<string>>();
+
+/**
+ * The template child renders a call of a module function that builds elements (see planElementBuilders). A copy of a
+ * site (a private component's markup written in place in another's) is the same call: every mention of a taken
+ * function is such a call, so the name says it.
+ */
+export function buildsModuleElements(node: object, file?: string): boolean {
+  if (SITES.has(node)) return true;
+  const names = file ? TAKEN.get(file) : undefined;
+  if (!names || Reflect.get(node, 'type') !== 'expr') return false;
+  const e: unknown = Reflect.get(node, 'expr');
+  let x: t.Node | null = t.isNode(e) ? e : null;
+  while (t.isParenthesizedExpression(x) || t.isTSAsExpression(x)) x = x.expression;
+  if (t.isMemberExpression(x) && !x.computed && t.isIdentifier(x.property) && t.isCallExpression(x.object)) x = x.object;
+  return t.isCallExpression(x) && t.isIdentifier(x.callee) && names.has(x.callee.name);
 }
 
 export const MARKUP_NODES_SOURCE = [
@@ -116,6 +131,8 @@ function callSites(root: TNode, names: ReadonlySet<string>, out: { node: object;
       const e: unknown = Reflect.get(value, 'expr');
       let x: t.Node | null = t.isNode(e) ? e : null;
       while (t.isParenthesizedExpression(x) || t.isTSAsExpression(x)) x = x.expression;
+      // a member of what it returns (`{wordNodes(text, 0, 'r').nodes}`, of `return { nodes, next }`) renders that member
+      if (t.isMemberExpression(x) && !x.computed && t.isIdentifier(x.property) && t.isCallExpression(x.object)) x = x.object;
       if (t.isCallExpression(x) && t.isIdentifier(x.callee) && names.has(x.callee.name)) out.push({ node: value, callee: x.callee, name: x.callee.name });
     }
     for (const v of Object.values(value)) visit(v, seen);
@@ -147,6 +164,7 @@ export function planElementBuilders(
   oracle: TypeOracle | null | undefined,
   file: string,
 ): (ElementBuilders & { types: Set<string> }) | null {
+  TAKEN.delete(file);
   if (moduleH || !mod.components.length) return null;
   const fns = new Map<string, { stmt: t.Statement; fn: t.Function }>();
   for (const s of mod.moduleBody) {
@@ -251,5 +269,9 @@ export function planElementBuilders(
   }
   if (!statements.size) return null;
   for (const s of taken) SITES.add(s);
+  TAKEN.set(file, new Set([...statements.keys()].flatMap((s) => {
+    const f = functionOf(s);
+    return f ? [f.name] : [];
+  })));
   return { statements, sites: taken, types };
 }

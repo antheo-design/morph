@@ -3,6 +3,7 @@ import { generate } from '../../../analyzer/parse.js';
 import { domAttributeName, domEventName, isDomEventProp } from '../../../ir/dom.js';
 import { isStringy, isUnitless, numericLiteral, reactStyleValue, styleKey } from '../../../ir/style.js';
 import { domElementType } from '../../shared/handles.js';
+import { eventTypeFor } from '../../shared/react-types.js';
 import { MOTION_RENAME, MOTION_UNSUPPORTED } from '../motion.js';
 import { vueDomEvent } from '../events.js';
 
@@ -292,7 +293,10 @@ class HWriter {
   }
 
   /** React's style rule: a number gets px unless unitless or zero; Vue appends nothing. */
-  private style(v: t.Expression): t.Expression {
+  private style(given: t.Expression): t.Expression {
+    // a type assertion (`{ '--wi': wi } as CSSProperties`) changes nothing at run time: the object is the style
+    let v = given;
+    while (t.isTSAsExpression(v) || t.isTSSatisfiesExpression(v) || t.isParenthesizedExpression(v)) v = v.expression;
     if (t.isStringLiteral(v)) return v;
     if (t.isObjectExpression(v) && v.properties.every((p) => t.isObjectProperty(p) && styleKey(p) !== null)) {
       const out: t.ObjectProperty[] = [];
@@ -423,6 +427,12 @@ class HWriter {
     if (own && t.isObjectExpression(own) && own.properties.every((p): p is t.ObjectProperty => t.isObjectProperty(p))) {
       const listens = (p: t.ObjectProperty): boolean => (t.isIdentifier(p.key) || t.isStringLiteral(p.key)) && /^on[A-Z]/.test(t.isIdentifier(p.key) ? p.key.name : p.key.value);
       const listeners = own.properties.filter(listens);
+      // inside mergeProps a handler has no contextual type: its untyped event parameter takes the DOM event React's prop gives
+      for (const p of listeners) {
+        const fn = p.value;
+        const first = (t.isArrowFunctionExpression(fn) || t.isFunctionExpression(fn)) ? fn.params[0] : undefined;
+        if (t.isIdentifier(first) && !first.typeAnnotation) first.typeAnnotation = t.tsTypeAnnotation(t.tsTypeReference(t.identifier(eventTypeFor(t.isIdentifier(p.key) ? p.key.name : t.isStringLiteral(p.key) ? p.key.value : ''))));
+      }
       const rest = own.properties.filter((p) => !listens(p));
       this.ctx.use('vue', 'mergeProps');
       vnode.arguments[1] = t.callExpression(t.identifier('mergeProps'), [t.objectExpression(listeners), partProps, t.objectExpression(rest)]);

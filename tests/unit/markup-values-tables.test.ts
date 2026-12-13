@@ -87,7 +87,7 @@ test('markup in a module table: Svelte exported snippets, Vue functional compone
 test('a file importing the table renders its markup the same way', async () => {
   const out = await compileAll({ 'Entry.tsx': DEMO, 'Tabs.tsx': TABS });
   for (const target of ['vue', 'svelte'] as const) clean(out.get(target));
-  assert.match(squash(text(out.get('svelte'), 'Demo.svelte')), /\{#if typeof DEFAULT_TABS\[0\]\?\.icon === 'function'\}\{@render DEFAULT_TABS\[0\]\?\.icon\(\)\}/);
+  assert.match(squash(text(out.get('svelte'), 'Demo.svelte')), /\{#if typeof DEFAULT_TABS\[0\]\?\.icon === 'function'\}\{@render \(DEFAULT_TABS\[0\]\?\.icon as Snippet\)\(\)\}/);
   assert.match(squash(text(out.get('vue'), 'Demo.vue')), /<component :is="DEFAULT_TABS\[0\]\?\.icon" v-if="typeof DEFAULT_TABS\[0\]\?\.icon === 'function'" \/>/);
 });
 

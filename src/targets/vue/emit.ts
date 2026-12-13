@@ -1304,7 +1304,8 @@ class VueTemplate {
     const params = fn.params;
     const bodyNode = fn.body;
     if (fn.async || fn.generator || !params.every((p) => t.isIdentifier(p) || t.isObjectPattern(p) || t.isArrayPattern(p) || t.isAssignmentPattern(p))) return null;
-    const own = t.isBlockStatement(bodyNode) ? bodyNode : t.blockStatement([t.returnStatement(bodyNode)]);
+    // an element constant of the module the helper renders (`{IconChevron}`) is written in place, as the template writes it
+    const own = this.inlineModuleConstants(t.isBlockStatement(bodyNode) ? bodyNode : t.blockStatement([t.returnStatement(bodyNode)]), params);
     const probe = t.arrowFunctionExpression(params, own);
     // the component's other render helpers it calls that lowering kept only for it (KeptMarkup `calls`): each is
     // written the same way, before it, and called by its written name
@@ -1465,6 +1466,28 @@ class VueTemplate {
    * function calling it would get no VNode. Also a parameter or local of a render helper: the expression sits in the
    * helper, whose markup the template writes in place with the call's arguments.
    */
+  /**
+   * A copy of a helper's body with each element constant of the module it reads (`const IconCheck = <svg … />`, then
+   * `{status === 'done' ? IconCheck : null}`) written in place, as lowering writes it in the template: the constant reads
+   * only module names, and React renders the one element wherever it is read, the same markup each time. The body as it
+   * is when it reads none; a name the component or the helper declares too is left alone.
+   */
+  private inlineModuleConstants(body: t.BlockStatement, params: t.Node[]): t.BlockStatement {
+    const ctx = this.script.ctx;
+    const constants = ctx.moduleOf?.(ctx.sourceFile)?.moduleJsx.constants;
+    if (!constants?.size) return body;
+    const declared = new Set<string>(params.flatMap((p) => Object.keys(t.getBindingIdentifiers(p))));
+    t.traverseFast(body, (n) => {
+      const names = t.isFunction(n) ? n.params.flatMap((p) => Object.keys(t.getBindingIdentifiers(p))) : t.isVariableDeclarator(n) ? Object.keys(t.getBindingIdentifiers(n.id)) : [];
+      for (const name of names) declared.add(name);
+    });
+    const map = new Map<string, t.Expression>();
+    for (const [name, value] of constants) if (!declared.has(name) && !this.comp.bindings.has(name)) map.set(name, value);
+    let reads = false;
+    t.traverseFast(body, (n) => void (t.isIdentifier(n) && map.has(n.name) && (reads = true)));
+    return reads ? renameFree(cloneWithRefs(body, this.comp), map) : body;
+  }
+
   private readsHeldMarkup(e: t.Node, own: readonly string[] = []): boolean {
     const ctx = this.script.ctx;
     const mod = ctx.moduleOf?.(ctx.sourceFile) ?? null;
@@ -1685,7 +1708,7 @@ class VueTemplate {
         return this.treeCall(n, scope) ?? `<!-- antheo-morph: not converted: a call of ${n.name} -->`;
       case 'expr': {
         // a call of a module function that builds elements (module-builders): what it returns, rendered as React renders a child
-        if (buildsModuleElements(n)) {
+        if (buildsModuleElements(n, this.script.ctx.sourceFile)) {
           this.script.helpers.add('markupNodes');
           return `<component :is="${escapeAttr(`markupNodes(${this.expr(n.expr, scope)})`)}" />`;
         }
@@ -2431,7 +2454,26 @@ class VueTemplate {
               const cast = t.tsAsExpression(t.identifier(raw), t.tsUnionType([domElementType(tag), t.tsNullKeyword()]));
               KEPT_CASTS.add(cast);
               const own = t.variableDeclaration('const', [t.variableDeclarator(t.identifier(param), cast)]);
-              out.push(this.attr('ref', t.arrowFunctionExpression([t.identifier(raw)], t.blockStatement([own, ...cloneWithRefs(e.body, this.comp).body])), scope));
+              // a ref that acts on its element (`el.focus()`): React calls it once the whole commit is in the DOM; Vue
+              // calls a function ref while it patches, before the parent's attributes (an ancestor's `inert`, say), so
+              // it runs where Vue sets its own refs, first in the flush after the patch (Vue's setRef does so too)
+              let acts = false;
+              t.traverseFast(e.body, (n) => {
+                if ((t.isCallExpression(n) || t.isOptionalCallExpression(n)) && (t.isMemberExpression(n.callee) || t.isOptionalMemberExpression(n.callee)) && t.isIdentifier(n.callee.object, { name: param })) acts = true;
+              });
+              const body = cloneWithRefs(e.body, this.comp).body;
+              if (acts) {
+                this.script.imports.named('vue', 'queuePostFlushCb');
+                const run = t.variableDeclaration('const', [t.variableDeclarator(t.identifier('run'), t.arrowFunctionExpression([], t.blockStatement(body)))]);
+                const later = t.ifStatement(
+                  t.identifier(param),
+                  t.expressionStatement(t.callExpression(t.identifier('queuePostFlushCb'), [t.callExpression(t.memberExpression(t.identifier('Object'), t.identifier('assign')), [t.identifier('run'), t.objectExpression([t.objectProperty(t.identifier('id'), t.numericLiteral(-1))])])])),
+                  t.expressionStatement(t.callExpression(t.identifier('run'), [])),
+                );
+                out.push(this.attr('ref', t.arrowFunctionExpression([t.identifier(raw)], t.blockStatement([own, run, later])), scope));
+                break;
+              }
+              out.push(this.attr('ref', t.arrowFunctionExpression([t.identifier(raw)], t.blockStatement([own, ...body])), scope));
               break;
             }
             const typed = (): t.Expression => {

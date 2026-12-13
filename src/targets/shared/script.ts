@@ -96,6 +96,13 @@ export function reactiveDeps(deps: t.Expression[], ir: FunctionIR, seen = new Se
   });
   return expanded.filter((dep) => {
     let reactive = false;
+    // a live member of a hook's object (`layer.shown` of `const layer = useLayer()`, its `state !== 'closed'`)
+    t.traverseFast(dep, (n) => {
+      if (!(t.isMemberExpression(n) || t.isOptionalMemberExpression(n)) || n.computed || !t.isIdentifier(n.object) || !t.isIdentifier(n.property)) return;
+      const name = ir.refs.get(n.object);
+      const b = name ? ir.bindings.get(name) : undefined;
+      if (b?.kind === 'hook' && b.hookReactiveMembers?.includes(n.property.name)) reactive = true;
+    });
     t.traverseFast(dep, (n) => {
       if (!t.isIdentifier(n)) return;
       const name = ir.refs.get(n);

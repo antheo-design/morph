@@ -23,6 +23,9 @@ function repeatable(e: t.Expression): boolean {
   if (t.isTemplateLiteral(e)) return e.expressions.every((x) => t.isExpression(x) && repeatable(x));
   if (t.isMemberExpression(e) || t.isOptionalMemberExpression(e)) return repeatable(e.object) && (!e.computed || (t.isExpression(e.property) && repeatable(e.property)));
   if (t.isUnaryExpression(e) && (e.operator === '!' || e.operator === '-')) return repeatable(e.argument);
+  // a default filled at the call (`from === undefined ? 0 : from`, lowering's withDefaults)
+  if (t.isBinaryExpression(e) && /^[!=]==$/.test(e.operator)) return t.isExpression(e.left) && repeatable(e.left) && repeatable(e.right);
+  if (t.isConditionalExpression(e)) return repeatable(e.test) && repeatable(e.consequent) && repeatable(e.alternate);
   return false;
 }
 
@@ -88,7 +91,7 @@ function childrenOf(n: TNode): TNode[] {
 }
 
 /** The component tags of a template's elements (`<Icon>`: a lower-case tag is a DOM element, whatever names exist). */
-function elementTags(n: TNode, into: Set<string> = new Set()): Set<string> {
+export function elementTags(n: TNode, into: Set<string> = new Set()): Set<string> {
   if (n.type === 'element' && /^[A-Z]/.test(n.tag)) into.add(n.tag);
   for (const c of childrenOf(n)) elementTags(c, into);
   return into;
@@ -145,6 +148,8 @@ function foldTest(e: t.Expression): t.Expression {
     }
     return t.logicalExpression(f.operator, left, right);
   }
+  // an array or object written in place for a parameter (`open(GRIN, [41, 15, 13])`, then `tongue && …`) is always truthy
+  if (t.isArrayExpression(f) || t.isObjectExpression(f)) return t.booleanLiteral(true);
   return f;
 }
 

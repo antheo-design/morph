@@ -5,6 +5,7 @@ import { lowerModuleMarkup, unwrap } from '../../../ir/lower.js';
 // M4: the function a tree helper was lowered from
 import { fragmentSource } from '../../../ir/fragment-source.js';
 import { templateExpressions } from '../../shared/inline.js';
+import { elementTags } from '../../shared/fragments.js';
 import type { BankPiece } from './helpers.js';
 import { BANK_READS } from './plan.js';
 import { walk } from './receivers.js';
@@ -443,7 +444,11 @@ export function planKeptValues(mod: ModuleIR, comp: ComponentIR, oracle: TypeOra
 export function keepTreeHelpers(comp: ComponentIR, report: (message: string, line: number | undefined) => object): void {
   for (const def of [...comp.fragments]) {
     const source = fragmentSource(def);
-    if (!def.recursive || !source) continue;
+    // a helper that renders a component it picks from its arguments (`const Icon = ICONS[name]; return <Icon/>`): written
+    // in place the template has no name for the tag, while a bank value carries the component it picked
+    const own = new Set(def.locals.flatMap((l) => l.declarations.flatMap((d) => Object.keys(t.getBindingIdentifiers(d.id)))));
+    const picked = [...elementTags(def.template)].find((tag) => own.has(tag));
+    if ((!def.recursive && !picked) || !source) continue;
     const calls: Extract<TNode, { type: 'render' }>[] = [];
     walk([comp.template], (n) => {
       if (n.type === 'render' && n.name === def.name) calls.push(n);
@@ -456,7 +461,7 @@ export function keepTreeHelpers(comp: ComponentIR, report: (message: string, lin
       });
     }
     if (!calls.length || elsewhere || comp.bindings.has(def.name)) continue;
-    const diagnostic = report(`${def.name} renders itself (a tree); a template repeats itself only through a component.`, source.loc?.start.line);
+    const diagnostic = report(def.recursive ? `${def.name} renders itself (a tree); a template repeats itself only through a component.` : `${def.name} renders <${picked}>, a component it picks from its arguments; written in place, the template has no name to render it by.`, source.loc?.start.line);
     comp.fragments.splice(comp.fragments.indexOf(def), 1);
     comp.bindings.set(def.name, { name: def.name, kind: 'function', reactive: false });
     const id = `tree:${def.name}`;

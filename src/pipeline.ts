@@ -55,6 +55,7 @@ import { sparesUnusedComponents } from './targets/shared/unused.js';
 import { contextLookup } from './targets/shared/context.js';
 import { TypeResolver } from './ir/types.js';
 import { TypeOracle } from './ir/oracle.js';
+import { prunePickedKeys } from './ir/picked-keys.js';
 import { readSourceFile, toPosix } from './utils/fs-safe.js';
 import { MorphError, errorMessage } from './utils/errors.js';
 import { buildAnalysis } from './analyzer/manifest.js';
@@ -502,6 +503,8 @@ export async function emitTarget(
   for (const mod of modules.values()) diagnostics.push(...moduleDiagnostics(mod));
   // `{count && <Badge/>}` renders a falsy number in React: each web target gets the branch that renders it
   if (target !== 'react-native') for (const mod of modules.values()) resolveFalsyRenders(mod, oracle);
+  // a module table read by a computed key: the entries the key's type cannot name are left out (ir/picked-keys)
+  if (target !== 'react-native') for (const mod of modules.values()) prunePickedKeys(mod, oracle);
   // markup held in a module's data (ModuleIR.markupValues) is printed by Vue and Svelte; Angular holds it in a template
   // bank where every receiver renders it as markup, and refuses it, located, otherwise (targets/angular/bank/plan)
   if (target === 'angular') planBanks(modules, project, oracle, diagnostics);

@@ -336,6 +336,38 @@ export class TypeOracle {
     }
   }
 
+  /**
+   * The values a key written at `loc` may take when its type is a union of string or number literals (an alias of one
+   * included: `SpanKind`); null for any other type, or when it is unknown.
+   */
+  literalValues(file: string, loc: t.SourceLocation | null | undefined): Set<string | number> | null {
+    if (!loc) return null;
+    try {
+      const checker = this.setup();
+      const sf = this.program?.getSourceFile(file);
+      if (!sf) return null;
+      const start = ts.getPositionOfLineAndCharacter(sf, loc.start.line - 1, loc.start.column);
+      const end = ts.getPositionOfLineAndCharacter(sf, loc.end.line - 1, loc.end.column);
+      let found: ts.Node | null = null;
+      const visit = (n: ts.Node): void => {
+        if (found || start < n.getFullStart() || end > n.getEnd()) return;
+        if (n.getStart(sf) === start && n.getEnd() === end && ts.isExpression(n)) found = n;
+        else ts.forEachChild(n, visit);
+      };
+      visit(sf);
+      if (!found) return null;
+      const type = checker.getTypeAtLocation(found);
+      const out = new Set<string | number>();
+      for (const m of type.isUnion() ? type.types : [type]) {
+        if (m.isStringLiteral() || m.isNumberLiteral()) out.add(m.value);
+        else return null;
+      }
+      return out.size ? out : null;
+    } catch {
+      return null;
+    }
+  }
+
   /** The identifier that declares `name` inside the function `fnName` of a file, with the checker. */
   private locate(file: string, fnName: string, name: string): { checker: ts.TypeChecker; sf: ts.SourceFile; id: ts.Identifier } | null {
     const checker = this.setup();
