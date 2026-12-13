@@ -458,6 +458,8 @@ class AngularScope {
 
   /** (A6) Refs of a hook made at their first read: `ref.current` is `ref()` (see declareItem, case 'ref'). */
   readonly lazyRefs = new Set<string>();
+  /** a hook's refs that stay `{ current }` boxes (made by `lazyBox`, see declareItem's A6): `x.current` is read as it is */
+  readonly boxRefs = new Set<string>();
 
   rewrite<T extends t.Node>(node: T, skip: Set<string> = new Set()): T {
     const ir = this.ir;
@@ -492,7 +494,7 @@ class AngularScope {
           // React's `ref.current` is null when there is no element; a query reads undefined then: where the value is
           // kept or compared (not only tested or read through), it is null again
           if (h[1].kind === 'viewChild') return readThrough(n, parent) ? this.read(h[0]) : t.logicalExpression('??', this.read(h[0]), t.nullLiteral());
-          if (b?.kind === 'ref' && !b.escapes) return this.lazyRefs.has(h[1].member) ? t.callExpression(this.ref(h[1].member), []) : this.ref(h[1].member);
+          if (b?.kind === 'ref' && !b.escapes && !this.boxRefs.has(h[1].member)) return this.lazyRefs.has(h[1].member) ? t.callExpression(this.ref(h[1].member), []) : this.ref(h[1].member);
         }
       }
       if (propsObject(n.object)) {
@@ -3789,6 +3791,17 @@ function declareItem(item: ScriptItem, ir: FunctionIR, cls: AngularScope): void 
           cls.lazyMember(item.name, boxType, box);
           return;
         }
+        // a box whose first value reads inputs, handed on while the component is built (to a hook, whose effects read
+        // it): it cannot wait for ngOnInit, so the box is there at once and makes its first value at its first read,
+        // once Angular has set the inputs, as React makes it at the first render (`lazyBox`)
+        if (cls.self && item.init && binding.refKind !== 'dom' && readsInputs(item.init, ir)) {
+          cls.uses.add('__lazyBox');
+          const made = t.callExpression(t.identifier('lazyBox'), [t.arrowFunctionExpression([], item.init)]);
+          const held = inner ?? boxValueType(cls.type(cls.infer(item.name)));
+          if (held) made.typeParameters = t.tsTypeParameterInstantiation([held]);
+          cls.member(ORDER.field, item.name, made, { access: 'private', type: held ? t.tsTypeLiteral([t.tsPropertySignature(t.identifier('current'), t.tsTypeAnnotation(t.cloneNode(held, true)))]) : boxType });
+          return;
+        }
         cls.member(ORDER.field, item.name, box, { access: 'private', type: boxType });
         return;
       }
@@ -3799,7 +3812,20 @@ function declareItem(item: ScriptItem, ir: FunctionIR, cls: AngularScope): void 
       // (A6) in a hook, a ref whose first value reads the hook's parameters: the hook runs while its component is built,
       // before Angular sets the inputs it passes, so the value is made at the first read instead (as React makes it at
       // the first render): `const liveRef = (): LiveState => (liveRefValue ??= { … })`, read as `liveRef()`
-      const hookLazy = !cls.self && item.init && !binding?.escapes && readsInputs(item.init, ir, new Set(), true) && !refReplaced(item.name, ir) ? (type ?? cls.type(cls.infer(item.name))) : null;
+      const hookReads = !cls.self && !!item.init && !binding?.escapes && readsInputs(item.init, ir, new Set(), true);
+      const hookLazy = hookReads && !refReplaced(item.name, ir) ? (type ?? cls.type(cls.infer(item.name))) : null;
+      // (A6, a ref the hook also writes: `latest.current = { … }` in an effect) a box made at once, its first value made
+      // at its first read (`lazyBox`), so the writes replace it and the reads see the last one, as React's ref
+      const inferredBox = hookReads && !hookLazy && !type ? cls.type(cls.infer(item.name)) : null;
+      const boxed = hookReads && !hookLazy && item.init ? (type ?? boxValueType(inferredBox) ?? inferredBox) : null;
+      if (boxed && item.init) {
+        cls.uses.add('__lazyBox');
+        cls.boxRefs.add(item.name);
+        const made = t.callExpression(t.identifier('lazyBox'), [t.arrowFunctionExpression([], t.callExpression(t.identifier(cls.api('untracked')), [t.arrowFunctionExpression([], item.init)]))]);
+        made.typeParameters = t.tsTypeParameterInstantiation([t.cloneNode(boxed, true)]);
+        cls.member(ORDER.field, item.name, made, { access: 'private', type: t.tsTypeLiteral([t.tsPropertySignature(t.identifier('current'), t.tsTypeAnnotation(t.cloneNode(boxed, true)))]) });
+        return;
+      }
       if (hookLazy && item.init) {
         const store = cls.alloc.alloc(`${item.name}Value`);
         cls.alloc.reserve(store);
@@ -5116,6 +5142,8 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
     cls.framerReducedMotion = framerReducedMotion;
     statements.push(emitHook(hook, cls, (name) => { const type = ctx.oracle?.typeOf(ctx.sourceFile, hook.name, name) ?? null; return type ? rewriteImportTypes(mapReactTypes(type, 'angular', facts.reactNames, typeImports), ctx) : null; }));
     typeImports.push(...cls.typeImports);
+    // the module helpers a hook's code calls (its `useId()` counts on `nextId`), as a component's do
+    for (const h of ['__nextId', '__elementBox', '__live', '__given', '__lazyBox']) if (cls.uses.has(h)) helpers.add(h);
   }
 
   // the module's template bank (bank/plan.ts): a component of only `<ng-template>`s, one per markup value of its data,
@@ -5144,7 +5172,7 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
   if (bank) for (const p of pieces) for (const n of p.moduleNames) bank.moduleNames.add(n);
   for (const comp of bank ? [...mod.components, bank] : mod.components) {
     if (inline.has(comp.name)) continue;
-    const alloc = new NameAllocator([...comp.bindings.keys(), ...moduleLocal, ...mod.components.map((c) => c.name), 'toPx', 'toStyle', 'nextId']);
+    const alloc = new NameAllocator([...comp.bindings.keys(), ...moduleLocal, ...mod.components.map((c) => c.name), 'toPx', 'toStyle', 'nextId', 'lazyBox']);
     // an error about the component with no line of its own points at the component (see sparesUnusedComponents)
     const compDiag = (code: string, message: string, severity: Severity = 'warning', line?: number): void => diag(code, message, severity, line ?? (severity === 'error' ? comp.line : undefined));
     const cls = new AngularScope(comp, alloc, facts, true, api, compDiag, (name) => ctx.oracle?.typeOf(ctx.sourceFile, comp.name, name) ?? null);
@@ -5211,7 +5239,7 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
     const body = template.node(comp.template, '');
     declarePassedHandle(cls);
     const markup = template.letBlock() + body + valueTemplates() + pieceTemplates() + template.sharedSlotTemplates();
-    for (const h of ['__toPx', '__toStyle', '__nextId', '__elementBox', '__live', '__given']) if (cls.uses.has(h)) helpers.add(h);
+    for (const h of ['__toPx', '__toStyle', '__nextId', '__elementBox', '__live', '__given', '__lazyBox']) if (cls.uses.has(h)) helpers.add(h);
     // the style helpers the template calls are module functions: the class exposes them
     if (cls.uses.has('__toPx')) cls.exposed.add('toPx');
     if (cls.uses.has('__toStyle')) cls.exposed.add('toStyle');
@@ -5341,6 +5369,7 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
   if (helpers.has('__toPx')) helperCode.push("/** React's rule for style numbers: px, except zero. */\nfunction toPx(value: unknown): string | null {\n  return typeof value === 'number' ? (value === 0 ? '0' : `${value}px`) : value == null || value === false ? null : String(value);\n}");
   if (helpers.has('__toStyle')) helperCode.push("/** A React style object as Angular's [style] takes it: numbers get px. */\nfunction toStyle(style: Record<string, unknown> | null | undefined): Record<string, string> {\n  const out: Record<string, string> = {};\n  for (const [key, value] of Object.entries(style ?? {})) if (value != null && value !== false) out[key.startsWith('--') ? key : key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)] = typeof value === 'number' && value !== 0 && !key.startsWith('--') && !/^(opacity|zIndex|fontWeight|lineHeight|flex|flexGrow|flexShrink|order|scale|zoom)$/.test(key) ? `${value}px` : String(value);\n  return out;\n}");
   if (helpers.has('__nextId')) helperCode.push('let nextId = 0;');
+  if (helpers.has('__lazyBox')) helperCode.push("/** React's `useRef(first)` for a box handed on while the component is built: its first value is made at its first read, once the inputs are set, as React makes it at the first render. */\nfunction lazyBox<T>(first: () => T): { current: T } {\n  let made = false;\n  let value = undefined as T;\n  return {\n    get current(): T {\n      if (!made) {\n        value = first();\n        made = true;\n      }\n      return value;\n    },\n    set current(next: T) {\n      value = next;\n      made = true;\n    },\n  };\n}");
   if (helpers.has('__live')) helperCode.push('/** An options object whose values are read when asked for, so a hook sees the current inputs, as React passes them on each render. */\nfunction live<T extends object>(read: { [K in keyof T]: () => T[K] }): T {\n  return new Proxy({} as T, {\n    get: (_, key) => (key in read ? read[key as keyof T]() : undefined),\n    has: (_, key) => key in read,\n    ownKeys: () => Reflect.ownKeys(read),\n    getOwnPropertyDescriptor: (_, key) => (key in read ? { value: read[key as keyof T](), enumerable: true, configurable: true } : undefined),\n  });\n}');
   if (helpers.has('__given')) helperCode.push('/** The props a parent gave: an input it left unset is no key, as a prop React was not passed. */\nfunction given<T extends object>(props: T): { [K in keyof T]?: Exclude<T[K], undefined> } {\n  const out: { [K in keyof T]?: Exclude<T[K], undefined> } = {};\n  for (const key of Object.keys(props) as (keyof T)[]) {\n    const value = props[key];\n    if (value !== undefined) out[key] = value as Exclude<T[keyof T], undefined>;\n  }\n  return out;\n}');
   if (helpers.has('__elementBox')) helperCode.push('/** An element query as the `{ current }` object React code passes around (always the element as it is now). */\nfunction elementBox<T>(read: () => T | undefined): { readonly current: T | null } {\n  return {\n    get current() {\n      return read() ?? null;\n    },\n  };\n}');

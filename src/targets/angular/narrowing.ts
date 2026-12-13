@@ -21,22 +21,74 @@ export function snapshotCalls(node: t.Node, callables: ReadonlySet<string>): voi
   visit(node);
 }
 
+/**
+ * An effect's body (the function its `untracked(…)` runs). A value its own code tests (`if (!el) return`) is one
+ * snapshot there, the functions it makes included (`const measure = () => el.offsetWidth`): React's effect closes over
+ * the value of the render it ran after, which the test narrowed, and the effect runs again (its cleanup first) when it
+ * changes. Any other read in those functions stays a read at their own time (a latest-value ref read through
+ * `live.current` reads the argument as it is then).
+ */
+function effectBody(n: t.Node): t.Function | null {
+  return t.isCallExpression(n) && t.isIdentifier(n.callee, { name: 'untracked' }) && t.isFunction(n.arguments[0]) ? n.arguments[0] : null;
+}
+
 const callOf = (n: t.Node, callables: ReadonlySet<string>): string | null => (t.isCallExpression(n) && !n.arguments.length && t.isIdentifier(n.callee) && callables.has(n.callee.name) ? n.callee.name : null);
 
-function snapshotFunction(fn: t.Function, callables: ReadonlySet<string>): void {
-  // only the function's own reads: a nested function reads at its own time
-  const counts = new Map<string, number>();
-  const own = (n: t.Node, f: (x: t.Node) => void): void => {
-    f(n);
-    for (const { node: c } of childNodes(n)) {
-      if (t.isFunction(c)) snapshotFunction(c, callables);
-      else own(c, f);
+/** The values an effect body's own `if` tests read through a call, by name: `!x()`, `x() == null`, in `||` / `&&` chains. */
+function testedReads(fn: t.Function, callables: ReadonlySet<string>): Set<string> {
+  const out = new Set<string>();
+  const visit = (e: t.Node): void => {
+    const x = t.isParenthesizedExpression(e) ? e.expression : e;
+    if (t.isLogicalExpression(x)) {
+      visit(x.left);
+      visit(x.right);
+      return;
+    }
+    if (t.isUnaryExpression(x, { operator: '!' })) {
+      const name = callOf(x.argument, callables);
+      if (name) out.add(name);
+      return;
+    }
+    if (t.isBinaryExpression(x) && /^[!=]==?$/.test(x.operator)) {
+      const empty = (s: t.Node): boolean => t.isNullLiteral(s) || t.isIdentifier(s, { name: 'undefined' });
+      const name = empty(x.right) ? callOf(x.left, callables) : empty(x.left) ? callOf(x.right, callables) : null;
+      if (name) out.add(name);
     }
   };
-  own(fn.body, (n) => {
-    const name = callOf(n, callables);
-    if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
-  });
+  if (t.isBlockStatement(fn.body)) for (const s of fn.body.body) if (t.isIfStatement(s)) visit(s.test);
+  return out;
+}
+
+function snapshotFunction(fn: t.Function, callables: ReadonlySet<string>, effect = false): void {
+  // only the function's own reads: a nested function reads at its own time, but for the values an effect body tests
+  // (see effectBody), which the functions it makes read from its snapshot too
+  const tested = effect ? testedReads(fn, callables) : new Set<string>();
+  const counts = new Map<string, number>();
+  const nestedFns: t.Function[] = [];
+  const own = (n: t.Node, f: (x: t.Node, nested: boolean) => void, nested: boolean): void => {
+    f(n, nested);
+    for (const { node: c } of childNodes(n)) {
+      const body = nested ? null : effectBody(c);
+      if (body) {
+        snapshotFunction(body, callables, true);
+        own((c as t.CallExpression).callee, f, nested);
+      } else if (t.isFunction(c)) {
+        if (!tested.size) snapshotFunction(c, callables);
+        else {
+          if (!nested) nestedFns.push(c);
+          own(c, f, true);
+        }
+      } else own(c, f, nested);
+    }
+  };
+  own(
+    fn.body,
+    (n, nested) => {
+      const name = callOf(n, callables);
+      if (name && (!nested || tested.has(name))) counts.set(name, (counts.get(name) ?? 0) + 1);
+    },
+    false,
+  );
   const taken = new Set<string>();
   t.traverseFast(fn, (n) => {
     if (t.isIdentifier(n)) taken.add(n.name);
@@ -49,20 +101,26 @@ function snapshotFunction(fn: t.Function, callables: ReadonlySet<string>): void 
     taken.add(local);
     locals.set(name, local);
   }
-  if (!locals.size) return;
-  // nested functions keep their calls (they read at their own time)
-  const replace = (n: t.Node): t.Node => {
+  // nested functions keep their calls (they read at their own time), but of a value an effect body tests
+  const replace = (nested: boolean) => (n: t.Node): t.Node => {
     const name = callOf(n, callables);
-    if (name && locals.has(name)) return t.identifier(locals.get(name) as string);
-    if (t.isFunction(n)) return n;
-    replaceChildren(n, replace);
+    if (name && locals.has(name) && (!nested || tested.has(name))) return t.identifier(locals.get(name) as string);
+    if (t.isFunction(n)) {
+      if (tested.size) replaceChildren(n, replace(true));
+      return n;
+    }
+    replaceChildren(n, replace(nested));
     return n;
   };
-  const reads = [...locals].map(([name, local]) => t.variableDeclaration('const', [t.variableDeclarator(t.identifier(local), t.callExpression(t.identifier(name), []))]));
-  if (t.isBlockStatement(fn.body)) {
-    fn.body.body = fn.body.body.map((s) => replace(s) as t.Statement);
-    fn.body.body.unshift(...reads);
-  } else fn.body = t.blockStatement([...reads, t.returnStatement(replace(fn.body) as t.Expression)]);
+  if (locals.size) {
+    const reads = [...locals].map(([name, local]) => t.variableDeclaration('const', [t.variableDeclarator(t.identifier(local), t.callExpression(t.identifier(name), []))]));
+    if (t.isBlockStatement(fn.body)) {
+      fn.body.body = fn.body.body.map((s) => replace(false)(s) as t.Statement);
+      fn.body.body.unshift(...reads);
+    } else fn.body = t.blockStatement([...reads, t.returnStatement(replace(false)(fn.body) as t.Expression)]);
+  }
+  // the functions it makes snapshot their own other reads, as any function does
+  for (const nested of nestedFns) snapshotFunction(nested, callables);
 }
 
 /**

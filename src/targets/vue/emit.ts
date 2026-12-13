@@ -15,6 +15,7 @@ import { renderFunction, renderHelperValue } from './render-fn.js';
 import { writeMarkup, type HContext } from './render-fn/h.js';
 import { MARKUP_NODES_SOURCE, buildsModuleElements, planElementBuilders } from './module-builders.js';
 import { expandUse } from '../shared/inline.js';
+import { childrenPassedOn, forwardedRefRead } from '../shared/forwarded-values.js';
 import { addOriginalImport, moduleFacts, namesIn, ownTypeOnly, rewriteImportTypes, rewriteReexport, transformModuleBody, type ModuleFacts, type WebContext } from '../shared/module.js';
 import { bareExpression, holdsMotionValue } from '../shared/motion-hooks.js';
 import { inheritedAttrType, mapReactTypes, type TypeImport } from '../shared/react-types.js';
@@ -210,7 +211,8 @@ class VueScript {
         // element), and a `ref as RefObject<Element>` cast names React's types (read before the rewrite boxes it)
         const watched = item.source === 'motion' && item.hook === 'useInView' && t.isExpression(item.call.arguments[0]) ? bareExpression(item.call.arguments[0]) : null;
         const watchedRef = t.isIdentifier(watched) && this.ir.bindings.get(watched.name)?.refKind === 'dom' ? watched.name : null;
-        const call = this.r(item.call);
+        // (a hook of the conversion reads `.current` of an element ref held in its options object: it gets a live box)
+        const call = item.source === 'local' ? this.slotReads(rewrite(item.call, { ir: this.ir, mode: 'vue-script', propRenames: VUE_PROP_RENAMES, boxHeldRefs: true })) : this.r(item.call);
         if (item.source === 'local' && !item.live) this.checkHookArgs(item.call, item.hook);
         // Framer's useTransform reads its ranges and useSpring its options on every render; motion-v's read them once,
         // when the component is set up (`useTransform(x, [-distance, 0, distance], [size, big, size])` keeps the first size)
@@ -706,12 +708,14 @@ class VueScript {
     if (this.helpers.has('radixProps')) out.push(...parse(RADIX_PROPS_SOURCE));
     if (this.helpers.has('focusOnPress')) out.push(...parse(PRESS_FOCUS_SOURCE));
     if (this.helpers.has('slotText')) {
-      this.typeImports.push({ source: 'vue', name: 'Slot' });
+      // (Vue's Slot type under another name where the file declares a Slot of its own)
+      const slotType = this.alloc.has('Slot') ? 'VueSlot' : 'Slot';
+      this.typeImports.push({ source: 'vue', name: 'Slot', ...(slotType !== 'Slot' ? { local: slotType } : {}) });
       out.push(
         ...parse(
           [
             "/** The text of what a parent wrote inside the component (React's children as a string). */",
-            'function slotText(slot: Slot | undefined): string | undefined {',
+            `function slotText(slot: ${slotType} | undefined): string | undefined {`,
             '  const nodes = slot?.();',
             "  return nodes ? nodes.map((node) => (typeof node.children === 'string' ? node.children : '')).join('') : undefined;",
             '}',
@@ -2638,7 +2642,11 @@ function propsDeclaration(comp: ComponentIR, script: VueScript): { statements: t
     if (n.type === 'element') for (const a of n.attrs) if (a.kind === 'slotProp') a.children.forEach(findSlots);
   };
   findSlots(comp.template);
-  const add = (key: string, type: t.TSType | null, optional: boolean, doc: string | null): void => {
+  // Vue camelizes every prop's name (`aria-label` is the prop `ariaLabel`, which a caller still writes `aria-label`): a
+  // destructured prop of such a name is declared and read by its camel-case name, or it reads undefined
+  const vueKey = (key: string): string => (comp.propsStyle === 'destructured' && /^[a-z][\w]*(-[a-z0-9]\w*)+$/.test(key) ? key.replace(/-([a-z0-9])/g, (_, c: string) => c.toUpperCase()) : key);
+  const add = (name: string, type: t.TSType | null, optional: boolean, doc: string | null): void => {
+    const key = vueKey(name);
     const sig = t.tsPropertySignature(/^[A-Za-z_$][\w$]*$/.test(key) ? t.identifier(key) : t.stringLiteral(key), t.tsTypeAnnotation(type ?? t.tsUnknownKeyword()));
     sig.optional = optional || (slotProps.has(key) && !!type && t.isTSUnionType(type) && type.types.some((x) => t.isTSUndefinedKeyword(x)));
     if (doc) t.addComment(sig, 'leading', doc.slice(2, -2), false);
@@ -2719,7 +2727,7 @@ function propsDeclaration(comp: ComponentIR, script: VueScript): { statements: t
     const props: (t.ObjectProperty | t.RestElement)[] = [];
     for (const p of comp.props) {
       if (p.key === 'children' || p.key === 'ref' || p.key === 'key' || renderSignature(p.type ?? comp.declared.get(p.key)?.type)) continue;
-      const key = p.key === 'className' ? 'class' : p.key;
+      const key = p.key === 'className' ? 'class' : vueKey(p.key);
       const keyNode = /^[A-Za-z_$][\w$]*$/.test(key) ? t.identifier(key) : t.stringLiteral(key);
       const fallback = p.defaultValue ? t.cloneNode(p.defaultValue, true) : booleans.has(key) ? t.identifier('undefined') : null;
       const value = fallback ? t.assignmentPattern(t.identifier(p.local), fallback) : t.identifier(p.local);
@@ -2754,7 +2762,7 @@ function propsDeclaration(comp: ComponentIR, script: VueScript): { statements: t
       const kept = t.callExpression(t.memberExpression(entries, t.identifier('filter')), [
         t.arrowFunctionExpression([t.arrayPattern([null, t.identifier('value')])], t.binaryExpression('!==', t.identifier('value'), t.identifier('undefined'))),
       ]);
-      const omitted = [...named];
+      const omitted = [...named].map(vueKey);
       const restType = omitted.length
         ? t.tsTypeReference(t.identifier('Omit'), t.tsTypeParameterInstantiation([t.tsTypeReference(t.identifier(propsName)), t.tsUnionType(omitted.map((k) => t.tsLiteralType(t.stringLiteral(k))))]))
         : t.tsTypeReference(t.identifier(propsName));
@@ -2783,9 +2791,15 @@ function propsDeclaration(comp: ComponentIR, script: VueScript): { statements: t
   }
   for (const p of comp.props) {
     if (p.kind !== 'children') continue;
-    // a test of whether children were given reads the default slot (VueScript.slotReads); any other read sees nothing
-    if (childrenReadAsValue(comp, p.local)) script.warn('children-in-script', `"${p.local}" is read in script code; in Vue the children are a slot, so that code sees nothing.`);
+    // a test of whether children were given reads the default slot (VueScript.slotReads); any other read sees nothing,
+    // and a function handed them (`labelFrom(children)`) computes from nothing what React computed from the text
+    const passed = childrenPassedOn(comp, p.local);
+    if (passed) script.warn('children-in-script', `${comp.name} hands its children to a function in script code (${p.local} as an argument); in Vue the children are a slot, so the function gets nothing of what React passes (the text or element given): not converted. Take the text as a prop instead of children.`, 'error', passed.loc?.start.line);
+    else if (childrenReadAsValue(comp, p.local)) script.warn('children-in-script', `"${p.local}" is read in script code; in Vue the children are a slot, so that code sees nothing.`);
   }
+  // the forwarded ref read as a value in script code: there is none to read in Vue
+  const forwardedRead = forwardedRefRead(comp);
+  if (forwardedRead) script.warn('forward-ref', `${comp.name} reads its forwarded ref (${comp.forwardRef}) as a value in script code; a Vue parent's template ref reaches this component's exposed handle, and no ref object or callback is passed in to write: not converted.`, 'error', forwardedRead.loc?.start.line);
   // a markup prop the template renders as a slot (kind 'node': markup arrives as the slot, text as the prop), read in
   // script code (`header !== undefined ? 28 : 0`): given markup, that code sees undefined where React saw the element
   for (const p of comp.props) {
@@ -3259,7 +3273,7 @@ export function emitVue(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext): E
       const rest: ComponentIR = { ...comp, items: comp.items.filter((i) => !(i.kind === 'function' && template.dropped.has(i.name))) };
       for (const p of comp.props) {
         if (p.kind !== 'children' || childrenReadAsValue(rest, p.local)) continue;
-        for (const d of propsProblems) if (d.code === 'children-in-script' && d.message.startsWith(`"${p.local}" `)) withdraw(ctx.diagnostics, d);
+        for (const d of propsProblems) if (d.code === 'children-in-script' && (d.message.startsWith(`"${p.local}" `) || d.message.includes(`(${p.local} as an argument)`))) withdraw(ctx.diagnostics, d);
       }
     }
     // render props are scoped slots: their props keep the types React gave the function's parameters
@@ -3317,10 +3331,12 @@ export function emitVue(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext): E
     body = prunedBody;
     // a name the component declares itself shadows the module's: never import it into the component
     const used = namesIn(body);
-    for (const name of comp.bindings.keys()) if (!comp.moduleNames.has(name) && name !== forwardName) used.delete(name);
     namesIn(moduleScript, used);
     // names only the markup reads (components, motion) appear in no script statement
     for (const name of templateNames) used.add(name);
+    // (the markup reads the component's own names too: a prop or a local of a module function's name, `text`, is the
+    // component's, in its script and in its markup)
+    for (const name of [...comp.bindings.keys(), ...(comp.props ?? []).map((p) => p.local)]) if (!comp.moduleNames.has(name) && name !== forwardName) used.delete(name);
     // one import set for the whole SFC: Vue merges both script blocks into one module, so nothing may be imported twice
     const imports = importsFor(outPath, used, comp.name, isMain);
     for (const d of script.imports.declarations()) addDeclaration(imports, d);

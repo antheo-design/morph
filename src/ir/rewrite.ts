@@ -21,6 +21,11 @@ export interface RewriteOptions {
    * template drops type annotations): given the function as script code reads state, returns what to write instead.
    */
   setterValue?: (setter: string, fn: t.ArrowFunctionExpression) => t.Expression;
+  /**
+   * Vue: an element ref held in an object literal is handed on as a live `{ current }` box (the arguments of a call of
+   * the conversion's own hook, whose code reads `.current`), not as the Ref (which a library such as motion-v takes).
+   */
+  boxHeldRefs?: boolean;
 }
 
 type Visitor = (node: t.Node, parent: t.Node | null) => t.Node | null;
@@ -177,10 +182,13 @@ export function rewrite<T extends t.Node>(node: T, options: RewriteOptions): T {
       if (!b) return null;
       if (b.kind === 'ref' || (b.kind === 'hook' && b.refKind === 'dom')) {
         if (isCurrentMember(parent, n)) return null;
-        // an element ref handed to a function (`useStageView(wrapRef)`): in Vue it is a Ref read through .value, and the
-        // callee reads .current, so it gets a live { current } box over the Ref. Svelte already passes a box.
+        // an element ref handed to a function (`useStageView(wrapRef)`), or held in an object given to a hook of the
+        // conversion (`useMenuEffect({ panelRef })`, see boxHeldRefs): in Vue it is a Ref read through .value, and the
+        // code given it reads .current, so it gets a live { current } box over the Ref. Svelte already passes a box.
         const elementRef = b.refKind === 'dom' && !(b.kind === 'ref' && b.escapes && mode !== 'vue-script');
-        if (mode === 'vue-script' && elementRef && parent && (t.isCallExpression(parent) || t.isOptionalCallExpression(parent)) && parent.arguments.includes(n)) {
+        const held = !!options.boxHeldRefs && !!parent && t.isObjectProperty(parent) && parent.value === n && !(parent.key === n && !parent.computed && !parent.shorthand);
+        if (mode === 'vue-script' && elementRef && parent && (((t.isCallExpression(parent) || t.isOptionalCallExpression(parent)) && parent.arguments.includes(n)) || held)) {
+          if (t.isObjectProperty(parent)) parent.shorthand = false;
           const value = t.memberExpression(t.identifier(n.name), t.identifier('value'));
           return t.objectExpression([
             t.objectMethod('get', t.identifier('current'), [], t.blockStatement([t.returnStatement(value)])),

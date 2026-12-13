@@ -15,6 +15,7 @@ import type {
   HandleMember,
   HookIR,
   HookMarkup,
+  HookMarkupImport,
   HookSignature,
   MarkupArg,
   MarkupValue,
@@ -24,6 +25,7 @@ import type {
   ScriptItem,
   TNode,
 } from './model.js';
+import { HOOK_VALUE_MARKUP } from './model.js';
 import { domAttributeName, domEventName } from './dom.js';
 import { cloneWithRefs, renameFree, transform } from './rewrite.js';
 import { resolveMarkupReads, type MarkupRead } from './fragments.js';
@@ -513,6 +515,8 @@ interface TemplateCtx {
   react: ReactImports;
   /** markup a hook the component calls returned as one of its values (HookMarkup), written where it is rendered */
   hookMarkup?: (hook: string, member: string) => HookMarkup | null;
+  /** imports a name an exported hook's markup reads into the component's file (see markupImportOf) */
+  importInto?: (i: HookMarkupImport) => void;
 }
 
 /**
@@ -520,13 +524,49 @@ interface TemplateCtx {
  * moveMarkupMembers): the markup itself, each value it read from the hook read from `ctl` under its key.
  */
 function movedMarkup(expr: t.Expression, ctx: TemplateCtx): t.Expression | null {
-  if (!ctx.hookMarkup || !t.isMemberExpression(expr) || expr.computed || !t.isIdentifier(expr.object) || !t.isIdentifier(expr.property)) return null;
+  if (!ctx.hookMarkup) return null;
+  // `{defs}`: a local destructured from the hook's result (`const { defs } = useGlass()`), or a name holding its whole
+  // value when that was markup (`const defs = useGlassDefs()`)
+  if (t.isIdentifier(expr)) {
+    const name = ctx.ir.refs.get(expr);
+    const binding = name ? ctx.ir.bindings.get(name) : undefined;
+    if (!name || binding?.kind !== 'hook' || !binding.fromHook || !binding.hookMarkup) return null;
+    const moved = ctx.hookMarkup(binding.fromHook, binding.hookMarkup.member);
+    if (!moved) return null;
+    const locals = binding.hookMarkup.locals;
+    return writeMovedMarkup(moved, ctx, (key) => {
+      if (locals) {
+        const local = locals.get(key);
+        if (!local) return null;
+        const id = t.identifier(local);
+        ctx.ir.refs.set(id, local);
+        return id;
+      }
+      const object = t.identifier(name);
+      ctx.ir.refs.set(object, name);
+      return t.memberExpression(object, t.identifier(key));
+    });
+  }
+  if (!t.isMemberExpression(expr) || expr.computed || !t.isIdentifier(expr.object) || !t.isIdentifier(expr.property)) return null;
   const holder = ctx.ir.refs.get(expr.object);
   const objectName = expr.object.name;
   const binding = holder ? ctx.ir.bindings.get(holder) : undefined;
   if (!holder || binding?.kind !== 'hook' || !binding.fromHook) return null;
   const moved = ctx.hookMarkup(binding.fromHook, expr.property.name);
-  if (!moved) return null;
+  if (!moved || moved.member === HOOK_VALUE_MARKUP) return null;
+  return writeMovedMarkup(moved, ctx, (key) => {
+    const object = t.identifier(objectName);
+    ctx.ir.refs.set(object, holder);
+    return t.memberExpression(object, t.identifier(key));
+  });
+}
+
+/** The markup a hook returned (HookMarkup), copied where a component renders it, each value it read from the hook read through `read(key)`. */
+function writeMovedMarkup(moved: HookMarkup, ctx: TemplateCtx, read: (key: string) => t.Expression | null): t.Expression | null {
+  // the names of the hook's module it reads are the component's own reads now (Vue's component files import them);
+  // an exported hook's, of another file, are imported into this one
+  for (const n of moved.moduleReads ?? []) ctx.ir.moduleNames.add(n);
+  for (const i of moved.imports ?? []) ctx.importInto?.(i);
   const copy = t.cloneNode(moved.expr, true);
   const inside = new Set<string>();
   t.traverseFast(copy, (n) => {
@@ -538,9 +578,7 @@ function movedMarkup(expr: t.Expression, ctx: TemplateCtx): t.Expression | null 
     if (parent && t.isObjectProperty(parent) && parent.key === n && !parent.computed) return null;
     const key = moved.reads.get(n.name);
     if (!key) return null;
-    const object = t.identifier(objectName);
-    ctx.ir.refs.set(object, holder);
-    return t.memberExpression(object, t.identifier(key));
+    return read(key);
   });
   return t.isExpression(out) ? out : null;
 }
@@ -830,7 +868,7 @@ function renderPropCall(prop: PropDecl, args: t.Expression[], ctx: TemplateCtx):
     const source = named ?? written;
     if (!source || ctx.depth >= 8) return arg;
     ctx.depth++;
-    const nodes = lowerChild(named ? copyOfLocal(named) : t.cloneNode(source, true), ctx);
+    const nodes = lowerChild(named ? copyOfLocal(named) : cloneWithRefs(source, ctx.ir), ctx);
     ctx.depth--;
     const name = free(t.isIdentifier(x) ? x.name : 'markup');
     markup.push({ index, name });
@@ -1804,7 +1842,106 @@ function jsxName(name: t.JSXIdentifier | t.JSXMemberExpression | t.JSXNamespaced
   return `${jsxName(name.object)}.${name.property.name}`;
 }
 
+/**
+ * A component of the file whose whole markup is one call of a function it is given, with its other props or its
+ * children (`function AsPart({ part, children }) { return <>{part(children)}</>; }`): it hands its children, as they
+ * are, to that function. ModuleJsx.applies holds its props by role; null for any other component.
+ */
+function appliesRenderProp(fn: t.Function): { fn: string; args: string[] } | null {
+  if (fn.params.length !== 1) return null;
+  const param = fn.params[0];
+  const pattern = t.isObjectPattern(param) ? param : null;
+  if (!pattern) return null;
+  const keyOf = new Map<string, string>();
+  for (const p of pattern.properties) {
+    if (!t.isObjectProperty(p) || p.computed || !t.isIdentifier(p.key) || !t.isIdentifier(p.value)) return null;
+    keyOf.set(p.value.name, p.key.name);
+  }
+  let body: t.Node | null | undefined = fn.body;
+  if (t.isBlockStatement(body)) body = body.body.length === 1 && t.isReturnStatement(body.body[0]) ? body.body[0].argument : null;
+  let call: t.Node | null | undefined = body ? unwrap(body as t.Expression) : null;
+  if (t.isJSXFragment(call)) {
+    const kids = call.children.filter((c) => !(t.isJSXText(c) && !c.value.trim()));
+    const only = kids.length === 1 ? kids[0] : undefined;
+    call = t.isJSXExpressionContainer(only) && t.isExpression(only.expression) ? unwrap(only.expression) : null;
+  }
+  if (!t.isCallExpression(call) || !t.isIdentifier(call.callee)) return null;
+  const fnKey = keyOf.get(call.callee.name);
+  if (!fnKey) return null;
+  const args: string[] = [];
+  for (const a of call.arguments) {
+    const key = t.isIdentifier(a) ? keyOf.get(a.name) : undefined;
+    if (!key || key === fnKey) return null;
+    args.push(key);
+  }
+  return { fn: fnKey, args };
+}
+
+/**
+ * `<AsPart part={asPart}>{panel}</AsPart>`, AsPart being a component that only calls the function it is given with its
+ * children (appliesRenderProp): that call, written where the element is (`asPart(<div …/>)`), so the markup goes to the
+ * function as React hands it: a render prop of this component called with an element it built (renderPropCall), or a
+ * function written here, its parameters taking the arguments. Null for any other element, or one passing props a call
+ * cannot carry (a spread, a key, a ref).
+ */
+function appliedRenderProp(node: t.JSXElement, ctx: TemplateCtx): t.Expression | null {
+  const name = node.openingElement.name;
+  const spec = t.isJSXIdentifier(name) && !ctx.ir.bindings.has(name.name) && !ctx.jsxLocals.has(name.name) && !ctx.rows.some((r) => r.has(name.name)) ? ctx.moduleJsx?.applies?.get(name.name) : undefined;
+  if (!spec) return null;
+  const given = new Map<string, t.Expression>();
+  for (const a of node.openingElement.attributes) {
+    if (!t.isJSXAttribute(a) || !t.isJSXIdentifier(a.name) || a.name.name === 'key' || a.name.name === 'ref') return null;
+    const v = a.value;
+    if (!v) given.set(a.name.name, t.booleanLiteral(true));
+    else if (t.isStringLiteral(v)) given.set(a.name.name, v);
+    else if (t.isJSXExpressionContainer(v) && t.isExpression(v.expression)) given.set(a.name.name, v.expression);
+    else return null;
+  }
+  const fn = given.get(spec.fn);
+  if (!fn) return null;
+  const kids = t.react.buildChildren(node);
+  if (kids.some((k) => t.isJSXSpreadChild(k))) return null;
+  const children = (kids.length === 1 ? kids[0] : kids.length ? t.jsxFragment(t.jsxOpeningFragment(), t.jsxClosingFragment(), node.children) : t.identifier('undefined')) as t.Expression;
+  const args = spec.args.map((key) => (key === 'children' ? (given.get('children') ?? children) : (given.get(key) ?? t.identifier('undefined'))));
+  const f = unwrap(fn);
+  if ((t.isArrowFunctionExpression(f) || t.isFunctionExpression(f)) && !f.async && !f.generator) {
+    const ret = t.isBlockStatement(f.body) ? (f.body.body.length === 1 && t.isReturnStatement(f.body.body[0]) ? f.body.body[0].argument : null) : f.body;
+    const params = f.params.map((p) => (t.isIdentifier(p) ? p.name : null));
+    if (ret && params.every((p): p is string => p !== null) && params.length <= args.length) {
+      // its parameters take the arguments (each further use a copy of the argument, as the element React renders twice)
+      let rebinds = false;
+      t.traverseFast(ret, (n) => {
+        if (t.isFunction(n)) for (const q of n.params) for (const nm of Object.keys(t.getBindingIdentifiers(q, false))) if (params.includes(nm)) rebinds = true;
+      });
+      if (!rebinds) {
+        const uses = new Map<string, number>();
+        const out = transform(cloneWithRefs(ret, ctx.ir), (n, parent) => {
+          if (!t.isIdentifier(n)) return null;
+          const i = params.indexOf(n.name);
+          if (i < 0) return null;
+          if (parent && (t.isMemberExpression(parent) || t.isOptionalMemberExpression(parent)) && parent.property === n && !parent.computed) return null;
+          if (parent && (t.isObjectProperty(parent) || t.isJSXAttribute(parent)) && (parent as { key?: t.Node; name?: t.Node }).key === n) return null;
+          const arg = args[i] ?? t.identifier('undefined');
+          const count = uses.get(n.name) ?? 0;
+          uses.set(n.name, count + 1);
+          return count === 0 ? arg : cloneWithRefs(arg, ctx.ir);
+        });
+        if (t.isExpression(out)) return out;
+      }
+    }
+  }
+  return t.callExpression(fn, args);
+}
+
 function lowerJSX(node: t.JSXElement | t.JSXFragment, ctx: TemplateCtx): TNode {
+  // `<AsPart part={asPart}>{panel}</AsPart>` where AsPart only calls `part(children)`: that call, written here
+  const applied = t.isJSXElement(node) ? appliedRenderProp(node, ctx) : null;
+  if (applied && ctx.depth < 8) {
+    ctx.depth++;
+    const nodes = lowerChild(applied, ctx);
+    ctx.depth--;
+    return nodes.length === 1 && nodes[0] ? nodes[0] : { type: 'fragment', children: nodes };
+  }
   const children: TNode[] = [];
   // `<Menu>{(close) => <Item onClick={close} />}</Menu>`: children as a render function, a scoped default slot
   const renderChildren: AttrNode[] = [];
@@ -3667,25 +3804,75 @@ function lowerCustomHook(hook: string, call: t.CallExpression, id: t.LVal | null
   if (!id) return;
   if (t.isIdentifier(id)) {
     const value = signature.returnShape.kind === 'value' ? members[0] : undefined;
-    declare(ir, { name: id.name, kind: 'hook', reactive: value?.reactive ?? false, fromHook: hook, ...(value?.isRef ? { refKind: 'dom' as const } : {}) });
+    // the hook's whole value was markup: the name holds the values it reads, and renders the markup (movedMarkup)
+    const whole = signature.markup?.some((m) => m.member === HOOK_VALUE_MARKUP);
+    const functions = signature.returnShape.kind === 'object' ? members.filter((m) => m.fn).map((m) => m.name) : [];
+    declare(ir, { name: id.name, kind: 'hook', reactive: value?.reactive ?? false, fromHook: hook, ...(value?.isRef ? { refKind: 'dom' as const } : {}), ...(whole ? { hookMarkup: { member: HOOK_VALUE_MARKUP } } : {}), ...(value?.fn ? { hookFunction: true } : {}), ...(functions.length ? { hookFunctions: functions } : {}) });
     return;
   }
   const entries: [string, string][] = [];
+  const markupLocals = new Map<string, { member: string; locals: Map<string, string> }>();
   if (t.isObjectPattern(id)) {
     for (const prop of id.properties) {
       if (t.isObjectProperty(prop) && t.isIdentifier(prop.key) && t.isIdentifier(prop.value)) entries.push([prop.key.name, prop.value.name]);
       else if (t.isObjectProperty(prop) && t.isIdentifier(prop.key) && t.isAssignmentPattern(prop.value) && t.isIdentifier(prop.value.left)) entries.push([prop.key.name, prop.value.left.name]);
       else diag('hook-pattern', 'error', `An unusual destructuring of ${hook}()'s result.`, prop);
     }
+    takeMovedMarkupKeys(id, signature, ir, entries, markupLocals);
   } else if (t.isArrayPattern(id)) {
     id.elements.forEach((el, i) => {
       if (t.isIdentifier(el)) entries.push([members[i]?.name ?? String(i), el.name]);
     });
   }
   for (const [key, local] of entries) {
+    const markup = markupLocals.get(local);
     const member = members.find((m) => m.name === key);
-    if (!member) diag('hook-member', 'warning', `${hook}() does not visibly return "${key}"; it is treated as a plain value.`, stmt);
-    declare(ir, { name: local, kind: 'hook', reactive: member?.reactive ?? false, fromHook: hook, ...(member?.isRef ? { refKind: 'dom' as const } : {}) });
+    if (!member && !markup) diag('hook-member', 'warning', `${hook}() does not visibly return "${key}"; it is treated as a plain value.`, stmt);
+    declare(ir, { name: local, kind: 'hook', reactive: member?.reactive ?? false, fromHook: hook, ...(member?.isRef ? { refKind: 'dom' as const } : {}), ...(markup ? { hookMarkup: markup } : {}), ...(member?.fn ? { hookFunction: true } : {}) });
+  }
+}
+
+/**
+ * `const { surface, defs } = useGlass()` where the hook returned `defs` as markup, moved to where it renders (see
+ * moveMarkupMembers): the hook no longer returns `defs`, so the pattern stops taking it, and takes instead each key the
+ * markup reads (`defsMap: defsMap`, or the local it already has for that key), so that `{defs}` renders the markup
+ * reading those locals (movedMarkup). Each added key joins `entries`; `markupLocals` gets, for each markup local, the
+ * member it was and the local of each key.
+ */
+function takeMovedMarkupKeys(
+  id: t.ObjectPattern,
+  signature: HookSignature,
+  ir: FunctionIR,
+  entries: [string, string][],
+  markupLocals: Map<string, { member: string; locals: Map<string, string> }>,
+): void {
+  const markup = signature.markup ?? [];
+  if (!markup.length || id.properties.some((p) => t.isRestElement(p))) return;
+  const taken = new Set([...ir.bindings.keys(), ...ir.moduleNames, ...entries.map(([, l]) => l)]);
+  for (const prop of [...id.properties]) {
+    if (!t.isObjectProperty(prop) || prop.computed || !t.isIdentifier(prop.key) || !t.isIdentifier(prop.value)) continue;
+    const moved = markup.find((m) => m.member === (prop.key as t.Identifier).name);
+    if (!moved) continue;
+    const local = prop.value.name;
+    const locals = new Map<string, string>();
+    for (const key of new Set(moved.reads.values())) {
+      const already = entries.find(([k]) => k === key);
+      if (already) {
+        locals.set(key, already[1]);
+        continue;
+      }
+      const suffix = key.startsWith(moved.member) && key.length > moved.member.length ? key.slice(moved.member.length) : `${key.charAt(0).toUpperCase()}${key.slice(1)}`;
+      let name = `${local}${suffix}`;
+      for (let i = 2; taken.has(name); i++) name = `${local}${suffix}${i}`;
+      taken.add(name);
+      const value = t.identifier(name);
+      ir.refs.set(value, name);
+      id.properties.push(t.objectProperty(t.identifier(key), value, false, key === name));
+      entries.push([key, name]);
+      locals.set(key, name);
+    }
+    id.properties = id.properties.filter((p) => p !== prop);
+    markupLocals.set(local, { member: moved.member, locals });
   }
 }
 
@@ -4165,7 +4352,11 @@ function lowerComponent(
       if (t.isImportSpecifier(s) && t.isIdentifier(s.imported) && /^(LayoutGroup|MotionConfig|LazyMotion)$/.test(s.imported.name)) wrapperNames.add(s.local.name);
     }
   }
-  const tctx: TemplateCtx = { ir, moduleJsx: module.moduleJsx, motionNames, presenceNames, wrapperNames, jsxLocals: new Map(), jsxValues: new Set(), markupLists: new Map(), fragments: new Map(), fragmentStack: [], rows: [], renderFns: new Map(module.moduleJsx.renderFns), propsObject: ir.propsObject, diag, depth: 0, react: reactImports(module.imports), markupValues: [], hookMarkup: (hook, member) => ctx.importedHook(hook)?.markup?.find((m) => m.member === member) ?? null };
+  const tctx: TemplateCtx = { ir, moduleJsx: module.moduleJsx, motionNames, presenceNames, wrapperNames, jsxLocals: new Map(), jsxValues: new Set(), markupLists: new Map(), fragments: new Map(), fragmentStack: [], rows: [], renderFns: new Map(module.moduleJsx.renderFns), propsObject: ir.propsObject, diag, depth: 0, react: reactImports(module.imports), markupValues: [], hookMarkup: (hook, member) => ctx.importedHook(hook)?.markup?.find((m) => m.member === member) ?? null, importInto: (i) => {
+    const taken = module.imports.some((d) => d.specifiers.some((s) => s.local.name === i.local)) || module.moduleBody.some((s) => Object.keys(t.getOuterBindingIdentifiers(t.isExportNamedDeclaration(s) && s.declaration ? s.declaration : s)).includes(i.local));
+    const decl = taken ? null : markupImportDeclaration(i, ctx.file);
+    if (decl) module.imports.push(decl);
+  } };
   // `const { a = 1 } = props` right in the body: when props is used for nothing else, those become the props
   const propsUses = ir.propsObject ? (collected.uses.get(ir.propsObject) ?? []) : [];
   const mergeProps = (pattern: t.ObjectPattern): boolean => {
@@ -4307,7 +4498,24 @@ function reportMovedMarkupReads(ir: ComponentIR, tctx: TemplateCtx): void {
   visit(ir.template);
   for (const f of ir.fragments) visit(f.template);
   const seen = new Set<string>();
+  // the names that hold a hook's moved markup themselves (`const { defs } = …`, `const defs = useGlassDefs()`): every
+  // place that renders one was given the markup, so any read left is a read of a value it no longer has. A name holding
+  // the hook's whole value reads the markup's values as its members (`defs.size`), which are values.
+  const declared = new Set<t.Node>(ir.items.flatMap((i) => (i.kind === 'hook' && i.id ? [i.id] : [])));
   for (const root of roots) {
+    t.traverse(root, (n, ancestors) => {
+      if (!t.isIdentifier(n) || declared.has(n)) return;
+      const name = ir.refs.get(n);
+      const binding = name ? ir.bindings.get(name) : undefined;
+      if (!binding?.fromHook || !binding.hookMarkup) return;
+      const moved = tctx.hookMarkup?.(binding.fromHook, binding.hookMarkup.member);
+      if (!moved) return;
+      const parent = ancestors[ancestors.length - 1]?.node;
+      if (!binding.hookMarkup.locals && (t.isMemberExpression(parent) || t.isOptionalMemberExpression(parent)) && parent.object === n && !parent.computed && t.isIdentifier(parent.property) && [...moved.reads.values()].includes(parent.property.name)) return;
+      if (seen.has(n.name)) return;
+      seen.add(n.name);
+      tctx.diag('hook-markup', 'error', `${n.name} is markup ${binding.fromHook} returns; it is written where the component renders it ({${n.name}}), and here it is read as a value, which has no markup to hold: not converted.`, n);
+    });
     t.traverseFast(root, (n) => {
       if (!t.isMemberExpression(n) || n.computed || !t.isIdentifier(n.object) || !t.isIdentifier(n.property)) return;
       const holder = ir.refs.get(n.object);
@@ -4582,8 +4790,9 @@ function lowerHook(fnPath: NodePath<t.Function>, name: string, exported: boolean
   }
   computeReactivity(ir);
   ir.returns = returns;
-  const memberOf = (e: t.Node | null | undefined, key: string): { name: string; reactive: boolean; isRef: boolean } => {
-    if (e && !t.isIdentifier(e) && !t.isFunction(e)) {
+  const memberOf = (e: t.Node | null | undefined, key: string): { name: string; reactive: boolean; isRef: boolean; fn?: true } => {
+    if (e && t.isFunction(e)) return { name: key, reactive: false, isRef: false, fn: true };
+    if (e && !t.isIdentifier(e)) {
       let reactive = false;
       t.traverseFast(e, (n) => {
         const bn = t.isIdentifier(n) ? ir.refs.get(n) : undefined;
@@ -4595,17 +4804,24 @@ function lowerHook(fnPath: NodePath<t.Function>, name: string, exported: boolean
     const id = e && t.isIdentifier(e) ? e : null;
     const bname = id ? (ir.refs.get(id) ?? null) : null;
     const b = bname ? ir.bindings.get(bname) : undefined;
-    const reactive = !!b && (b.kind === 'state' || b.kind === 'reducer' || (b.kind === 'derived' && b.reactive) || (b.kind === 'hook' && b.reactive));
-    return { name: key, reactive, isRef: !!b && b.kind === 'ref' && b.refKind === 'dom' };
+    const reactive = !!b && (b.kind === 'state' || b.kind === 'reducer' || (b.kind === 'derived' && b.reactive) || (b.kind === 'hook' && b.reactive) || (b.kind === 'param' && b.reactive));
+    return { name: key, reactive, isRef: !!b && b.kind === 'ref' && b.refKind === 'dom', ...(b?.kind === 'function' || b?.kind === 'setter' ? { fn: true as const } : {}) };
   };
-  const ret = returns ? unwrap(returns) : null;
-  if (t.isObjectExpression(ret)) moveMarkupMembers(ir, ret, diag);
+  let ret = returns ? unwrap(returns) : null;
+  if (t.isObjectExpression(ret)) moveMarkupMembers(ir, ret, diag, module);
+  else if (ret) {
+    const holder = wholeValueMarkup(ir, ret, diag, module);
+    if (holder) {
+      ret = holder;
+      ir.returns = holder;
+    }
+  }
   if (t.isObjectExpression(ret)) {
     ir.returnShape = {
       kind: 'object',
       members: ret.properties.flatMap((p) => {
         if (t.isObjectProperty(p) && t.isIdentifier(p.key) && !p.computed) return [memberOf(p.value, p.key.name)];
-        if (t.isObjectMethod(p) && t.isIdentifier(p.key)) return [{ name: p.key.name, reactive: false, isRef: false }];
+        if (t.isObjectMethod(p) && t.isIdentifier(p.key)) return [{ name: p.key.name, reactive: false, isRef: false, fn: true as const }];
         diag('hook-return', 'error', `${name} returns an object with a spread or computed key.`, p);
         return [];
       }),
@@ -4618,28 +4834,140 @@ function lowerHook(fnPath: NodePath<t.Function>, name: string, exported: boolean
   return ir;
 }
 
+/** `a/b/../c` with `/` for every separator: a path as markup imports compare and write them (no node:path in the browser build). */
+function normalPath(p: string): string {
+  const out: string[] = [];
+  for (const part of p.replace(/\\/g, '/').split('/')) {
+    if (part === '..' && out.length && out[out.length - 1] !== '..' && out[out.length - 1] !== '') out.pop();
+    else if (part !== '.') out.push(part);
+  }
+  return out.join('/');
+}
+
+const dirOf = (file: string): string => normalPath(file).replace(/\/[^/]*$/, '');
+const withoutExtension = (file: string): string => normalPath(file).replace(/\.(tsx|ts|jsx|js|mjs)$/, '');
+
+/**
+ * How a file that renders an exported hook's markup reaches `name`, a name of the hook's module it reads: from the
+ * package or file the hook's module imports it from (a relative source made absolute), or from the hook's file itself
+ * when it declares it (a constant, a function). 'react' for React's Fragment, which every file's markup has; null when
+ * it cannot be reached so (a type, a component or hook of the file, an import of anything else of React).
+ */
+function markupImportOf(module: ModuleIR, name: string, tag: boolean): HookMarkupImport | 'react' | null {
+  for (const decl of module.imports) {
+    if (decl.importKind === 'type') continue;
+    for (const s of decl.specifiers) {
+      if (s.local.name !== name || (t.isImportSpecifier(s) && s.importKind === 'type')) continue;
+      const imported = t.isImportDefaultSpecifier(s) ? 'default' : t.isImportNamespaceSpecifier(s) ? '*' : t.isIdentifier(s.imported) ? s.imported.name : s.imported.value;
+      const source = decl.source.value;
+      if (source === 'react') return tag && imported === 'Fragment' ? 'react' : null;
+      return { local: name, imported, source: source.startsWith('.') ? withoutExtension(`${dirOf(module.file)}/${source}`) : source };
+    }
+  }
+  for (const s of module.moduleBody) {
+    const decl = t.isExportNamedDeclaration(s) ? s.declaration : s;
+    if (!decl || !(t.isVariableDeclaration(decl) || t.isFunctionDeclaration(decl) || t.isClassDeclaration(decl))) continue;
+    if (Object.keys(t.getOuterBindingIdentifiers(decl)).includes(name)) return { local: name, imported: name, source: module.file };
+  }
+  return null;
+}
+
+/** Makes the module statement that declares `name` exported (a file that renders the hook's markup imports it). */
+function exportDeclaration(module: ModuleIR, name: string): void {
+  if (module.exportedNames.has(name)) return;
+  module.moduleBody = module.moduleBody.map((s) => {
+    if (t.isExportNamedDeclaration(s) || !(t.isVariableDeclaration(s) || t.isFunctionDeclaration(s) || t.isClassDeclaration(s))) return s;
+    return Object.keys(t.getOuterBindingIdentifiers(s)).includes(name) ? t.exportNamedDeclaration(s) : s;
+  });
+  module.exportedNames.add(name);
+}
+
+/**
+ * The import a file that renders an exported hook's markup writes for one name the markup reads (see markupImportOf):
+ * its source relative to that file, or the package. Null when it is the file itself.
+ */
+function markupImportDeclaration(i: HookMarkupImport, file: string): t.ImportDeclaration | null {
+  let source = i.source;
+  if (/^([a-zA-Z]:)?\//.test(normalPath(source))) {
+    if (withoutExtension(source) === withoutExtension(file)) return null;
+    const from = dirOf(file).split('/');
+    const to = withoutExtension(source).split('/');
+    let k = 0;
+    while (k < from.length && k < to.length && from[k]?.toLowerCase() === to[k]?.toLowerCase()) k++;
+    const rel = [...from.slice(k).map(() => '..'), ...to.slice(k)].join('/');
+    source = rel.startsWith('.') ? rel : `./${rel}`;
+  }
+  const local = t.identifier(i.local);
+  const spec = i.imported === 'default' ? t.importDefaultSpecifier(local) : i.imported === '*' ? t.importNamespaceSpecifier(local) : t.importSpecifier(local, t.identifier(i.imported));
+  return t.importDeclaration([spec], t.stringLiteral(source));
+}
+
+/** The key a hook's whole value is held under while its markup moves (wholeValueMarkup); never written out. */
+const HOOK_VALUE_MARKUP_KEY = '__morphHookValue';
+
+/**
+ * A hook that returns markup as its whole value (`return live ? <svg>…</svg> : null`): moved as moveMarkupMembers moves
+ * a member, the hook then returning an object of the values the markup reads (`{ size, id }`), and a component that
+ * renders the hook's value (`{defs}`) rendering the markup, reading them from it. Null when it does not move.
+ */
+function wholeValueMarkup(ir: HookIR, ret: t.Expression, diag: TemplateCtx['diag'], module?: ModuleIR): t.ObjectExpression | null {
+  if (!containsJSX(ret) || t.isObjectExpression(ret) || t.isArrayExpression(ret) || t.isFunction(ret)) return null;
+  const holder = t.objectExpression([t.objectProperty(t.identifier(HOOK_VALUE_MARKUP_KEY), ret)]);
+  moveMarkupMembers(ir, holder, diag, module);
+  if (!ir.markupMembers?.some((m) => m.member === HOOK_VALUE_MARKUP)) {
+    delete ir.markupMembers;
+    return null;
+  }
+  return holder;
+}
+
 /**
  * A hook that returns markup among its values (`input: name ? <input type="hidden" name={name} … /> : null`): the
  * markup has no form in a hook (a composable, a rune module, an Angular function run in a class). It belongs to the
  * component that renders it, so it moves there (see movedMarkup): the hook returns the values the markup reads instead,
  * each under the key it already has (`value: committed`) or a new one (`inputName`), and every `{ctl.input}` a component
- * renders becomes the markup reading `ctl.inputName`, `ctl.value`. Only plain markup moves: tags of the DOM (a component
- * of the hook's module would need importing where it lands) reading the hook's own values and globals.
+ * renders becomes the markup reading `ctl.inputName`, `ctl.value` (destructured, `const { input } = useControl()`, the
+ * component takes those keys too). The markup reads the hook's own values and globals, tags of the DOM, and, when the
+ * hook is not exported (so every component that renders it is of its file, where they are in scope), the names of its
+ * module: its constants, imports and components (`<Fragment key>`, `CHANNELS.map(…)`).
  */
-function moveMarkupMembers(ir: HookIR, ret: t.ObjectExpression, diag: TemplateCtx['diag']): void {
+function moveMarkupMembers(ir: HookIR, ret: t.ObjectExpression, diag: TemplateCtx['diag'], module?: ModuleIR): void {
   const moved: HookMarkup[] = [];
   const keys = new Set(ret.properties.flatMap((p) => ((t.isObjectProperty(p) || t.isObjectMethod(p)) && t.isIdentifier(p.key) && !p.computed ? [p.key.name] : [])));
   for (const p of [...ret.properties]) {
     if (!t.isObjectProperty(p) || p.computed || !t.isIdentifier(p.key) || !t.isExpression(p.value) || !containsJSX(p.value)) continue;
     const member = p.key.name;
     const value = p.value;
-    // what it reads: the hook's own values (by binding), globals; a name of the module or a component tag stops it
+    // what it reads: the hook's own values (by binding), globals, and names of its module. Those (its constants, its
+    // imports, a component tag) are in scope where the markup lands only when every component that renders it is of the
+    // hook's own file: a hook that is not exported. A tag held in one of the hook's own values stops it.
     const locals = new Set<string>();
+    const moduleReads = new Set<string>();
     let plain = true;
     const declaredInside = new Set<string>();
     t.traverseFast(value, (n) => {
       if (t.isFunction(n)) for (const q of n.params) for (const nm of Object.keys(t.getBindingIdentifiers(q, false))) declaredInside.add(nm);
-      if (t.isJSXOpeningElement(n) && !(t.isJSXIdentifier(n.name) && /^[a-z]/.test(n.name.name))) plain = false;
+    });
+    // an exported hook's markup lands in other files: each name of its module it reads is imported there, from where
+    // the hook's file imports it or from the hook's file (which exports it for that); React's Fragment is a tag of
+    // every file's markup
+    const imports: HookMarkupImport[] = [];
+    const reach = (name: string, tag: boolean): boolean => {
+      if (!ir.exported) return true;
+      if (imports.some((i) => i.local === name)) return true;
+      const found = module ? markupImportOf(module, name, tag) : null;
+      if (found === 'react') return true;
+      if (!found) return false;
+      imports.push(found);
+      return true;
+    };
+    t.traverseFast(value, (n) => {
+      if (!t.isJSXOpeningElement(n) || (t.isJSXIdentifier(n.name) && /^[a-z]/.test(n.name.name))) return;
+      let root: t.Node = n.name;
+      while (t.isJSXMemberExpression(root)) root = root.object;
+      const tag = t.isJSXIdentifier(root) ? root.name : '';
+      if (tag && ir.moduleNames.has(tag) && !declaredInside.has(tag) && reach(tag, true)) moduleReads.add(tag);
+      else plain = false;
     });
     transform(value, (n, parent) => {
       if (!t.isIdentifier(n) || declaredInside.has(n.name)) return null;
@@ -4647,10 +4975,15 @@ function moveMarkupMembers(ir: HookIR, ret: t.ObjectExpression, diag: TemplateCt
       if (parent && t.isObjectProperty(parent) && parent.key === n && !parent.computed) return null;
       const bound = ir.refs.get(n);
       if (bound && ir.bindings.has(bound)) locals.add(bound);
-      else if (ir.moduleNames.has(n.name)) plain = false;
+      else if (ir.moduleNames.has(n.name)) {
+        if (reach(n.name, false)) moduleReads.add(n.name);
+        else plain = false;
+      }
       return null;
     });
     if (!plain) continue;
+    // (the hook's file exports the declarations the markup reads, for the files it lands in)
+    if (module) for (const i of imports) if (i.source === module.file) exportDeclaration(module, i.local);
     // each value it reads, under its key in the result
     const reads = new Map<string, string>();
     for (const local of locals) {
@@ -4659,7 +4992,7 @@ function moveMarkupMembers(ir: HookIR, ret: t.ObjectExpression, diag: TemplateCt
         reads.set(local, same.key.name);
         continue;
       }
-      let key = `${member}${local.charAt(0).toUpperCase()}${local.slice(1)}`;
+      let key = member === HOOK_VALUE_MARKUP_KEY ? local : `${member}${local.charAt(0).toUpperCase()}${local.slice(1)}`;
       while (keys.has(key)) key = `${key}Value`;
       keys.add(key);
       const id = t.identifier(local);
@@ -4668,8 +5001,10 @@ function moveMarkupMembers(ir: HookIR, ret: t.ObjectExpression, diag: TemplateCt
       reads.set(local, key);
     }
     ret.properties = ret.properties.filter((q) => q !== p);
-    moved.push({ member, expr: t.cloneNode(value, true), reads });
-    diag('hook-markup', 'info', `${ir.name} returns markup as "${member}": it is written where a component renders it, and ${ir.name} returns the values it reads${reads.size ? ` (${[...reads].map(([l, k]) => (l === k ? l : `${k}: ${l}`)).join(', ')})` : ''}.`, p);
+    const whole = member === HOOK_VALUE_MARKUP_KEY;
+    moved.push({ member: whole ? HOOK_VALUE_MARKUP : member, expr: t.cloneNode(value, true), reads, ...(moduleReads.size ? { moduleReads: [...moduleReads] } : {}), ...(imports.length ? { imports } : {}) });
+    const readList = reads.size ? ` (${[...reads].map(([l, k]) => (l === k ? l : `${k}: ${l}`)).join(', ')})` : '';
+    diag('hook-markup', 'info', whole ? `${ir.name} returns markup: it is written where a component renders the hook's value, and ${ir.name} returns the values it reads${readList}.` : `${ir.name} returns markup as "${member}": it is written where a component renders it, and ${ir.name} returns the values it reads${readList}.`, p);
   }
   if (!moved.length) return;
   ir.markupMembers = moved;
@@ -5090,6 +5425,24 @@ export function lowerModule(code: string, ctx: LowerContext): ModuleIR {
   }
 
   collectModuleJsx(module, pending.filter((p) => p.kind === 'component').map((p) => p.name), programScope);
+  // a component that only calls a function it is given with its children is written as that call where it is rendered
+  // (appliedRenderProp); one the file keeps to itself and renders only in elements written so is not a component of
+  // the output at all
+  const written = new Set<string>();
+  for (const p of pending) {
+    const spec = p.kind === 'component' && !p.forwardRef ? appliesRenderProp(p.path.node) : null;
+    if (!spec) continue;
+    (module.moduleJsx.applies ??= new Map()).set(p.name, spec);
+    const refs = programScope.getBinding(p.name)?.referencePaths ?? [];
+    const asCall = (r: NodePath): boolean => {
+      if (r.parentPath?.isJSXClosingElement()) return true;
+      const opening = r.parentPath;
+      if (!opening?.isJSXOpeningElement()) return false;
+      const attrs = opening.node.attributes;
+      return attrs.every((a) => t.isJSXAttribute(a) && t.isJSXIdentifier(a.name) && a.name.name !== 'key' && a.name.name !== 'ref') && attrs.some((a) => t.isJSXAttribute(a) && t.isJSXIdentifier(a.name, { name: spec.fn }));
+    };
+    if (!p.exported && !p.isDefault && refs.length && refs.every(asCall)) written.add(p.name);
+  }
   // hooks first, so components in the same file see their signatures
   const localHooks = new Map<string, HookSignature>();
   const localCtx: LowerContext = { file: ctx.file, importedHook: (n) => localHooks.get(n) ?? ctx.importedHook(n), ...(ctx.heritageMembers ? { heritageMembers: ctx.heritageMembers } : {}), ...(ctx.heritageNodesReadByCode ? { heritageNodesReadByCode: true } : {}), ...(ctx.soleMarkupMembers ? { soleMarkupMembers: true } : {}) };
@@ -5098,7 +5451,7 @@ export function lowerModule(code: string, ctx: LowerContext): ModuleIR {
     module.hooks.push(hook);
     localHooks.set(item.name, { name: item.name, returnShape: hook.returnShape, file: ctx.file, ...(hook.markupMembers ? { markup: hook.markupMembers } : {}) });
   }
-  for (const item of pending.filter((p) => p.kind === 'component')) {
+  for (const item of pending.filter((p) => p.kind === 'component' && !written.has(p.name))) {
     module.components.push(lowerComponent(item.path, item.name, item, module, program, programScope, localCtx));
   }
   resolveCompoundTags(module);

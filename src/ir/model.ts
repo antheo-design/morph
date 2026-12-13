@@ -34,6 +34,16 @@ export interface Binding {
   state?: string;
   /** for hook results: reactive in the hook's own signature (a ref in Vue, a getter in Svelte) */
   fromHook?: string;
+  /**
+   * For a hook result that is markup the hook returned (moved to where it renders, see HookMarkup): the member it is
+   * (HOOK_VALUE_MARKUP for the hook's whole value, the name then holding the values the markup reads), and, when it was
+   * destructured (`const { defs } = useGlass()`), the local that holds each key the markup reads.
+   */
+  hookMarkup?: { member: string; locals?: Map<string, string> };
+  /** for a hook result: it is a function the hook declares (a callback ref, when a ref is given it) */
+  hookFunction?: boolean;
+  /** for a name holding a hook's object: the members that are functions the hook declares */
+  hookFunctions?: string[];
   /** for useCallback functions: the dependencies React re-created it on, which an effect listing the function follows */
   deps?: t.Expression[];
 }
@@ -395,7 +405,8 @@ export interface HookIR extends FunctionIR {
   params: t.Function['params'];
   /** what the hook returns, keyed by name when it returns an object literal or an array */
   returns: t.Expression | null;
-  returnShape: { kind: 'object' | 'array' | 'value'; members: { name: string; reactive: boolean; isRef: boolean }[] };
+  /** `fn`: the member is a function the hook declares (`useCallback`, an arrow, a method), so a component's `ref={…}` given it is a callback ref */
+  returnShape: { kind: 'object' | 'array' | 'value'; members: { name: string; reactive: boolean; isRef: boolean; fn?: true }[] };
   typeParams: t.TSTypeParameterDeclaration | null;
   returnType: t.TSType | null;
   /** markup it returned among its values, moved to the components that render it (see HookMarkup) */
@@ -471,6 +482,12 @@ export interface ModuleJsx {
   moduleNames: Set<string>;
   /** module-level `const` names bound to an object literal (`const ICONS = { … }`): reading a key of one cannot throw */
   constObjects?: Set<string>;
+  /**
+   * components of the file whose whole markup calls a function they are given with their other props or children
+   * (`function AsPart({ part, children }) { return <>{part(children)}</>; }`), by name: the prop holding the function
+   * and the props it is called with, in order. An element of one is written as that call (see ir/lower appliedRenderProp).
+   */
+  applies?: Map<string, { fn: string; args: string[] }>;
 }
 
 /** One markup value of a module (see ModuleIR.markupValues). */
@@ -487,10 +504,28 @@ export interface MarkupValue {
  * under now (`committed` → `value`). A component writes it where it renders `{result.input}` (see lowering).
  */
 export interface HookMarkup {
+  /** the key it was returned under; for markup returned as the hook's whole value, HOOK_VALUE_MARKUP */
   member: string;
   expr: t.Expression;
+  /** each value of the hook it reads, by its local name in the hook, and the key the hook now returns it under */
   reads: Map<string, string>;
+  /** names of the hook's module it reads (constants, imports, components) */
+  moduleReads?: string[];
+  /** for an exported hook, how a file that renders the markup imports each of those names (none for React's Fragment) */
+  imports?: HookMarkupImport[];
 }
+
+/** A name an exported hook's markup reads from its module, as another file imports it. */
+export interface HookMarkupImport {
+  local: string;
+  /** the name it is exported under ('default', '*' for a namespace) */
+  imported: string;
+  /** a package, or an absolute file path without its extension (the hook's file, or a file it imports from) */
+  source: string;
+}
+
+/** The member name a hook's markup has when the hook returns it as its whole value (`return <svg … />`). */
+export const HOOK_VALUE_MARKUP = '';
 
 export interface HookSignature {
   name: string;

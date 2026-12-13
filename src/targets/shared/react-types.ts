@@ -192,7 +192,13 @@ export function mapReactTypes<T extends t.Node>(node: T, target: WebTarget, reac
       const nullable = t.isTSNullKeyword(inner) || (t.isTSUnionType(inner) && inner.types.some((m) => t.isTSNullKeyword(m)));
       const exact = base === 'MutableRefObject' || (base === 'RefObject' && REACT_19.has(reactNames));
       const value = exact || nullable ? inner : union(inner, t.tsNullKeyword());
-      return t.tsTypeLiteral([t.tsPropertySignature(t.identifier('current'), t.tsTypeAnnotation(value))]);
+      const box = t.tsTypeLiteral([t.tsPropertySignature(t.identifier('current'), t.tsTypeAnnotation(value))]);
+      // a ref of any kind may be a callback as well (`if (typeof ref === 'function') ref(el); else if (ref) ref.current =
+      // el`), as React types it: `RefCallback<T>`, and `Ref<T>` / `ForwardedRef<T>` are a callback, a box or null
+      if (base === 'RefObject' || base === 'MutableRefObject') return box;
+      const callback = t.tsFunctionType(null, [Object.assign(t.identifier('instance'), { typeAnnotation: t.tsTypeAnnotation(nullable ? t.cloneNode(inner, true) : union(t.cloneNode(inner, true), t.tsNullKeyword())) })], t.tsTypeAnnotation(t.tsVoidKeyword()));
+      if (base === 'RefCallback') return callback;
+      return union(t.tsParenthesizedType(callback), box, t.tsNullKeyword());
     }
     if (base === 'SetStateAction' && first) {
       return union(first, t.tsFunctionType(null, [Object.assign(t.identifier('prev'), { typeAnnotation: t.tsTypeAnnotation(first) })], t.tsTypeAnnotation(first)));

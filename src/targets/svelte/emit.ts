@@ -15,6 +15,7 @@ import { reactValues, replaceElementTests, reportReactRuntime } from '../shared/
 import { ImportSet, importPath, keepProvidersFiled, type ModuleLayout } from '../shared/layout.js';
 import { expandUse, passesMarkup, snippetArgument, takesRef, templateExpressions } from '../shared/inline.js';
 import { droppedSlotMessage, markupArgElement, rendersSlot, renderSignature } from '../../ir/render-props.js';
+import { childrenPassedOn, forwardedRefRead } from '../shared/forwarded-values.js';
 import { addOriginalImport, moduleFacts, namesIn, rewriteImportTypes, rewriteReexport, SVELTE_MOTION_HOOKS, transformModuleBody, type ModuleFacts, type WebContext } from '../shared/module.js';
 import { bareExpression, holdsMotionValue, isMotionTemplate, motionHookPlan, SCROLL_VALUES, type MotionHookPlan } from '../shared/motion-hooks.js';
 import { inheritedAttrType, mapReactTypes, type TypeImport } from '../shared/react-types.js';
@@ -207,6 +208,8 @@ class SvelteScript {
   readonly propRenames = new Map<string, string>();
   private firstId: string | null = null;
   private idCount = 1;
+  /** the module counter a hook's `useId()` reads (hookStatements declares it), once one does */
+  idCounter: string | null = null;
   constructor(
     readonly ir: FunctionIR,
     readonly alloc: NameAllocator,
@@ -376,6 +379,12 @@ class SvelteScript {
       case 'effect':
         return this.effect(item);
       case 'id': {
+        // `$props.id()` is a component's alone (at the top of its script): a hook, a function in the module script,
+        // counts its ids on a module counter (see hookStatements), one per call as React's useId gives one per call
+        if ((this.ir as { type?: string }).type === 'hook') {
+          this.idCounter = this.idCounter ?? 'nextId';
+          return [this.decl(item.name, t.templateLiteral([t.templateElement({ raw: 'h', cooked: 'h' }), t.templateElement({ raw: '', cooked: '' }, true)], [t.updateExpression('++', t.identifier(this.idCounter), true)]))];
+        }
         // Svelte allows one $props.id() per component: further ids derive from it
         if (this.firstId) {
           this.idCount++;
@@ -2115,9 +2124,13 @@ class SvelteTemplate {
         return '';
       }
       if (b?.kind === 'ref' && b.refKind === 'dom' && !b.escapes) return `bind:this={${inner.name}}`;
-      if (b && (b.kind === 'ref' || b.kind === 'hook' || b.kind === 'prop')) return `bind:this={${inner.name}.current}`;
+      // a function a hook declares (`const { surface } = useGlass()`) is a callback ref, below
+      if (b && (b.kind === 'ref' || (b.kind === 'hook' && !b.hookFunction) || b.kind === 'prop')) return `bind:this={${inner.name}.current}`;
     }
-    if (t.isArrowFunctionExpression(inner) || t.isFunctionExpression(inner) || t.isIdentifier(inner)) {
+    // `ref={glass.surface}`: a member of a hook's result that is a function the hook declares, a callback ref as stable
+    // as a name (the hook's own function, not one written here)
+    const hookMember = (t.isMemberExpression(inner) || t.isOptionalMemberExpression(inner)) && !inner.computed && t.isIdentifier(inner.object) && t.isIdentifier(inner.property) && !!this.comp.bindings.get(inner.object.name)?.hookFunctions?.includes(inner.property.name);
+    if (t.isArrowFunctionExpression(inner) || t.isFunctionExpression(inner) || t.isIdentifier(inner) || hookMember) {
       // a callback ref on a component of the conversion that hands its ref a handle: React calls it with the handle
       // (and, for a function written inline, again with null and the handle after every render of this component);
       // an attachment on a Svelte component reaches an element only, and only one the component spreads its props on
@@ -2128,7 +2141,7 @@ class SvelteTemplate {
       }
       // written inline, React calls it again (null, then the element) after every render; the attachment re-runs only
       // when a value the call read changes (see ref-callback.ts)
-      if (!t.isIdentifier(inner) && !settlesLikeReact(inner)) {
+      if (!t.isIdentifier(inner) && !hookMember && !settlesLikeReact(inner as t.ArrowFunctionExpression | t.FunctionExpression)) {
         this.script.warn('ref-callback', `The callback ref on <${tag}> is written inline, so React calls it again after every render of this component (with null, then the element); the Svelte attachment runs it when the element mounts, again only when a reactive value it read changes, and with null when the element goes. Its body does more than store the element, so those extra calls change what it does: keep the callback to storing the element (\`x = el\`, \`map.set(key, el)\` / \`map.delete(key)\`).`);
       }
       const fn = this.expr(e);
@@ -2804,15 +2817,23 @@ export function emitSvelte(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext)
     const apis: [SvelteApi, string][] = [];
     const typeImports: TypeImport[] = [];
     const imports: ImportSet[] = [contextImports];
+    // the counter hooks' ids are taken from (`$props.id()` is a component's alone)
+    const idCounter = moduleLocal.has('nextId') ? 'morphNextId' : 'nextId';
+    let countsIds = false;
     for (const hook of mod.hooks) {
       const alloc = new NameAllocator([...hook.bindings.keys(), ...moduleLocal, ...mod.hooks.map((h) => h.name)]);
       const script = new SvelteScript(hook, alloc, ctx, facts);
       const stmt = rewriteImportTypes(emitHook(hook, script), ctx);
+      if (script.idCounter) {
+        countsIds = true;
+        if (idCounter !== 'nextId') t.traverseFast(stmt, (n) => { if (t.isUpdateExpression(n) && t.isIdentifier(n.argument, { name: 'nextId' })) n.argument = t.identifier(idCounter); });
+      }
       statements.push(exportNames.has(hook.name) && !t.isExportNamedDeclaration(stmt) ? t.exportNamedDeclaration(stmt as t.Declaration) : stmt);
       for (const pair of script.svelte) apis.push(pair);
       typeImports.push(...script.typeImports);
       imports.push(script.imports);
     }
+    if (countsIds) statements.unshift(t.variableDeclaration('let', [t.variableDeclarator(t.identifier(idCounter), t.numericLiteral(0))]));
     return { statements, apis, typeImports, imports };
   };
 
@@ -3069,10 +3090,12 @@ export function emitSvelte(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext)
     body = prunedBody;
     // a name the component declares itself shadows the module's: never import it into the component
     const used = namesIn(body);
-    for (const name of comp.bindings.keys()) if (!comp.moduleNames.has(name)) used.delete(name);
     namesIn(moduleScript, used);
     // names only the markup reads (components, actions, snippets) appear in no script statement
     for (const name of templateNames) used.add(name);
+    // (the markup reads the component's own names too: a prop or a local of a module function's name, `text`, is the
+    // component's, in its script and in its markup)
+    for (const name of [...comp.bindings.keys(), ...(comp.props ?? []).map((p) => p.local)]) if (!comp.moduleNames.has(name)) used.delete(name);
     const imports = importsFor(outPath, used, comp.name, isMain);
     for (const d of script.imports.declarations()) addDeclarationTo(imports, d);
     svelteImport(imports, script.svelte);
@@ -3471,8 +3494,17 @@ export function textChildren(comp: ComponentIR): boolean {
  * error where it is read; the fix is the caller's: pass the text as a prop.
  */
 function reportChildrenText(comp: ComponentIR, ctx: WebContext): void {
+  // the forwarded ref read as a value in script code: Svelte's is the element a parent binds, not a ref object or callback
+  const forwardedRead = forwardedRefRead(comp);
+  if (forwardedRead) ctx.diagnostics.push({ code: 'forward-ref', severity: 'error', message: `${comp.name} reads its forwarded ref (${comp.forwardRef}) as a value in script code; a Svelte parent's bind:this reaches this component's exports or the element it binds, and no ref object or callback is passed in to write: not converted.`, file: ctx.sourceRel, target: ctx.target, ...(forwardedRead.loc ? { line: forwardedRead.loc.start.line } : {}) });
   const children = comp.props.find((p) => p.kind === 'children');
   if (!children || textChildren(comp)) return;
+  // children handed to a function (`labelFrom(children)`): it gets the snippet, not React's text or element
+  const passed = childrenPassedOn(comp, children.local);
+  if (passed) {
+    ctx.diagnostics.push({ code: 'children-value', severity: 'error', message: `${comp.name} hands its children to a function in script code (${children.local} as an argument); a Svelte component's children are a snippet, so the function gets a snippet, not the text or element React passes. Not converted: take the text as a prop instead of children.`, file: ctx.sourceRel, target: ctx.target, ...(passed.loc ? { line: passed.loc.start.line } : {}) });
+    return;
+  }
   const roots: t.Node[] = templateExpressions(comp.template);
   for (const f of comp.fragments) templateExpressions(f.template, roots);
   for (const item of comp.items) if ('node' in item && t.isNode(item.node)) roots.push(item.node);

@@ -45,7 +45,9 @@ The codes you will meet most:
 | `render-prop` | error | a render prop of a shape the target cannot take |
 | `slot-prop` | error | markup passed as a prop to a component that does not render that prop as a slot (Svelte) |
 | `render-statement` | error, warning | a statement in the render body cannot become a template branch or derived value |
-| `children-value` | error | Svelte: a component reads `children` as text or data although its type is not `string` / `number`, or a component typed with text children is given markup or passes its children on as a value. A Svelte component's children are a snippet unless typed as text. Pass the text as a prop |
+| `children-value` | error | Svelte: a component reads `children` as text or data (or hands them to a function) although its type is not `string` / `number`, or a component typed with text children is given markup or passes its children on as a value. A Svelte component's children are a snippet unless typed as text. Pass the text as a prop |
+| `children-in-script` | error, warning | Vue: a component hands its children to a function in script code (error: the function gets the slot, not React's text or element), or reads them there otherwise (warning: that code sees nothing) |
+| `forward-ref` | error, warning, info | where a forwarded ref goes: info for the element a parent's ref reaches, warning for a ref passed on to another component that cannot be followed, error (Vue, Svelte) when script code reads the forwarded ref as a value (`assignRef(forwardedRef, el)`) |
 | `hook-args-once` | warning | a custom hook gets reactive arguments and reads them once (Vue, Svelte) |
 | `motion-prop` | warning | a Framer Motion prop is not converted, or not played as React plays it (see Animation) |
 | `motion-hook` | error, info | a Framer Motion hook has no counterpart or is written in a shape that has none (see Animation); info for `useReducedMotion`, which reads the media query once |
