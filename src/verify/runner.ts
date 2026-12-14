@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import type { Diagnostic, InteractionState, LeakCounts, StateComparison, StateShot, StepComparison, UnmountLeaks, VerifyOptions, VerifyResult, VerifyStep, WebTarget } from '../types.js';
+import type { Diagnostic, InteractionState, LeakCounts, StateComparison, StateShot, StepComparison, StepStateMismatch, UnmountLeaks, VerifyOptions, VerifyResult, VerifyStep, WebTarget } from '../types.js';
 import type { Project } from '../analyzer/deps.js';
 import { makeProject } from '../analyzer/deps.js';
 import { compileFile } from '../pipeline.js';
@@ -12,9 +12,9 @@ import { validateFiles } from '../validate.js';
 import { compileAngular } from '../targets/angular/ngc.js';
 import { bundleEntry, buildTailwind, themedAngularStyles, type Framework } from './bundle.js';
 import { launchBrowser, newSandboxPage, startServer } from './sandbox.js';
-import { changedRegion, compare, decodePng, htmlReport, variance } from './diff.js';
+import { boxDiff, changedRegion, compare, decodePng, htmlReport, variance } from './diff.js';
 import { LEAK_PROBE_SCRIPT, describeLeaks, noLeaks, readLeakReport, subtractLeaks } from './leaks.js';
-import { StepError, checkSteps, collectFacts, describeMismatches, diffFacts, performStep, type StepFacts } from './steps.js';
+import { StepError, checkSteps, collectContent, collectFacts, describeMismatches, diffFacts, performStep, type StepFacts } from './steps.js';
 import { discoverSteps, resolveMaxSteps } from './auto-steps.js';
 
 const MAX_PAGE_TIMEOUT = 10_000;
@@ -60,6 +60,9 @@ interface StepRun {
   start: Shot | null;
   shots: Map<number, Shot>;
   facts: Map<number, StepFacts>;
+  /** with the content check (the gate's): what the page shows before the first step and after each step */
+  startContent: StepFacts | null;
+  content: Map<number, StepFacts>;
   /** the step that could not be carried out there (no later step ran) */
   failure: { index: number; kind: 'missing' | 'failed' | 'page'; message: string } | null;
 }
@@ -621,6 +624,8 @@ async function verifyInner(file: string, options: VerifyOptions, pageTimeout: nu
   // with steps: each framework's run of the script, and how many steps React itself could carry out (a step React
   // cannot carry out is the script's error, and no target is asked to do it)
   const stepRuns = new Map<Framework, StepRun>();
+  // the content check (the gate's): what each page shows, at rest and after each step, against React
+  const wantContent = options.content === true;
   let reactSteps = steps.length;
   const alive = (): void => run.alive();
   /**
@@ -629,10 +634,11 @@ async function verifyInner(file: string, options: VerifyOptions, pageTimeout: nu
    * be carried out there.
    */
   const runSteps = async (framework: Framework): Promise<void> => {
-    const record: StepRun = { start: null, shots: new Map(), facts: new Map(), failure: null };
+    const record: StepRun = { start: null, shots: new Map(), facts: new Map(), startContent: null, content: new Map(), failure: null };
     stepRuns.set(framework, record);
     const limit = framework === 'react' ? steps.length : reactSteps;
-    if (!limit) return;
+    // with the content check the page is opened even with no step, for what it shows at rest
+    if (!limit && !wantContent) return;
     const sp = await newSandboxPage(browser.browser, server.origin, width, height, pageTimeout);
     let i = 0;
     try {
@@ -656,6 +662,7 @@ async function verifyInner(file: string, options: VerifyOptions, pageTimeout: nu
         record.start = await shootPage(sp.page, width, height);
         run.alive();
       }
+      if (wantContent) record.startContent = await collectContent(sp.page, alive);
       for (; i < limit; i++) {
         const current = steps[i];
         if (!current) break;
@@ -671,6 +678,7 @@ async function verifyInner(file: string, options: VerifyOptions, pageTimeout: nu
         record.shots.set(i, await shootPage(sp.page, width, height));
         run.alive();
         record.facts.set(i, await collectFacts(sp.page, alive));
+        if (wantContent) record.content.set(i, await collectContent(sp.page, alive));
       }
     } catch (error) {
       // a page that broke because the run was stopped is the stop
@@ -747,7 +755,8 @@ async function verifyInner(file: string, options: VerifyOptions, pageTimeout: nu
       pageErrors.push(...sp.errors.map((e) => `${fw.framework}: ${e}`));
       await sp.context.close().catch(() => undefined);
     }
-    if (steps.length && !failed.has(fw.framework)) {
+    // with the content check the steps page opens with no step too, for what it shows at rest
+    if ((steps.length || wantContent) && !failed.has(fw.framework)) {
       run.alive();
       await runSteps(fw.framework);
     }
@@ -768,6 +777,8 @@ async function verifyInner(file: string, options: VerifyOptions, pageTimeout: nu
   // two blank renders match perfectly and prove nothing: a comparison with a blank side scores 0
   const blankSides = (state: InteractionState, framework: string) => [`${state}:react`, `${state}:${framework}`].filter((k) => blank.has(k)).map((k) => k.split(':')[1]);
   const idleReact = shots.get('idle:react');
+  // each target's idle comparison, for the content check at rest (its mask of differing pixels)
+  const idleDiffs = new Map<string, ReturnType<typeof compare>>();
   for (const state of states) {
     const react = shots.get(`${state}:react`);
     if (!react) continue;
@@ -777,10 +788,11 @@ async function verifyInner(file: string, options: VerifyOptions, pageTimeout: nu
       const other = shots.get(`${state}:${fw.framework}`);
       if (!other) continue;
       const d = compare(react.png, other.png);
+      if (state === 'idle') idleDiffs.set(fw.framework, d);
       diffs.set(`${state}:${fw.framework}`, d.png);
       const empty = blankSides(state, fw.framework);
       if (empty.length) diagnostics.push({ code: 'verify-blank', severity: 'error', message: `${state}: ${empty.length === 2 ? 'both renders are' : `the ${empty[0]} render is`} blank, so it cannot count as a match.`, target: fw.framework });
-      const comparison: StateComparison = { state, target: fw.framework, match: empty.length ? 0 : d.match, diffPixels: d.diffPixels, totalPixels: d.totalPixels, changedFromIdle: changed };
+      const comparison: StateComparison = { state, target: fw.framework, match: empty.length ? 0 : d.match, diffPixels: d.diffPixels, totalPixels: d.totalPixels, changedFromIdle: changed, cluster: d.cluster };
       result.comparisons.push(comparison);
     }
   }
@@ -788,6 +800,17 @@ async function verifyInner(file: string, options: VerifyOptions, pageTimeout: nu
     const compared = compareSteps(steps, reactSteps, stepRuns, diagnostics, diffs);
     result.steps = compared.comparisons;
     result.stepShots = compared.shots;
+  }
+  if (wantContent) {
+    // what each target shows at rest against React (the content check, the gate's)
+    const reactStart = stepRuns.get('react')?.startContent;
+    result.contentStart = [];
+    for (const [framework, record] of stepRuns) {
+      if (framework === 'react' || !reactStart || !record.startContent) continue;
+      const reactIdle = shots.get('idle:react');
+      const theirIdle = shots.get(`idle:${framework}`);
+      result.contentStart.push({ target: framework, mismatches: contentCheck(reactStart, record.startContent, reactIdle?.png ?? null, theirIdle?.png ?? null, idleDiffs.get(framework)) });
+    }
   }
   // steps count only when there are any: without them minMatch is the fixed states' alone, as it always was
   const matches = [...result.comparisons.map((c) => c.match), ...(result.steps ?? []).map((c) => c.match)];
@@ -806,6 +829,39 @@ async function verifyInner(file: string, options: VerifyOptions, pageTimeout: nu
 function firstLine(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   return message.split('\n')[0] ?? message;
+}
+
+/**
+ * An icon whose box differs from React's by more than this share of its pixels is a different icon (or none). Measured
+ * (December 2026) over the visual suite's correct conversions: of 1,491 icon boxes, 1,485 at 0% and the rest at 8.6% at
+ * most (an icon caught mid-transition); a wrong icon 25%, a missing one 32%.
+ */
+export const ICON_DIFF_LIMIT = 0.15;
+
+/**
+ * The content check (the gate's): the text the target shows against React's, and each icon React draws (its box, from
+ * React's page) compared pixel by pixel inside its box in the two shots. Without both shots only the text is compared.
+ */
+function contentCheck(react: StepFacts, actual: StepFacts, reactPng: Buffer | null, actualPng: Buffer | null, diff?: ReturnType<typeof compare>): StepStateMismatch[] {
+  const text = (f: StepFacts): string | undefined => f.find(([k]) => k === 'content text')?.[1];
+  const out: StepStateMismatch[] = [];
+  const [ours, theirs] = [text(react), text(actual)];
+  if (ours !== theirs) out.push({ fact: 'content text', react: ours ?? null, actual: theirs ?? null });
+  const boxes = (react.find(([k]) => k === 'content icons')?.[1] ?? '')
+    .split(';')
+    .filter(Boolean)
+    .map((b) => {
+      const [x = 0, y = 0, width = 0, height = 0] = b.split(',').map(Number);
+      return { x, y, width, height };
+    });
+  if (reactPng && actualPng && boxes.length) {
+    const shares = boxDiff(reactPng, actualPng, boxes, diff);
+    for (const [i, share] of shares.entries()) {
+      const b = boxes[i];
+      if (b && share > ICON_DIFF_LIMIT) out.push({ fact: 'content icon', react: `the icon at ${b.x},${b.y} (${b.width}x${b.height})`, actual: `${Math.round(share * 100)}% of its pixels differ` });
+    }
+  }
+  return out;
 }
 
 /**
@@ -865,13 +921,14 @@ function compareSteps(steps: VerifyStep[], reactSteps: number, runs: Map<Framewo
       const match = Math.min(d.match, region.match ?? 1);
       const changed = { changedPixels: region.changedPixels, changedMatch: region.match };
       const state = diffFacts(react.facts.get(i) ?? [], record.facts.get(i) ?? []);
+      const content = react.content.has(i) && record.content.has(i) ? contentCheck(react.content.get(i) ?? [], record.content.get(i) ?? [], ours.png, theirs.png, d) : [];
       if (state.length) diagnostics.push({ code: 'step-state', severity: 'warning', message: `step "${step.name}": ${framework} differs from React in ${describeMismatches(state)}.`, target: framework });
       if (isBlank(theirs, varianceOf(theirs))) {
         diagnostics.push({ code: 'step-blank', severity: 'error', message: `step "${step.name}": the ${framework} shot after it is blank, so it cannot count as a match.`, target: framework });
         comparisons.push({ ...base, match: 0, diffPixels: d.diffPixels, totalPixels: d.totalPixels, ...changed, state, failure: `the ${framework} shot is blank` });
         continue;
       }
-      comparisons.push({ ...base, match, diffPixels: d.diffPixels, totalPixels: d.totalPixels, ...changed, state });
+      comparisons.push({ ...base, match, diffPixels: d.diffPixels, totalPixels: d.totalPixels, cluster: d.cluster, ...changed, state, ...(content.length ? { content } : {}) });
     }
   }
   return { comparisons, shots };

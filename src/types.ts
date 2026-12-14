@@ -254,6 +254,11 @@ export type VerifyStep =
   | { name: string; action: 'leave' | 'wait'; wait?: number };
 
 export interface VerifyOptions extends ProjectOptions {
+  /**
+   * the content check (the gate turns it on): what the page shows at rest and after each step (its rendered text and
+   * the shapes it draws in SVG) compared with React's, in `contentStart` and each step's `content`
+   */
+  content?: boolean;
   /** the named export to render; default: the file's default export, else its first exported component */
   exportName?: string;
   props?: Record<string, unknown>;
@@ -320,7 +325,14 @@ export interface StepComparison {
   match: number;
   diffPixels: number;
   totalPixels: number;
+  /**
+   * the largest patch of differing pixels (pixels within 2 px of one another) and its box, null when none differs;
+   * it says where the shot differs most (not a verdict: text placed a fraction of a pixel off makes patches this size too)
+   */
+  cluster?: { pixels: number; x: number; y: number; width: number; height: number } | null;
   /** whether the step visibly changed the React render (its shot differs from React's shot before the step) */
+  /** with `content`: how what the target shows after the step differs from React (absent when it does not) */
+  content?: StepStateMismatch[];
   changedInReact: boolean;
   /** how many pixels the step changed in React */
   changedPixels: number;
@@ -402,6 +414,11 @@ export interface StateComparison {
   totalPixels: number;
   /** for hover and active: whether the React render differs from idle */
   changedFromIdle: boolean | null;
+  /**
+   * the largest patch of differing pixels (pixels within 2 px of one another) and its box, null when none differs;
+   * it says where the shot differs most (not a verdict: text placed a fraction of a pixel off makes patches this size too)
+   */
+  cluster?: { pixels: number; x: number; y: number; width: number; height: number } | null;
 }
 
 export interface VerifyResult {
@@ -412,6 +429,8 @@ export interface VerifyResult {
   blocked: string[];
   pageErrors: string[];
   minMatch: number;
+  /** with `content`: for each target, how what it shows at rest differs from React (empty when it does not) */
+  contentStart?: { target: WebTarget; mismatches: StepStateMismatch[] }[];
   reportPath?: string;
   diagnostics: Diagnostic[];
   /** with `unmount`: one entry per framework that rendered and unmounted (React first) */

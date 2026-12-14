@@ -1,4 +1,5 @@
-import type { Diagnostic, EmittedFile, InteractionState, Target, VerifyResult, VerifyStep, WebTarget } from '../types.js';
+import type { Diagnostic, EmittedFile, InteractionState, StepStateMismatch, Target, VerifyResult, VerifyStep, WebTarget } from '../types.js';
+import { contentExcerpt } from '../verify/steps.js';
 import { validateAngular, validateFiles } from '../validate.js';
 import { typecheckWeb } from '../typecheck/index.js';
 import { useProjectLib } from '../typecheck/host.js';
@@ -98,6 +99,11 @@ export function browserVerdict(result: VerifyResult, target: WebTarget, states: 
     if (!c) return { gate: 'browser', reason: `the ${state} state was not compared.` };
     if (c.match < ASSIST_MATCH) return { gate: 'browser', reason: `${state}: ${(c.match * 100).toFixed(2)}% of pixels match React's (needs 99%).` };
   }
+  // what the page shows (its text and the shapes it draws): a wrong icon or digit is a few dozen pixels, under 1% of the
+  // page, so the pixel score passes it; this does not
+  const start = result.contentStart?.find((c) => c.target === target);
+  if (result.contentStart && !start) return { gate: 'browser', reason: `what the ${target} page shows at rest was not compared.` };
+  if (start?.mismatches.length) return { gate: 'browser', reason: `at rest: ${contentReason(start.mismatches[0])}` };
   for (const [index, step] of steps.entries()) {
     const c = result.steps?.find((x) => x.target === target && x.index === index);
     if (!c) return { gate: 'browser', reason: `step "${step.name}" was not compared.` };
@@ -107,6 +113,7 @@ export function browserVerdict(result: VerifyResult, target: WebTarget, states: 
       const s = c.state[0];
       return { gate: 'browser', reason: `step "${step.name}": ${s?.fact} is ${s?.actual ?? 'missing'}, React's is ${s?.react ?? 'missing'}.` };
     }
+    if (c.content?.length) return { gate: 'browser', reason: `step "${step.name}": ${contentReason(c.content[0])}` };
   }
   if (result.minMatch < ASSIST_MATCH) return { gate: 'browser', reason: `the lowest match is ${(result.minMatch * 100).toFixed(2)}% (needs 99%).` };
   const unmountFailed = errors.find((d) => d.code === 'unmount-failed');
@@ -128,6 +135,15 @@ export function browserVerdict(result: VerifyResult, target: WebTarget, states: 
   }
   if (unmountLeak) return { gate: 'unmount', reason: firstLine(unmountLeak.message) };
   return null;
+}
+
+/** One content difference as a reason: the text and where it first differs, or the icon and how much of it differs. */
+function contentReason(m: StepStateMismatch | undefined): string {
+  if (!m) return 'what it shows differs from React.';
+  if (m.fact === 'content icon') return `${m.react ?? 'an icon'} differs from React's: ${m.actual ?? 'it is missing'} (a different icon or mark, or none).`;
+  const what = m.fact === 'content text' ? 'the text it shows' : m.fact;
+  const { react, actual } = contentExcerpt(m.react ?? '', m.actual ?? '');
+  return `${what} differs from React's: "${actual}" where React's is "${react}".`;
 }
 
 /** The web targets the browser gate can run for; React Native has no browser harness, so it can never pass every gate. */

@@ -412,6 +412,72 @@ export async function collectFacts(page: Page, alive: () => void): Promise<StepF
 }
 
 /**
+ * What the component shows, for the gate: its rendered text (without whitespace, which frameworks join differently and
+ * no pixel shows) and the boxes of the icons it draws (its rendered SVGs), where the shots are then compared box by box
+ * (runner: contentCheck). A wrong icon, a missing badge or a wrong digit changes these where it changes only a few dozen
+ * pixels of the page, which a whole-page score cannot see; text a framework places a fraction of a pixel off, or a knob
+ * caught a frame later, changes neither. Two facts: `content text`, and `content icons` (`x,y,w,h;…`, React's is used).
+ */
+export async function collectContent(page: Page, alive: () => void): Promise<StepFacts> {
+  const facts = await page.evaluate((scope) => {
+    const root = document.querySelector(scope);
+    if (!root) return [] as [string, string][];
+    // the text on screen: without what is display: none or visibility: hidden (aria-hidden text is still seen), a
+    // field's own text (React writes a controlled <textarea>'s value into its text as well, other frameworks only into
+    // its value; the box shows the value either way), and text clipped to a pixel for screen readers only (libraries
+    // differ in the copies they keep for them)
+    let text = '';
+    const SKIP = new Set(['textarea', 'script', 'style', 'template', 'noscript']);
+    const walk = (node: Node): void => {
+      for (const child of node.childNodes) {
+        if (child instanceof Text) {
+          const parent = child.parentElement;
+          if (parent && getComputedStyle(parent).visibility === 'visible') text += child.data;
+          continue;
+        }
+        if (!(child instanceof Element)) continue;
+        if (SKIP.has(child.tagName.toLowerCase())) continue;
+        const style = getComputedStyle(child);
+        if (style.display === 'none' || style.getPropertyValue('content-visibility') === 'hidden') continue;
+        const box = child.getBoundingClientRect();
+        if ((box.width <= 1 || box.height <= 1) && (style.overflow === 'hidden' || style.clip !== 'auto' || style.clipPath !== 'none')) continue;
+        walk(child);
+      }
+    };
+    walk(root);
+    // the boxes of the icons and marks it draws (each outermost rendered SVG of 16 px² or more, inside the viewport),
+    // where the pixels are then compared box by box: one library draws an arrow as a polygon, another as a path, to the
+    // same pixels, so the shapes' own code cannot be compared
+    const icons: string[] = [];
+    for (const svg of root.querySelectorAll('svg')) {
+      if (svg.parentElement?.closest('svg')) continue;
+      const b = svg.getBoundingClientRect();
+      const x = Math.max(0, Math.round(b.left));
+      const y = Math.max(0, Math.round(b.top));
+      const w = Math.min(window.innerWidth, Math.round(b.right)) - x;
+      const h = Math.min(window.innerHeight, Math.round(b.bottom)) - y;
+      if (w * h < 16 || w <= 0 || h <= 0 || getComputedStyle(svg).visibility !== 'visible') continue;
+      icons.push(`${x},${y},${w},${h}`);
+    }
+    return [
+      ['content text', text.replace(/\s+/g, '')],
+      ['content icons', icons.join(';')],
+    ] as [string, string][];
+  }, SCOPE);
+  alive();
+  return facts;
+}
+
+/** Where two content facts first differ, as a short excerpt of each (the values can be long). */
+export function contentExcerpt(react: string, actual: string): { react: string; actual: string } {
+  let i = 0;
+  while (i < react.length && i < actual.length && react[i] === actual[i]) i++;
+  const from = Math.max(0, i - 24);
+  const cut = (s: string): string => `${from > 0 ? '…' : ''}${s.slice(from, i + 56)}${s.length > i + 56 ? '…' : ''}`;
+  return { react: cut(react), actual: cut(actual) };
+}
+
+/**
  * The facts that differ between React and a target. Facts are matched by their key with whitespace taken out (one
  * framework keeps a space between a label and a count where another does not, which no pixel shows); values must be
  * equal exactly.

@@ -162,6 +162,41 @@ test('assisted: the browser verdict holds every state, step, page error and the 
   assert.match(verdict({ ...pass, diagnostics: [own, { code: 'unmount-leak', severity: 'error', message: 'vue leaves 1 interval', target: 'vue' }] }) ?? '', /^unmount: vue leaves 1 interval/);
 });
 
+test('assisted: the browser verdict holds what the page shows to React\'s, at rest and after each step, where the pixel score passes it', () => {
+  const NONE = { raf: 0, intervals: 0, timeouts: 0, listeners: [], observers: [] };
+  const step = { step: 'add', index: 0, target: 'vue' as const, match: 1, diffPixels: 0, totalPixels: 100, changedInReact: true, changedPixels: 4, changedMatch: 1, state: [] };
+  // a wrong icon at rest: 60 pixels of a 640x480 page, 99.98%, every pixel score above the bar
+  const pass: VerifyResult = {
+    file: 'A.tsx',
+    exportName: 'A',
+    comparisons: (['idle', 'hover', 'active'] as const).map((state) => ({ state, target: 'vue' as const, match: 0.9998, diffPixels: 60, totalPixels: 307200, changedFromIdle: null })),
+    shots: [],
+    blocked: [],
+    pageErrors: [],
+    minMatch: 0.9998,
+    diagnostics: [],
+    leaks: [
+      { framework: 'react', ...NONE, runtime: NONE, beyondReact: null, clean: true },
+      { framework: 'vue', ...NONE, runtime: NONE, beyondReact: NONE, clean: true },
+    ],
+    steps: [step],
+    contentStart: [{ target: 'vue', mismatches: [] }],
+  };
+  const steps: VerifyStep[] = [{ name: 'add', action: 'click', target: { text: 'Add' } }];
+  const verdict = (r: VerifyResult): string | null => {
+    const v = browserVerdict(r, 'vue', ['idle', 'hover', 'active'], steps, []);
+    return v ? `${v.gate}: ${v.reason}` : null;
+  };
+  assert.equal(verdict(pass), null, 'the same text and shapes pass, whatever the pixels do under the bar');
+  const icon = { fact: 'content icon', react: 'the icon at 55,295 (16x16)', actual: '34% of its pixels differ' };
+  assert.match(verdict({ ...pass, contentStart: [{ target: 'vue', mismatches: [icon] }] }) ?? '', /^browser: at rest: the icon at 55,295 \(16x16\) differs from React's: 34% of its pixels differ \(a different icon or mark, or none\)/);
+  const digit = { fact: 'content text', react: 'QualityGreatCost$3', actual: 'QualityGoodCost$3' };
+  assert.match(verdict({ ...pass, steps: [{ ...step, content: [digit] }] }) ?? '', /^browser: step "add": the text it shows differs from React's: "QualityGoodCost\$3" where React's is "QualityGreatCost\$3"/);
+  // another target's difference is not this one's; a run that compared content but not this target's fails
+  assert.equal(verdict({ ...pass, contentStart: [{ target: 'vue', mismatches: [] }, { target: 'svelte', mismatches: [icon] }] }), null);
+  assert.match(verdict({ ...pass, contentStart: [{ target: 'svelte', mismatches: [] }] }) ?? '', /^browser: what the vue page shows at rest was not compared/);
+});
+
 test('assisted in batch: counted on its own only with it on; a rejected attempt leaves the file unsupported', async () => {
   const p = tempProject({ 'AssistStamp.tsx': readFileSync(STAMP, 'utf8') });
   try {

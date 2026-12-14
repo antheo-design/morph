@@ -4,6 +4,7 @@ import type { CompileOptions, EmittedFile, InteractionState, LeakCounts, Project
 import { compileFile } from './pipeline.js';
 import { makeProject } from './analyzer/deps.js';
 import { runVerify } from './verify/runner.js';
+import type { DiffCluster } from './verify/diff.js';
 import { checkSteps } from './verify/steps.js';
 import { MAX_INPUT_BYTES } from './utils/fs-safe.js';
 import { MorphError, errorMessage } from './utils/errors.js';
@@ -47,8 +48,9 @@ export interface GateCheck {
 export interface GateScore {
   /** the lowest match of every state and step (null when the browser gate did not run) */
   minMatch: number | null;
-  states: { state: InteractionState; match: number }[];
-  steps: { name: string; index: number; match: number; failure: string | null; stateMismatches: number }[];
+  /** `cluster`: the largest patch of differing pixels and its box (null when none differs): where it differs most, not a verdict */
+  states: { state: InteractionState; match: number; cluster: DiffCluster | null }[];
+  steps: { name: string; index: number; match: number; failure: string | null; stateMismatches: number; cluster: DiffCluster | null }[];
 }
 
 /** The verdict of one `gate` run. The shape is stable (README: "gate"): fields are only added, never renamed or removed. */
@@ -117,8 +119,8 @@ export function placeCandidates(own: EmittedFile[], candidates: { file: string; 
 }
 
 function scoreOf(result: VerifyResult, target: WebTarget, steps: readonly VerifyStep[]): GateScore {
-  const states = result.comparisons.filter((c) => c.target === target).map((c) => ({ state: c.state, match: c.match }));
-  const stepRows = (result.steps ?? []).filter((s: StepComparison) => s.target === target).map((s) => ({ name: steps[s.index]?.name ?? s.step, index: s.index, match: s.match, failure: s.failure ?? null, stateMismatches: s.state.length }));
+  const states = result.comparisons.filter((c) => c.target === target).map((c) => ({ state: c.state, match: c.match, cluster: c.cluster ?? null }));
+  const stepRows = (result.steps ?? []).filter((s: StepComparison) => s.target === target).map((s) => ({ name: steps[s.index]?.name ?? s.step, index: s.index, match: s.match, failure: s.failure ?? null, stateMismatches: s.state.length, cluster: s.cluster ?? null }));
   const all = [...states.map((s) => s.match), ...stepRows.map((s) => s.match)];
   return { minMatch: all.length ? Math.min(...all) : null, states, steps: stepRows };
 }
@@ -176,6 +178,8 @@ export async function runGate(sourceFile: string, candidateFiles: readonly strin
     compiled,
     files: { [target]: files },
     unmount: true,
+    // the content check: the text and the SVG shapes on the page, which a wrong icon or digit changes
+    content: true,
     states,
     ...(options.exportName ? { exportName: options.exportName } : {}),
     ...(options.props ? { props: options.props } : {}),

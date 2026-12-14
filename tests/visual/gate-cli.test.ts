@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { repair } from '../../src/index.js';
 import type { GateResult } from '../../src/gate.js';
 import { tempProject } from '../helpers.js';
-import { STAMP, VUE_CORRECT, VUE_LEAKS, VUE_WRONG_PIXELS, assertStampRefused, scripted } from '../assist-writers.js';
+import { STAMP, VUE_CORRECT, VUE_LEAKS, VUE_WRONG_DIGIT, VUE_WRONG_PIXELS, assertStampRefused, scripted } from '../assist-writers.js';
 
 // `antheo-morph gate` in the browser, through the CLI: a correct hand-written candidate passes all four gates (exit 0),
 // one that renders differently fails the browser gate (exit 3), one that leaks fails the unmount gate (exit 3). Then
@@ -72,3 +72,19 @@ test('assisted mode without a script discovers one by default: a button that doe
   assert.match(r.diagnostics.find((d) => d.code === 'assisted')?.message ?? '', /3 states and \d+ steps?/);
 });
 
+
+test('gate (vue, CLI): one wrong digit, a few pixels and every pixel score above 99%, fails the browser gate on what the page shows', { timeout: 900_000 }, async () => {
+  const p = tempProject({ 'AssistStamp.tsx': readFileSync(STAMP, 'utf8'), 'digit/AssistStamp.vue': VUE_WRONG_DIGIT });
+  try {
+    // no steps: at rest, where the wrong digit is the only difference and every pixel score is above the bar
+    const digit = gateCli(p.file('AssistStamp.tsx'), '--candidate', p.file('digit/AssistStamp.vue'), '--target', 'vue', '--unmount');
+    show('wrong digit', digit.result);
+    assert.equal(digit.status, 3, digit.stderr);
+    assert.equal(digit.result.failedGate, 'browser');
+    // the pixel score alone would pass it: the content check is what fails it
+    assert.ok((digit.result.score.minMatch ?? 0) >= 0.99, `every pixel score is above the bar (${digit.result.score.minMatch})`);
+    assert.match(digit.result.reason ?? '', /^at rest: the text it shows differs from React's: "Add ?Count ?1" where React's is "Add ?Count ?0"/);
+  } finally {
+    p.remove();
+  }
+});

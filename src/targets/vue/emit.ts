@@ -958,10 +958,16 @@ class VueTemplate {
    * types say may be an element: it holds markup a prop's data passed (a functional component in Vue) as often as text,
    * so it renders as markup where it is one, as data reads already do (ir/markup-values), never as its source text.
    */
-  private derivedMarkup(e: t.Expression): boolean {
+  private derivedMarkup(e: t.Expression, scope?: Scope): boolean {
     // a prop read as a value (`{header}` where the component also tests it in script) holds what its caller passed: the
     // caller passes markup to it as a functional component (VueTemplate.valueSlots), as data reads hold it
     const binding = this.comp.bindings.get(t.isIdentifier(e) ? e.name : '')?.kind;
+    // a name of the module holding an element (`const IconChevron = svg(<path … />)`, which the module's data holds as a
+    // functional component, ModuleIR.markupValues) renders as one: it printed the function's code as text
+    if (t.isIdentifier(e) && e.loc && binding === undefined && !scope?.loopNames.has(e.name) && !scope?.rename.has(e.name)) {
+      const held = this.script.ctx.oracle?.elementKind(this.script.ctx.sourceFile, e.loc);
+      return !!held && held.element && !held.unknown;
+    }
     if (!t.isIdentifier(e) || !e.loc || (binding !== 'derived' && binding !== 'prop')) return false;
     // children and markup props that arrive as slots are read through the slot, never as a value that holds markup
     const declared = binding === 'prop' ? this.comp.props.find((p) => p.local === e.name) : undefined;
@@ -1714,7 +1720,7 @@ class VueTemplate {
         }
         const kept = n.kept ? this.keptRead(n, scope) : this.toolFns.size ? this.toolHelper(n.expr, scope) : null;
         if (kept) return kept;
-        if (n.markup || this.derivedMarkup(n.expr)) {
+        if (n.markup || this.derivedMarkup(n.expr, scope)) {
           // markup held as a value is a functional component; anything else it may hold renders as text
           const value = escapeAttr(this.expr(n.expr, scope));
           // under its element test (`isValidElement(x) ? x : …`) it is only ever markup

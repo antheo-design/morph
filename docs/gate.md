@@ -17,7 +17,7 @@ The gates run in this order, and the first that fails ends the run. They are the
 
 1. `compiler`: the target's real compiler (Vue's and Svelte's compilers; the Angular compiler in strict mode with `strictTemplates`), and no `antheo-morph: not converted` mark left in any file.
 2. `typecheck`: the strict type check of Vue and Svelte output (for Angular it is the same strict compile).
-3. `browser`: React and the candidate render in the sandboxed browser of [Verification](verification.md#verification). Every state and every step must match React at 99% or more (threshold 0.1), no DOM fact may differ after a step, and the target's page may throw no error.
+3. `browser`: React and the candidate render in the sandboxed browser of [Verification](verification.md#verification). Every state and every step must match React at 99% or more (threshold 0.1), no DOM fact may differ after a step, and the target's page may throw no error. What the page shows must also be React's, at rest and after every step (the content check, since 0.3.10): the text on screen, exactly (whitespace aside; a field's own text and text clipped to a pixel for screen readers aside), and every icon React draws (each rendered SVG of 16 px² or more), compared pixel by pixel inside its own box, where no more than 15% of its pixels may differ (the lower of pixelmatch's count in place and the best of every shift by up to 2 px, so the same icon a pixel off, or drawn a fraction of a pixel off, is the same icon). A wrong icon, a missing badge or a wrong digit is a few dozen pixels, under 1% of the page, which the 99% passes; this does not. Measured on the visual suite's correct conversions (December 2026): no text differs, and of 1,544 icon boxes 1,540 match at 0%, the rest at 8.6% at most; a wrong icon differs by 25%, a missing one by 32%.
 4. `unmount`: after unmount, the candidate leaves nothing running that React does not leave.
 
 Exit codes: 0 when all four pass; 3 when a gate fails; 1 for bad arguments, a missing file, or a check that could not run at all (no Chrome or `playwright-core`, for example), which is not a verdict on the candidate.
@@ -34,7 +34,7 @@ The text output names the failing gate, its reason, the located problems (`path:
 | `failedGate` | `compiler`, `typecheck`, `browser`, `unmount` or null | the first gate that failed |
 | `reason` | string or null | why it failed: the first located error, or the state or step and its score |
 | `gates` | `{ gate, status, reason, details }[]` | the four gates in order; `status` is `pass`, `fail` or `not-run`; `details` holds up to 20 located problems |
-| `score` | `{ minMatch, states, steps }` | `minMatch` is the lowest match (null when the browser did not run); `states` is `{ state, match }[]`; `steps` is `{ name, index, match, failure, stateMismatches }[]` |
+| `score` | `{ minMatch, states, steps }` | `minMatch` is the lowest match (null when the browser did not run); `states` is `{ state, match, cluster }[]`; `steps` is `{ name, index, match, failure, stateMismatches, cluster }[]`; `cluster` (since 0.3.10) is the largest patch of differing pixels and its box, `{ pixels, x, y, width, height }` or null: where the shot differs most, not a verdict |
 | `leaks` | `{ clean, beyondReact }` or null | what the candidate left running after unmount beyond React (null when not measured) |
 | `steps` | step[] | the script that was compared, given or discovered |
 | `discoveredSteps` | step[] or null | with `--auto-steps`, the script found on the React page |

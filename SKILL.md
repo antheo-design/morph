@@ -47,7 +47,9 @@ the compiler's own output is `clean`, or when `gate` exits 0 on your file. Insta
 2. `typecheck`: the strict type check (vue-tsc's, svelte-check's; Angular's strict compile covers it). `details` lists
    `path:line: message`.
 3. `browser`: React and your file render in a sandboxed headless Chrome. Every state (idle, hover, active) and every
-   step must match React at 99% or more (pixelmatch threshold 0.1), no DOM fact may differ after a step, no page error.
+   step must match React at 99% or more (pixelmatch threshold 0.1), no DOM fact may differ after a step, no page error,
+   and the page must show React's text and React's icons (each icon compared in its own box): a wrong digit or icon fails
+   here even when the pixel score passes. The reason names the text where it first differs, or the icon's box.
 4. `unmount`: after unmount, nothing may keep running (frames, timers, listeners, observers) that React does not leave.
    `gate` always runs it.
 

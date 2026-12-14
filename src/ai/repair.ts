@@ -151,6 +151,8 @@ export async function runRepair(file: string, options: RepairOptions): Promise<R
     targets: [target],
     compiled,
     unmount: true,
+    // the content check: the text and the SVG shapes on the page (a wrong icon or digit), as in gate
+    content: true,
     ...(discovered ? { steps } : { autoSteps: autoOption === undefined ? true : autoOption }),
     ...(files ? { files: { [target]: files } } : {}),
   });

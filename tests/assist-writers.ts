@@ -40,6 +40,9 @@ const n = ref(0);
 /** Vue: compiles and type-checks, but the card is dark: it renders differently. */
 export const VUE_WRONG_PIXELS = VUE_CORRECT.replace('bg-white p-4', 'bg-zinc-800 p-4');
 
+/** Vue: compiles, type-checks and looks right but for one digit (it counts from 1): a few pixels, under 1% of the page. */
+export const VUE_WRONG_DIGIT = VUE_CORRECT.replace('const n = ref(0);', 'const n = ref(1);');
+
 /** Vue: renders exactly, but starts an interval it never clears. */
 export const VUE_LEAKS = VUE_CORRECT.replace("import { ref } from 'vue';\nconst n = ref(0);", "import { onMounted, ref } from 'vue';\nconst n = ref(0);\nonMounted(() => {\n  window.setInterval(() => undefined, 1000);\n});");
 
