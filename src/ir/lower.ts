@@ -1,7 +1,9 @@
 import * as t from '@babel/types';
 import { markPickedKey } from './picked-keys.js';
 import { componentFactoriesAsComponents } from './component-factories.js';
-import { childAt, isNodeValue, setChildAt } from './walk.js';
+import { leftOutOf, READ_AT, takePropsApart } from './whole-props.js';
+import { methodType } from './types.js';
+import { childAt, isBlankText, isNodeValue, setChildAt } from './walk.js';
 import type { NodePath, Scope } from '@babel/traverse';
 import type { Diagnostic } from '../types.js';
 import { parseSource, print, traverse } from '../analyzer/parse.js';
@@ -27,8 +29,9 @@ import type {
   ScriptItem,
   TNode,
 } from './model.js';
+import { readsLiveMember } from './hook-reads.js';
 import { HOOK_VALUE_MARKUP } from './model.js';
-import { domAttributeName, domEventName } from './dom.js';
+import { domAttributeName, domEventName, isDomEventProp } from './dom.js';
 import { cloneWithRefs, renameFree, transform } from './rewrite.js';
 import { resolveMarkupReads, type MarkupRead } from './fragments.js';
 import { collectCompounds, resolveCompoundTags } from './compounds.js';
@@ -47,6 +50,8 @@ export interface LowerContext {
    * slot exactly as one declared in the file does.
    */
   heritageMembers?: (type: t.TSType) => ReadonlyMap<string, { type: t.TSType | null }> | null;
+  /** Whether such a type names every prop a caller can give: no element's attributes are in it, and nothing unseen. */
+  heritageIsClosed?: (type: t.TSType) => boolean;
   /**
    * Such a prop that code outside the markup also reads takes its declared kind too (Svelte: a snippet is a value that
    * code can test, `header !== undefined`). Otherwise it keeps the kind 'value' (Vue: a slot is invisible to that code,
@@ -59,12 +64,14 @@ export interface LowerContext {
    * values as it is, so it does not ask for this.
    */
   soleMarkupMembers?: boolean;
+  /** Takes a component's props apart where it passes them on whole, the listeners its type declares too (ir/whole-props). */
+  propsApart?: 'props' | 'listeners too';
 }
 
-const REACT_HOOKS = new Set([
+export const REACT_HOOKS = new Set([
   'useState', 'useReducer', 'useRef', 'useMemo', 'useCallback', 'useEffect', 'useLayoutEffect', 'useInsertionEffect', 'useId',
   'useContext', 'useImperativeHandle', 'useTransition', 'useDeferredValue', 'useSyncExternalStore', 'useDebugValue',
-  'useOptimistic', 'useActionState', 'useFormStatus', 'use',
+  'useOptimistic', 'useActionState', 'useFormStatus', 'use', 'useEffectEvent',
 ]);
 
 /** Framer Motion's element props; everything else on a motion element is an ordinary prop (exported for the targets). */
@@ -84,7 +91,7 @@ const MOTION_HOOKS = new Set([
 const HTML_ATTRIBUTE_TYPES: Record<string, string> = {
   HTMLAttributes: '', AllHTMLAttributes: '', ButtonHTMLAttributes: 'button', InputHTMLAttributes: 'input', AnchorHTMLAttributes: 'a',
   ImgHTMLAttributes: 'img', TextareaHTMLAttributes: 'textarea', SelectHTMLAttributes: 'select', LabelHTMLAttributes: 'label',
-  FormHTMLAttributes: 'form', SVGProps: 'svg', SVGAttributes: 'svg', CanvasHTMLAttributes: 'canvas', VideoHTMLAttributes: 'video',
+  FormHTMLAttributes: 'form', SVGProps: 'svg', SVGAttributes: 'svg', LucideProps: 'svg', CanvasHTMLAttributes: 'canvas', VideoHTMLAttributes: 'video',
   ComponentProps: '', ComponentPropsWithoutRef: '', ComponentPropsWithRef: '', DetailedHTMLProps: '',
 };
 
@@ -108,6 +115,35 @@ function takesProps(fn: t.Function): boolean {
   return !(t.isTSStringKeyword(note) || t.isTSNumberKeyword(note) || t.isTSBooleanKeyword(note) || t.isTSBigIntKeyword(note) || t.isTSSymbolKeyword(note) || t.isArrayPattern(param));
 }
 
+/**
+ * Whether a function with a component's name draws something, or stands in the markup for what it does: it builds
+ * elements, or all it gives back is its children, a portal or nothing (`function Shortcuts() { useEffect(…); return null; }`).
+ */
+export function isDrawn(fn: t.Node): boolean {
+  if (containsJSX(fn)) return true;
+  if (!t.isFunction(fn) || fn.async || fn.generator) return false;
+  const draws = (e: t.Expression): boolean => {
+    const x = unwrap(e);
+    if (t.isConditionalExpression(x)) return draws(x.consequent) && draws(x.alternate);
+    if (t.isLogicalExpression(x)) return draws(x.right);
+    if (t.isCallExpression(x)) return /^(?:ReactDOM\.)?createPortal$/.test(calleeText(x.callee));
+    return t.isNullLiteral(x) || t.isIdentifier(x, { name: 'children' }) || (t.isMemberExpression(x) && !x.computed && t.isIdentifier(x.property, { name: 'children' }));
+  };
+  if (!t.isBlockStatement(fn.body)) return draws(fn.body);
+  const given: (t.Expression | null | undefined)[] = [];
+  let callsHook = false;
+  const visit = (n: t.Node): void => {
+    if (t.isFunction(n)) return;
+    if (t.isReturnStatement(n)) given.push(n.argument);
+    if (hookName(n)) callsHook = true;
+    for (const key of t.VISITOR_KEYS[n.type] ?? []) for (const child of [childAt(n, key)].flat()) if (t.isNode(child)) visit(child);
+  };
+  visit(fn.body);
+  return given.every((e) => !e || draws(e)) && (callsHook || given.some(Boolean));
+}
+
+const calleeText = (callee: t.Node): string => (t.isIdentifier(callee) ? callee.name : t.isMemberExpression(callee) && !callee.computed && t.isIdentifier(callee.property) ? `${calleeText(callee.object)}.${callee.property.name}` : '');
+
 function isHookName(name: string): boolean {
   return /^use[A-Z0-9]/.test(name);
 }
@@ -128,6 +164,15 @@ export function unwrap(e: t.Expression): t.Expression {
       cur = cur.expression;
     } else return cur;
   }
+}
+
+/** `e` with another value inside the types said of it: `useContext(Ctx)!` with `ctx` in it is `ctx!`. */
+function within(e: t.Expression, value: t.Expression): t.Expression {
+  if (t.isParenthesizedExpression(e)) return within(e.expression, value);
+  if (t.isTSNonNullExpression(e)) return t.tsNonNullExpression(within(e.expression, value));
+  if (t.isTSAsExpression(e)) return t.tsAsExpression(within(e.expression, value), e.typeAnnotation);
+  if (t.isTSSatisfiesExpression(e)) return t.tsSatisfiesExpression(within(e.expression, value), e.typeAnnotation);
+  return value;
 }
 
 /** Strips only the parentheses around an expression: its `as T`, `satisfies T` and `!` stay (they type the value). */
@@ -182,6 +227,13 @@ function contextRead(node: t.Node | null | undefined, react: ReactImports): { ho
   return arg && t.isIdentifier(arg) ? { hook: name, context: arg.name, call: node } : null;
 }
 
+/** Whether an expression reads a context as it is computed (not in a function it makes). */
+function readsContext(node: t.Node, react: ReactImports): boolean {
+  if (contextRead(node, react)) return true;
+  if (t.isFunction(node)) return false;
+  return (t.VISITOR_KEYS[node.type] ?? []).some((key) => [Reflect.get(node, key) as unknown].flat().some((child) => t.isNode(child) && readsContext(child, react)));
+}
+
 function typeParam(call: t.CallExpression): t.TSType | null {
   return call.typeParameters?.params[0] ?? null;
 }
@@ -214,7 +266,7 @@ function docOf(node: t.Node): string | null {
 interface PropsTypeInfo {
   members: Map<string, { type: t.TSType | null; optional: boolean; doc: string | null }>;
   heritage: t.TSType[];
-  extendsHtml: { react: string; element: string; anyElement?: boolean } | null;
+  extendsHtml: ComponentIR['extendsHtml'];
   typeName: string | null;
   type: t.TSType | null;
 }
@@ -231,7 +283,7 @@ function readPropsType(param: t.Node | undefined, program: t.Program, override: 
       if (t.isTSPropertySignature(m) && (t.isIdentifier(m.key) || t.isStringLiteral(m.key))) {
         const name = t.isIdentifier(m.key) ? m.key.name : m.key.value;
         info.members.set(name, { type: m.typeAnnotation?.typeAnnotation ?? null, optional: !!m.optional, doc: docOf(m) });
-      }
+      } else if (t.isTSMethodSignature(m) && t.isIdentifier(m.key) && m.kind === 'method') info.members.set(m.key.name, { type: methodType(m), optional: !!m.optional, doc: docOf(m) });
     }
   };
   // Framer's `HTMLMotionProps<'button'>` (imported from a motion package): the element's attributes, and its motion
@@ -258,6 +310,10 @@ function readPropsType(param: t.Node | undefined, program: t.Program, override: 
       const match = el?.match(/^(?:HTML|SVG)(\w*?)Element$/);
       if (match && !element) element = (match[1] ?? '').toLowerCase() || 'div';
       if (name === 'DetailedHTMLProps') return readHeritage(el, first.typeParameters);
+      if (el && !match && /^ComponentProps/.test(name)) {
+        info.extendsHtml = { react: 'HTMLAttributes', element: 'div', anyElement: true, anyTag: true };
+        return true;
+      }
       if (el === 'HTMLElement') {
         info.extendsHtml = { react: name, element: element || 'div', anyElement: true };
         return true;
@@ -290,7 +346,8 @@ function readPropsType(param: t.Node | undefined, program: t.Program, override: 
           found = true;
           for (const h of decl.extends ?? []) {
             const hName = t.isIdentifier(h.expression) ? h.expression.name : t.isTSQualifiedName(h.expression) ? h.expression.right.name : null;
-            if (!readHeritage(hName, h.typeParameters) && hName) visit(t.tsTypeReference(t.identifier(hName), h.typeParameters ?? null));
+            // with the place it stands at: the types of its members are asked for there
+            if (!readHeritage(hName, h.typeParameters) && hName) visit(Object.assign(t.tsTypeReference(t.identifier(hName), h.typeParameters ?? null), { loc: h.loc, start: h.start, end: h.end }));
           }
           readMembers(decl.body.body);
         } else if (t.isTSTypeAliasDeclaration(decl) && decl.id.name === name) {
@@ -545,6 +602,19 @@ interface TemplateCtx {
   hookMarkup?: (hook: string, member: string) => HookMarkup | null;
   /** imports a name an exported hook's markup reads into the component's file (see markupImportOf) */
   importInto?: (i: HookMarkupImport) => void;
+  /** the tests this place stands behind, outermost first: whether each held or failed (see wholeList) */
+  guards?: readonly { test: t.Expression; held: boolean }[];
+}
+
+/** Lowers what stands behind a test. */
+function behind<T>(ctx: TemplateCtx, guards: readonly { test: t.Expression; held: boolean }[], lower: () => T): T {
+  const before = ctx.guards;
+  ctx.guards = [...(before ?? []), ...guards];
+  try {
+    return lower();
+  } finally {
+    ctx.guards = before;
+  }
 }
 
 /**
@@ -616,7 +686,7 @@ function propByLocal(ctx: TemplateCtx, name: string): PropDecl | undefined {
 }
 
 function isEmptyChild(e: t.Node): boolean {
-  return t.isNullLiteral(e) || t.isBooleanLiteral(e) || t.isIdentifier(e, { name: 'undefined' }) || t.isJSXEmptyExpression(e);
+  return t.isNullLiteral(e) || t.isBooleanLiteral(e) || t.isIdentifier(e, { name: 'undefined' }) || t.isJSXEmptyExpression(e) || (t.isArrayExpression(e) && !e.elements.length);
 }
 
 /** `createPortal(…)` or `ReactDOM.createPortal(…)`. */
@@ -731,6 +801,39 @@ function flatMapRows(fn: t.ArrowFunctionExpression | t.FunctionExpression): t.Ar
   return ok ? copy : null;
 }
 
+/**
+ * Whether a choice may come out as markup the component was given (`children ?? 'nobody'`, `label || children`): a slot
+ * is no value to choose, so the choice is written as branches. Children or a prop typed as text are values.
+ */
+function showsWhatIsGiven(e: t.Expression, ctx: TemplateCtx): boolean {
+  const x = unwrap(e);
+  if (t.isLogicalExpression(x)) return (x.operator !== '&&' && showsWhatIsGiven(x.left, ctx)) || showsWhatIsGiven(x.right, ctx);
+  if (t.isConditionalExpression(x)) return showsWhatIsGiven(x.consequent, ctx) || showsWhatIsGiven(x.alternate, ctx);
+  const member = t.isMemberExpression(x) && !x.computed && ctx.propsObject && t.isIdentifier(x.object, { name: ctx.propsObject }) && t.isIdentifier(x.property) ? x.property.name : null;
+  if (!member && (!t.isIdentifier(x) || ctx.jsxLocals.has(x.name) || ctx.rows.some((r) => r.has(x.name)))) return false;
+  const prop = member ? ctx.ir.props?.find((p) => p.key === member) : propByLocal(ctx, (x as t.Identifier).name);
+  if (member === 'children' && !prop) return true;
+  if (prop?.kind !== 'children' && prop?.kind !== 'node') return false;
+  const { type } = prop;
+  const text = (y: t.TSType): boolean => t.isTSStringKeyword(y) || t.isTSNumberKeyword(y) || t.isTSUndefinedKeyword(y) || t.isTSNullKeyword(y) || (t.isTSLiteralType(y) && !t.isUnaryExpression(y.literal)) || (t.isTSArrayType(y) && text(y.elementType)) || (t.isTSParenthesizedType(y) && text(y.typeAnnotation)) || (t.isTSUnionType(y) && y.types.every(text));
+  return !type || !text(type);
+}
+
+/** Whether a list written out holds markup, and whatever it takes in from another list (`...rows`) is markup too. */
+function holdsList(list: t.ArrayExpression, ctx: TemplateCtx): boolean {
+  const taken = (e: t.Expression): boolean => {
+    const x = unwrap(e);
+    if (t.isArrayExpression(x)) return !x.elements.length || holdsList(x, ctx);
+    if (t.isConditionalExpression(x)) return taken(x.consequent) && taken(x.alternate);
+    if (t.isIdentifier(x)) {
+      const local = ctx.jsxLocals.get(x.name);
+      return ctx.markupLists.has(x.name) || (!!local && taken(local));
+    }
+    return t.isCallExpression(x) && t.isMemberExpression(x.callee) && t.isIdentifier(x.callee.property, { name: 'map' }) && containsJSX(x);
+  };
+  return list.elements.every((item) => (t.isSpreadElement(item) ? taken(item.argument) : t.isExpression(item))) && list.elements.some((item) => t.isSpreadElement(item) || (t.isExpression(item) && holdsMarkup(item, ctx)));
+}
+
 function lowerChild(e: t.Expression, ctx: TemplateCtx): TNode[] {
   const expr = unwrap(e);
   if (isEmptyChild(expr)) return [];
@@ -742,27 +845,36 @@ function lowerChild(e: t.Expression, ctx: TemplateCtx): TNode[] {
   if (t.isLogicalExpression(expr) && expr.operator === '&&') {
     // React renders a falsy left side that is a number (`0`, `NaN`): ir/falsy settles it with the left side's type
     const rendersFalsy = !neverNumber(expr.left) && !holdsMarkup(expr.left, ctx);
-    return [{ type: 'if', branches: [{ test: expr.left, children: lowerChild(expr.right, ctx) }], ...(rendersFalsy ? { rendersFalsy } : {}) }];
+    return [{ type: 'if', branches: [{ test: expr.left, children: behind(ctx, [{ test: expr.left, held: true }], () => lowerChild(expr.right, ctx)) }], ...(rendersFalsy ? { rendersFalsy } : {}) }];
   }
   // `line || undefined`: the empty side renders what the left side's falsy value would (nothing)
-  if (t.isLogicalExpression(expr) && (expr.operator === '||' || expr.operator === '??') && isEmptyChild(unwrap(expr.right))) return lowerChild(expr.left, ctx);
-  if (t.isLogicalExpression(expr) && (expr.operator === '||' || expr.operator === '??') && holdsMarkup(expr.right, ctx)) {
+  if (t.isLogicalExpression(expr) && (expr.operator === '||' || expr.operator === '??') && isEmptyChild(unwrap(expr.right))) {
+    // (but for a 0 or NaN, which `||` leaves out and which shows by itself: ir/falsy settles it with the left side's type)
+    if (expr.operator === '??' || neverNumber(expr.left) || holdsMarkup(expr.left, ctx)) return lowerChild(expr.left, ctx);
+    return [{ type: 'if', branches: [{ test: expr.left, children: lowerChild(t.cloneNode(expr.left), ctx) }], dropsFalsy: true }];
+  }
+  if (t.isLogicalExpression(expr) && (expr.operator === '||' || expr.operator === '??') && (holdsMarkup(expr.right, ctx) || showsWhatIsGiven(expr, ctx))) {
     const test = expr.operator === '??' ? t.binaryExpression('!=', expr.left, t.nullLiteral()) : expr.left;
     return [{ type: 'if', branches: [{ test, children: lowerChild(t.cloneNode(expr.left), ctx) }, { test: null, children: lowerChild(expr.right, ctx) }] }];
   }
   if (t.isConditionalExpression(expr)) {
     const branches: { test: t.Expression | null; children: TNode[] }[] = [];
+    const failed: { test: t.Expression; held: boolean }[] = [];
     let cur: t.Expression = expr;
     while (t.isConditionalExpression(cur)) {
-      branches.push({ test: cur.test, children: lowerChild(cur.consequent, ctx) });
+      const { test, consequent } = cur;
+      branches.push({ test, children: behind(ctx, [...failed, { test, held: true }], () => lowerChild(consequent, ctx)) });
+      failed.push({ test, held: false });
       cur = unwrap(cur.alternate);
     }
-    const last = lowerChild(cur, ctx);
+    const otherwise = cur;
+    const last = behind(ctx, failed, () => lowerChild(otherwise, ctx));
     // an else arm that is itself a choice (`a ? x : list?.map(…)`) continues the chain (`v-else-if`, `{:else if}`)
     const only = last.length === 1 ? last[0] : undefined;
     if (only?.type === 'if' && !only.rendersFalsy) branches.push(...only.branches);
     else if (last.length) branches.push({ test: null, children: last });
-    return [{ type: 'if', branches }];
+    const leavesNothing = !last.length && (t.isNullLiteral(otherwise) || t.isIdentifier(otherwise, { name: 'undefined' }));
+    return [{ type: 'if', branches, ...(leavesNothing ? { leavesNothing: true as const } : {}) }];
   }
   if (t.isCallExpression(expr) && t.isMemberExpression(expr.callee) && t.isIdentifier(expr.callee.property, { name: 'map' }) && (t.isArrowFunctionExpression(expr.arguments[0]) || t.isFunctionExpression(expr.arguments[0]))) {
     return [lowerMap(expr.callee.object as t.Expression, expr.arguments[0], ctx)];
@@ -784,7 +896,7 @@ function lowerChild(e: t.Expression, ctx: TemplateCtx): TNode[] {
   const optionalMap = optionalMapSource(expr);
   if (optionalMap) {
     const test = t.binaryExpression('!=', t.cloneNode(optionalMap.source, true), t.nullLiteral());
-    return [{ type: 'if', branches: [{ test, children: [lowerMap(optionalMap.source, optionalMap.fn, ctx)] }] }];
+    return [{ type: 'if', branches: [{ test, children: [behind(ctx, [{ test, held: true }], () => lowerMap(optionalMap.source, optionalMap.fn, ctx))] }] }];
   }
   // Array.from(source, (item, i) => <el/>): the same loop, written without .map
   if (t.isCallExpression(expr) && t.isMemberExpression(expr.callee) && t.isIdentifier(expr.callee.object, { name: 'Array' }) && t.isIdentifier(expr.callee.property, { name: 'from' }) && expr.arguments.length === 2 && t.isExpression(expr.arguments[0]) && (t.isArrowFunctionExpression(expr.arguments[1]) || t.isFunctionExpression(expr.arguments[1]))) {
@@ -874,6 +986,8 @@ function lowerChild(e: t.Expression, ctx: TemplateCtx): TNode[] {
       return [portal];
     }
   }
+  // `[<dt key="name" />, note && <dd key="note" />, ...rows.map(…)]`: the items of the list, one after another
+  if (t.isArrayExpression(expr) && holdsList(expr, ctx)) return expr.elements.flatMap((item) => (t.isSpreadElement(item) ? lowerChild(item.argument, ctx) : t.isExpression(item) ? lowerChild(item, ctx) : []));
   if (containsJSX(expr)) {
     const reason = 'JSX inside an expression the compiler cannot turn into a template (a value holding elements, a render callback or similar).';
     ctx.diag('jsx-in-expression', 'error', reason, expr);
@@ -1470,6 +1584,9 @@ function lowerFragment(name: string, source: t.ArrowFunctionExpression | t.Funct
   setFragmentSource(def, fn);
   ctx.fragments.set(name, def);
   ctx.fragmentStack.push(name);
+  // a helper is written once for all its calls, so the tests around this one say nothing about it
+  const { guards } = ctx;
+  ctx.guards = undefined;
   // a loop in the helper's markup reads its parameters and values as a row reads its own
   const helperScope = new Map<string, t.Identifier>(params.map((p) => [p.name, p]));
   for (const l of locals) for (const id of Object.values(t.getBindingIdentifiers(l, false)).flat()) helperScope.set(id.name, id);
@@ -1484,6 +1601,7 @@ function lowerFragment(name: string, source: t.ArrowFunctionExpression | t.Funct
     def.template = children.length === 1 && children[0] ? children[0] : { type: 'fragment', children };
   } finally {
     ctx.fragmentStack.pop();
+    ctx.guards = guards;
     ctx.rows.pop();
   }
   return def;
@@ -1619,7 +1737,91 @@ function returnChain(stmt: t.Statement): { branches: { test: t.Expression; value
   return otherwise ? { branches, otherwise } : null;
 }
 
-function lowerMap(iterable: t.Expression, fn: t.ArrowFunctionExpression | t.FunctionExpression, ctx: TemplateCtx): TNode {
+/**
+ * `list.map((x, i, all) => …)`: a template loop has no name for the whole list, so a row reads the list itself. One that
+ * is worked out (`rows.filter(keep).map(…)`) becomes a value of the component first, so no row works it out again; behind
+ * a test (`data && data.rows.filter(keep).map(…)`) it takes the test with it. Gives the list to loop over.
+ */
+function wholeList(iterable: t.Expression, fn: t.ArrowFunctionExpression | t.FunctionExpression, ctx: TemplateCtx): t.Expression {
+  const param = fn.params[2];
+  if (!param) return iterable;
+  const reads = t.isIdentifier(param) ? readsOf(param.name, fn) : null;
+  if (reads && !reads.length) return iterable;
+  const rowNames = new Set([...ctx.rows, ...fn.params.map((p) => Object.values(t.getBindingIdentifiers(p, false)).flat().map((id) => [id.name, id] as const))].flatMap((r) => [...r].map(([name]) => name)));
+  const list = unwrap(iterable);
+  let root: t.Expression = list;
+  while (t.isMemberExpression(root) && !root.computed) root = root.object as t.Expression;
+  const declared = new Set<string>();
+  t.traverseFast(fn.body, (n) => {
+    if (t.isVariableDeclarator(n)) for (const name of patternNames(n.id)) declared.add(name);
+  });
+  const own = new Set(fn.params.flatMap((p) => patternNames(p as t.LVal)));
+  let source: t.Expression | null = t.isIdentifier(root) && !own.has(root.name) && !declared.has(root.name) ? list : null;
+  const insideRow = namesRead(iterable).names.some((n) => ctx.rows.some((r) => r.has(n)));
+  if (reads && !source && !insideRow) {
+    let name = 'list';
+    for (let i = 2; ctx.ir.bindings.has(name) || ctx.ir.moduleNames.has(name) || rowNames.has(name) || declared.has(name) || ctx.renderFns.has(name) || ctx.jsxLocals.has(name); i++) name = `list${i}`;
+    source = t.identifier(name);
+    ctx.ir.refs.set(source, name);
+    ctx.ir.items.push({ kind: 'derived', id: t.identifier(name), names: [name], init: behindItsTests(iterable, ctx), memo: false, type: null, declKind: 'const' });
+    declare(ctx.ir, { name, kind: 'derived', reactive: false });
+  }
+  if (!reads || !source) {
+    ctx.diag('map-list', 'error', `The row reads the whole list, the third argument of .map(), ${reads ? 'and that list is worked out inside another row' : 'taken apart by a pattern'}: a template loop has no name for it. Name the list before the loop and read that name.`, param);
+    return iterable;
+  }
+  const refs = ctx.ir.refs;
+  const copy = (n: t.Expression): t.Expression => {
+    const made = t.cloneNode(n, true);
+    if (t.isIdentifier(n) && refs.has(n)) refs.set(made, refs.get(n)!);
+    if (t.isMemberExpression(n) && t.isMemberExpression(made)) made.object = copy(n.object as t.Expression);
+    return made;
+  };
+  const whole = source;
+  for (const put of reads) put(copy(whole));
+  return source === list ? iterable : source;
+}
+
+/** `data ? data.rows.filter(keep) : []`: a list taken out of the tests it stood behind asks those that are about what it reads. */
+function behindItsTests(list: t.Expression, ctx: TemplateCtx): t.Expression {
+  const read = new Set(namesRead(list).names);
+  let out = list;
+  for (const { test, held } of [...(ctx.guards ?? [])].reverse()) {
+    const { names } = namesRead(test);
+    if (!names.some((n) => read.has(n)) || names.some((n) => ctx.rows.some((r) => r.has(n)))) continue;
+    const asked = cloneWithRefs(test, ctx.ir);
+    out = held ? t.conditionalExpression(asked, out, t.arrayExpression([])) : t.conditionalExpression(asked, t.arrayExpression([]), out);
+    for (const name of names) read.add(name);
+  }
+  return out;
+}
+
+/** Where a function reads one of its parameters: for each place, what puts another value there. */
+function readsOf(name: string, fn: t.ArrowFunctionExpression | t.FunctionExpression): ((value: t.Expression) => void)[] {
+  const puts: ((value: t.Expression) => void)[] = [];
+  const visit = (n: t.Node): void => {
+    for (const key of t.VISITOR_KEYS[n.type] ?? []) {
+      const child = childAt(n, key);
+      const look = (c: unknown, put: (value: t.Expression) => void): void => {
+        if (!t.isNode(c)) return;
+        if (t.isIdentifier(c, { name }) && t.isReferenced(c, n)) {
+          puts.push((value) => {
+            if (t.isObjectProperty(n)) n.shorthand = false;
+            put(value);
+          });
+        } else if (!(t.isFunction(c) && c.params.some((p) => patternNames(p as t.LVal).includes(name)))) visit(c);
+      };
+      if (Array.isArray(child)) child.forEach((c, i) => look(c, (value) => (child[i] = value)));
+      else look(child, (value) => setChildAt(n, key, value));
+    }
+  };
+  visit(t.arrowFunctionExpression([], fn.body));
+  if (t.isIdentifier(fn.body, { name })) return [(value) => (fn.body = value)];
+  return puts;
+}
+
+function lowerMap(mapped: t.Expression, fn: t.ArrowFunctionExpression | t.FunctionExpression, ctx: TemplateCtx): TNode {
+  const iterable = wholeList(mapped, fn, ctx);
   const [itemParam, indexParam] = fn.params;
   const item = itemParam && (t.isIdentifier(itemParam) || t.isObjectPattern(itemParam) || t.isArrayPattern(itemParam)) ? itemParam : null;
   const index = t.isIdentifier(indexParam) ? indexParam.name : null;
@@ -1776,10 +1978,40 @@ function lowerMap(iterable: t.Expression, fn: t.ArrowFunctionExpression | t.Func
         children = [{ type: 'if', branches: chain }];
       }
     }
+    if (!key) {
+      const own = rowKey(children, index, fn, ctx.ir);
+      if (own) return { type: 'for', iterable, item, index: own.index, key: own.key, locals, children: own.children };
+    }
     return { type: 'for', iterable, item, index, key, locals, children };
   } finally {
     ctx.rows.pop();
   }
+}
+
+/**
+ * Rows that differ (`item === 'gap' ? <span key={`gap-${i}`}/> : <button key={item}/>`) each say their key where they are
+ * built, and React finds a row again by it wherever it moved. A template's loop needs the key itself: with it on the
+ * row's element, a row whose neighbours changed would be made anew, and lose its focus and state. What has no key of its
+ * own (a skipped row) goes by its position, as in React.
+ */
+function rowKey(children: TNode[], index: string | null, row: t.Function, ir: FunctionIR): { key: t.Expression; index: string; children: TNode[] } | null {
+  const [choice] = children;
+  if (children.length !== 1 || choice?.type !== 'if') return null;
+  const keyOf = (nodes: TNode[]): t.Expression | null => (nodes.length === 1 && nodes[0]?.type === 'keyed' ? nodes[0].key : null);
+  if (!choice.branches.some((b) => keyOf(b.children))) return null;
+  let place = index;
+  if (!place) {
+    const taken = new Set(ir.bindings.keys());
+    t.traverseFast(row, (n) => void (t.isIdentifier(n) && taken.add(n.name)));
+    place = 'index';
+    for (let i = 2; taken.has(place); i++) place = `index${i}`;
+  }
+  const byPlace = (): t.Expression => t.templateLiteral([t.templateElement({ raw: 'row ', cooked: 'row ' }), t.templateElement({ raw: '', cooked: '' }, true)], [t.identifier(place)]);
+  const last = choice.branches.at(-1);
+  let key: t.Expression = last && !last.test ? (keyOf(last.children) ?? byPlace()) : byPlace();
+  for (const b of [...choice.branches].reverse()) if (b.test) key = t.conditionalExpression(cloneWithRefs(b.test, ir), keyOf(b.children) ?? byPlace(), key);
+  const branches = choice.branches.map((b) => ({ ...b, children: b.children.flatMap((c) => (c.type === 'keyed' && b.children.length === 1 ? c.children : [c])) }));
+  return { key, index: place, children: [{ ...choice, branches }] };
 }
 
 /**
@@ -1996,7 +2228,7 @@ function appliesRenderProp(fn: t.Function): { fn: string; args: string[] } | nul
   if (t.isBlockStatement(body)) body = body.body.length === 1 && t.isReturnStatement(body.body[0]) ? body.body[0].argument : null;
   let call: t.Node | null | undefined = body ? unwrap(body as t.Expression) : null;
   if (t.isJSXFragment(call)) {
-    const kids = call.children.filter((c) => !(t.isJSXText(c) && !c.value.trim()));
+    const kids = call.children.filter((c) => !(t.isJSXText(c) && isBlankText(c.value)));
     const only = kids.length === 1 ? kids[0] : undefined;
     call = t.isJSXExpressionContainer(only) && t.isExpression(only.expression) ? unwrap(only.expression) : null;
   }
@@ -2110,12 +2342,12 @@ function lowerJSX(node: t.JSXElement | t.JSXFragment, ctx: TemplateCtx): TNode {
     return { type: 'fragment', children };
   }
   // React's <Suspense> shows its fallback while something inside suspends (a lazy component, use() of a promise, a
-  // data library). Nothing in converted output suspends (async components, use() and lazy() are refused, a foreign
-  // component is refused), so it renders its children and the fallback never shows
+  // data library). Nothing in converted output suspends (async components and use() are refused, what lazy() loads is
+  // imported (written/lazy.ts), a foreign component is refused), so it renders its children and the fallback never shows
   const reactName = opening.name.type === 'JSXIdentifier' ? ctx.react.named.get(fullName) : t.isJSXMemberExpression(opening.name) && t.isJSXIdentifier(opening.name.object) && ctx.react.namespaces.has(opening.name.object.name) ? opening.name.property.name : undefined;
   if (reactName === 'Suspense') {
     const fallback = opening.attributes.some((a) => t.isJSXAttribute(a) && t.isJSXIdentifier(a.name, { name: 'fallback' }));
-    ctx.diag('suspense', 'info', `<${fullName}> renders its children: nothing in the converted output suspends (async components, use() and lazy() are not converted), so ${fallback ? 'its fallback would never show and is left out' : 'it has nothing to wait for'}.`, node);
+    ctx.diag('suspense', 'info', `<${fullName}> renders its children: nothing in the converted output suspends (async components and use() are not converted, and what lazy() loads is imported), so ${fallback ? 'its fallback would never show and is left out' : 'it has nothing to wait for'}.`, node);
     return { type: 'fragment', children };
   }
   let motion: Record<string, t.Expression> | null = null;
@@ -2144,7 +2376,8 @@ function lowerJSX(node: t.JSXElement | t.JSXFragment, ctx: TemplateCtx): TNode {
     const slot = restChildrenSlot(ctx);
     if (slot) children.push(slot);
   }
-  const element: ElementNode = { type: 'element', tag, component, motion, attrs, children };
+  const line = node.loc?.start.line;
+  const element: ElementNode = { type: 'element', tag, ...(line ? { line } : {}), component, motion, attrs, children };
   if (key) return { type: 'keyed', key, children: [element] };
   return element;
 }
@@ -2282,17 +2515,23 @@ function lowerAttributes(
       continue;
     }
     const outName = component ? (name === 'className' ? 'class' : name) : domAttributeName(name);
-    if (expr === null) attrs.push({ kind: 'bool', name: outName });
-    else if (t.isStringLiteral(expr)) attrs.push({ kind: 'static', name: outName, value: expr.value });
+    // `aria-hidden` alone is true, which React writes as the word: an empty `aria-hidden=""` means it is not hidden
+    const starts = !component && (name === 'defaultValue' || name === 'defaultChecked') ? { starts: true as const } : {};
+    if (expr === null && (/^(aria|data)-/.test(name) || (!component && TRUE_AS_A_WORD.has(name)))) attrs.push({ kind: 'static', name: outName, value: 'true' });
+    else if (expr === null) attrs.push({ kind: 'bool', name: outName, ...starts });
+    else if (t.isStringLiteral(expr)) attrs.push({ kind: 'static', name: outName, value: expr.value, ...starts });
     else {
       const inner = unwrap(expr);
-      if (t.isStringLiteral(inner)) attrs.push({ kind: 'static', name: outName, value: inner.value });
-      else if (t.isTemplateLiteral(inner) && inner.expressions.length === 0) attrs.push({ kind: 'static', name: outName, value: inner.quasis[0]?.value.cooked ?? '' });
-      else attrs.push({ kind: 'expr', name: outName, expr });
+      if (t.isStringLiteral(inner)) attrs.push({ kind: 'static', name: outName, value: inner.value, ...starts });
+      else if (t.isTemplateLiteral(inner) && inner.expressions.length === 0) attrs.push({ kind: 'static', name: outName, value: inner.quasis[0]?.value.cooked ?? '', ...starts });
+      else attrs.push({ kind: 'expr', name: outName, expr, ...starts });
     }
   }
   return { attrs, key, motionProps };
 }
+
+/** Attributes that are no switches: their value is the word `true` or `false`, and React writes it (BOOLEANISH_STRING of react-dom). */
+const TRUE_AS_A_WORD: ReadonlySet<string> = new Set(['contentEditable', 'draggable', 'spellCheck', 'value', 'autoReverse', 'externalResourcesRequired', 'focusable', 'preserveAlpha']);
 
 function newFunctionIR(name: string, file: string): FunctionIR {
   return { name, file, items: [], bindings: new Map(), refs: new WeakMap(), diagnostics: [], moduleNames: new Set() };
@@ -2314,6 +2553,8 @@ function lowerBody(
   /** moves a type declared in the body to module level; false when it cannot go there */
   hoistType: (stmt: t.TSTypeAliasDeclaration | t.TSInterfaceDeclaration) => boolean = () => false,
 ): { returns: t.Expression | null; early: { test: t.Expression; value: t.Expression | null }[] } {
+  // `const useTheme = () => useContext(Theme)`: the context is read in a body, as in the long form
+  if (t.isExpression(fnPath.node.body) && readsContext(fnPath.node.body, tctx.react)) fnPath.node.body = t.blockStatement([t.returnStatement(fnPath.node.body)]);
   const body = fnPath.node.body;
   const early: { test: t.Expression; value: t.Expression | null }[] = [];
   if (t.isExpression(body)) return { returns: body, early };
@@ -2354,7 +2595,7 @@ function lowerBody(
       const visit = (child: unknown, set: (n: t.Node) => void): void => {
         if (!t.isNode(child) || t.isFunction(child)) return;
         const read = contextRead(t.isExpression(child) ? unwrap(child) : child, tctx.react);
-        if (read) set(readContext(read, null));
+        if (read) set(t.isExpression(child) ? within(child, readContext(read, null)) : readContext(read, null));
         else liftNested(child);
       };
       if (Array.isArray(value)) value.forEach((v, i) => visit(v, (n) => (value[i] = n)));
@@ -2366,11 +2607,11 @@ function lowerBody(
       stmt.declarations = stmt.declarations.filter((d) => {
         const read = d.init ? contextRead(unwrap(d.init), tctx.react) : null;
         if (!read) return true;
-        if (t.isIdentifier(d.id)) {
+        if (t.isIdentifier(d.id) && asserted(d.init!) === read.call) {
           readContext(read, d.id.name);
           return false;
         }
-        d.init = readContext(read, null);
+        d.init = within(d.init!, readContext(read, null));
         return true;
       });
       if (!stmt.declarations.length) return [];
@@ -2681,7 +2922,23 @@ function lowerBody(
         const id = decl.id;
         if (!t.isLVal(id)) continue;
         if (hook && call) {
+          // `const [, redraw] = useState(0)`: the state nobody reads is named after its setter
+          if ((hook === 'useState' || hook === 'useReducer') && t.isArrayPattern(id) && !id.elements[0] && t.isIdentifier(id.elements[1])) {
+            const setter = id.elements[1].name;
+            const base = /^set[A-Z]/.test(setter) ? `${setter.charAt(3).toLowerCase()}${setter.slice(4)}` : `${setter}State`;
+            let name = base;
+            for (let i = 2; ir.bindings.has(name) || fnPath.scope.hasBinding(name); i++) name = `${base}${i}`;
+            id.elements[0] = t.identifier(name);
+          }
           lowerHookDeclaration(hook, call, id, stmt, ir, ctx, diag);
+          const reducer = ir.items.at(-1);
+          // (`history<T>` names the function `history`)
+          const named = reducer?.kind === 'reducer' && t.isTSInstantiationExpression(reducer.reducer) ? reducer.reducer.expression : reducer?.kind === 'reducer' ? reducer.reducer : null;
+          if (reducer?.kind === 'reducer' && t.isIdentifier(named)) {
+            const at = fnPath.scope.getBinding(named.name)?.path.node;
+            const made = t.isVariableDeclarator(at) ? at.init : at;
+            if (t.isFunction(made)) reducer.declared = made;
+          }
           continue;
         }
         if (t.isObjectPattern(id) && propsObject && t.isIdentifier(init, { name: propsObject }) && mergeProps(id)) continue;
@@ -2891,6 +3148,12 @@ function lowerBody(
   const settle = (item: ScriptItem): ScriptItem[] => {
     const jsx = item.kind === 'block' ? item.statements.some((s) => markup(s)) : item.kind === 'derived' ? markup(item.init) : item.kind === 'function' && !isComponent ? markup(item.node) : false;
     if (!jsx) return [item];
+    if (isComponent && ((item.kind === 'derived' && item.memo) || (item.kind === 'block' && item.returns)) && item.deps) {
+      const code = item.kind === 'derived' ? item.init : t.blockStatement(item.statements);
+      const name = item.kind === 'derived' ? item.names.join(', ') : item.name;
+      const each = differsEachTime(code, fnPath.scope);
+      if (each) diag('memo-markup', 'warning', `${name} is markup React makes once for its list and keeps. A template has no markup that is kept: ${each} in it is asked again when the template is worked out again, so what it shows then changes. Keep the values in the useMemo (or useState(() => …)) and write the markup from them.`, code.loc ? code : (item.deps[0] ?? (item.kind === 'block' ? item.statements[0] : null)));
+    }
     // `const squares = useMemo(() => cells.map((c) => <i/>), [cells])`: markup, written where the template renders it;
     // an effect listing it follows what React re-created it on
     if (item.kind === 'derived' && item.memo && item.deps && isComponent && t.isIdentifier(item.id) && !readOutsideDeps(item.id.name, ir, item)) {
@@ -3767,6 +4030,8 @@ function lowerHookDeclaration(
 ): void {
   const arg0 = call.arguments[0];
   const first = arg0 && t.isExpression(arg0) ? arg0 : null;
+  // a hook of the project may have the name of one of React's
+  if (REACT_HOOKS.has(hook) && ctx.importedHook(hook)) return lowerCustomHook(hook, call, id, stmt, ir, ctx, diag);
   switch (hook) {
     case 'useState': {
       if (!t.isArrayPattern(id)) break;
@@ -3776,8 +4041,10 @@ function lowerHookDeclaration(
       if (init && (t.isArrowFunctionExpression(init) || t.isFunctionExpression(init)) && init.params.length === 0) {
         init = t.isExpression(init.body) ? init.body : t.callExpression(t.parenthesizedExpression(init), []);
       }
+      // a function under a name is called for the first value (ir/starting-functions settles it with its type)
+      const givenBare = !!init && init === first && (t.isIdentifier(init) || t.isMemberExpression(init) || t.isOptionalMemberExpression(init) || t.isCallExpression(init)) && !t.isIdentifier(init, { name: 'undefined' });
       const setter = t.isIdentifier(setterId) ? setterId.name : null;
-      ir.items.push({ kind: 'state', name: valueId.name, setter, init, type: typeParam(call) });
+      ir.items.push({ kind: 'state', name: valueId.name, setter, init, type: typeParam(call), ...(givenBare ? { givenBare } : {}) });
       declare(ir, { name: valueId.name, kind: 'state', reactive: true });
       if (setter) declare(ir, { name: setter, kind: 'setter', reactive: false, state: valueId.name });
       return;
@@ -3785,8 +4052,10 @@ function lowerHookDeclaration(
     case 'useReducer': {
       if (!t.isArrayPattern(id)) break;
       const [valueId, dispatchId] = id.elements;
-      const init = call.arguments[1];
-      if (!t.isIdentifier(valueId) || !t.isIdentifier(dispatchId) || !first || !init || !t.isExpression(init) || call.arguments.length > 2) break;
+      const [, given, initializer] = call.arguments;
+      if (!t.isIdentifier(valueId) || !t.isIdentifier(dispatchId) || !first || !given || !t.isExpression(given) || (initializer && !t.isExpression(initializer))) break;
+      // `useReducer(reducer, given, makeFirst)`: the first state is what the function makes of the second argument
+      const init = !initializer || t.isIdentifier(initializer, { name: 'undefined' }) ? given : t.callExpression(t.isFunction(initializer) ? t.parenthesizedExpression(initializer) : initializer, [given]);
       ir.items.push({ kind: 'reducer', name: valueId.name, dispatch: dispatchId.name, reducer: first, init });
       declare(ir, { name: valueId.name, kind: 'reducer', reactive: true });
       declare(ir, { name: dispatchId.name, kind: 'dispatch', reactive: false });
@@ -3808,17 +4077,19 @@ function lowerHookDeclaration(
       if (t.isExpression(first.body)) {
         ir.items.push({ kind: 'derived', id, names, init: first.body, memo: true, type: memoType, declKind: 'const', ...memoDeps });
       } else if (t.isIdentifier(id)) {
-        ir.items.push({ kind: 'block', name: id.name, statements: first.body.body, type: memoType, returns: true });
+        ir.items.push({ kind: 'block', name: id.name, statements: first.body.body, type: memoType, returns: true, ...memoDeps });
       } else {
-        ir.items.push({ kind: 'derived', id, names, init: t.callExpression(t.parenthesizedExpression(first), []), memo: true, type: memoType, declKind: 'const' });
+        ir.items.push({ kind: 'derived', id, names, init: t.callExpression(t.parenthesizedExpression(first), []), memo: true, type: memoType, declKind: 'const', ...memoDeps });
       }
       for (const name of names) declare(ir, { name, kind: 'derived', reactive: false });
       return;
     }
-    case 'useCallback': {
+    case 'useCallback':
+    case 'useEffectEvent': {
       if (!t.isIdentifier(id) || !first || !(t.isArrowFunctionExpression(first) || t.isFunctionExpression(first))) break;
-      ir.items.push({ kind: 'function', name: id.name, node: first });
-      const depsArg = call.arguments[1];
+      const isEvent = hook === 'useEffectEvent';
+      ir.items.push({ kind: 'function', name: id.name, node: first, ...(isEvent ? { latest: true } : {}) });
+      const depsArg = isEvent ? undefined : call.arguments[1];
       const deps = t.isArrayExpression(depsArg) ? depsArg.elements.filter((e): e is t.Expression => t.isExpression(e)) : undefined;
       declare(ir, { name: id.name, kind: 'function', reactive: false, ...(deps ? { deps } : {}) });
       return;
@@ -3940,16 +4211,34 @@ function lowerCustomHook(hook: string, call: t.CallExpression, id: t.LVal | null
     for (const n of names) declare(ir, { name: n, kind: 'derived', reactive: true });
     return;
   }
+  // `const pair = usePair()` kept whole while it gives a list: a name for each member, and the list of them
+  if (t.isIdentifier(id) && signature.returnShape.kind === 'array' && members.some((m) => m.reactive)) {
+    const names = members.map((_, i) => {
+      let name = `${id.name}${i}`;
+      while (ir.bindings.has(name) || ir.moduleNames.has(name)) name = `${name}_`;
+      return name;
+    });
+    lowerCustomHook(hook, call, t.arrayPattern(names.map((name) => t.identifier(name))), stmt, ir, ctx, diag);
+    const list = t.arrayExpression(names.map((name) => {
+      const member = t.identifier(name);
+      ir.refs.set(member, name);
+      return member;
+    }));
+    ir.items.push({ kind: 'derived', id, names: [id.name], init: t.tsAsExpression(list, t.tsTypeReference(t.identifier('const'))), memo: false, type: null, declKind: 'const' });
+    declare(ir, { name: id.name, kind: 'derived', reactive: true });
+    return;
+  }
   const wholeReactive = !!id && t.isIdentifier(id) && signature.returnShape.kind === 'object' && members.some((m) => m.reactive);
-  ir.items.push({ kind: 'hook', hook, call, id, source: 'local', ...(wholeReactive ? { wholeReactive } : {}) });
+  ir.items.push({ kind: 'hook', hook, call, id, source: 'local', ...(wholeReactive ? { wholeReactive } : {}), ...(signature.returnShape.kind === 'array' && members.some((m) => m.reactive) ? { liveList: true } : {}) });
   if (!id) return;
   if (t.isIdentifier(id)) {
     const value = signature.returnShape.kind === 'value' ? members[0] : undefined;
     // the hook's whole value was markup: the name holds the values it reads, and renders the markup (movedMarkup)
     const whole = signature.markup?.some((m) => m.member === HOOK_VALUE_MARKUP);
     const functions = signature.returnShape.kind === 'object' ? members.filter((m) => m.fn).map((m) => m.name) : [];
+    const fixed = signature.returnShape.kind === 'object' ? members.filter((m) => m.fn && m.fixed).map((m) => m.name) : [];
     const live = signature.returnShape.kind === 'object' ? members.filter((m) => m.reactive).map((m) => m.name) : [];
-    declare(ir, { name: id.name, kind: 'hook', reactive: value?.reactive ?? false, fromHook: hook, ...(value?.isRef ? { refKind: 'dom' as const } : {}), ...(whole ? { hookMarkup: { member: HOOK_VALUE_MARKUP } } : {}), ...(value?.fn ? { hookFunction: true } : {}), ...(functions.length ? { hookFunctions: functions } : {}), ...(live.length ? { hookReactiveMembers: live } : {}) });
+    declare(ir, { name: id.name, kind: 'hook', reactive: value?.reactive ?? false, fromHook: hook, ...(value?.isRef ? { refKind: 'dom' as const } : {}), ...(whole ? { hookMarkup: { member: HOOK_VALUE_MARKUP } } : {}), ...(value?.fn ? { hookFunction: true, ...(value.fixed ? { deps: [] } : {}) } : {}), ...(functions.length ? { hookFunctions: functions } : {}), ...(fixed.length ? { hookFixedFunctions: fixed } : {}), ...(live.length ? { hookReactiveMembers: live } : {}) });
     return;
   }
   const entries: [string, string][] = [];
@@ -3964,13 +4253,14 @@ function lowerCustomHook(hook: string, call: t.CallExpression, id: t.LVal | null
   } else if (t.isArrayPattern(id)) {
     id.elements.forEach((el, i) => {
       if (t.isIdentifier(el)) entries.push([members[i]?.name ?? String(i), el.name]);
+      else if (el) diag('hook-pattern', 'error', `An unusual destructuring of ${hook}()'s result.`, el);
     });
   }
   for (const [key, local] of entries) {
     const markup = markupLocals.get(local);
     const member = members.find((m) => m.name === key);
     if (!member && !markup) diag('hook-member', 'warning', `${hook}() does not visibly return "${key}"; it is treated as a plain value.`, stmt);
-    declare(ir, { name: local, kind: 'hook', reactive: member?.reactive ?? false, fromHook: hook, ...(member?.isRef ? { refKind: 'dom' as const } : {}), ...(markup ? { hookMarkup: markup } : {}), ...(member?.fn ? { hookFunction: true } : {}) });
+    declare(ir, { name: local, kind: 'hook', reactive: member?.reactive ?? false, fromHook: hook, ...(member?.isRef ? { refKind: 'dom' as const } : {}), ...(markup ? { hookMarkup: markup } : {}), ...(member?.fn ? { hookFunction: true, ...(member.fixed ? { deps: [] } : {}) } : {}) });
   }
 }
 
@@ -4170,8 +4460,8 @@ function mapNames(node: t.Node, ir: FunctionIR): void {
   });
 }
 
-/** Marks which bindings are reactive (follow props or state), following functions and derived values in order. */
-function computeReactivity(ir: FunctionIR): void {
+/** Marks which bindings (of `settle`, all of them unless said) are reactive (follow props or state), following functions and derived values in order. */
+function computeReactivity(ir: FunctionIR, settle: readonly ScriptItem[] = ir.items): void {
   const readsReactive = (node: t.Node, extra: Set<string> = new Set()): boolean => {
     let found = false;
     t.traverseFast(node, (n) => {
@@ -4181,7 +4471,7 @@ function computeReactivity(ir: FunctionIR): void {
       const b = ir.bindings.get(name);
       if (b?.reactive || extra.has(name)) found = true;
     });
-    return found;
+    return found || readsLiveMember(node, ir);
   };
   // functions that read reactive values make any derived value calling them reactive (Vue's computed tracks through calls)
   const reactiveFns = new Set<string>();
@@ -4195,7 +4485,7 @@ function computeReactivity(ir: FunctionIR): void {
       }
     }
   }
-  for (const item of ir.items) {
+  for (const item of settle) {
     if (item.kind === 'derived') {
       const reactive = readsReactive(item.init, reactiveFns);
       for (const name of item.names) {
@@ -4209,6 +4499,133 @@ function computeReactivity(ir: FunctionIR): void {
     }
   }
 }
+
+/**
+ * A memo is worked out again when its list changes, and for nothing else:
+ *
+ *     useMemo(() => shuffle(WORDS), [round])     // for each round, though it reads none
+ *     useMemo(() => shuffle(items), [])          // once: another list of items does not shuffle them again
+ *
+ * A computed value follows what it reads. So it also reads what only the list holds, and one that must not follow what it
+ * reads is made as the component starts, as state nothing sets. In between (a list that holds a part of what is read) the
+ * difference is said. Whether anything was changed.
+ */
+function followMemoLists(ir: FunctionIR, diag: (code: string, severity: Diagnostic['severity'], message: string, node?: t.Node | null) => void): boolean {
+  const items = new Map<string, t.Node[]>();
+  for (const i of ir.items) {
+    if (i.kind === 'function') items.set(i.name, [i.node]);
+    else if (i.kind === 'block') items.set(i.name, i.statements);
+    else if (i.kind === 'derived') for (const name of i.names) items.set(name, [i.init]);
+  }
+  // What is read, as paths (`user`, `user.id`, `props.rows.length`). A path that is only asked whether it is there
+  // (`user ? user.name : ''`) ends in `?`; one a method is called on is read whole (`rows.join()` reads `rows`).
+  const roots = (nodes: readonly t.Node[], found = new Set<string>(), seen = new Set<string>()): Set<string> => {
+    const visit = (n: t.Node, above: readonly t.Node[]): void => {
+      const name = t.isIdentifier(n) ? ir.refs.get(n) : undefined;
+      const binding = name ? ir.bindings.get(name) : undefined;
+      const behind = name ? items.get(name) : undefined;
+      if (name && behind) {
+        if (!seen.has(name)) {
+          seen.add(name);
+          roots(behind, found, seen);
+        }
+      } else if (name && binding && (binding.reactive || binding.kind === 'propsObject')) found.add(pathRead(name, n, above));
+      for (const key of t.VISITOR_KEYS[n.type] ?? []) {
+        const child = childAt(n, key);
+        for (const c of Array.isArray(child) ? child : [child]) if (t.isNode(c)) visit(c, [n, ...above]);
+      }
+    };
+    for (const n of nodes) visit(n, []);
+    return found;
+  };
+  const rootOf = (path: string): string => {
+    const [root = path, member] = path.replace(/\?$/, '').split(/(?=[.[])/);
+    return ir.bindings.get(root)?.kind === 'propsObject' && member ? root + member : root;
+  };
+  let changed = false;
+  ir.items = ir.items.map((item): ScriptItem => {
+    if (!(item.kind === 'derived' ? item.memo : item.kind === 'block' && item.returns) || (item.kind !== 'derived' && item.kind !== 'block') || !item.deps) return item;
+    const read = roots(item.kind === 'block' ? item.statements : [item.init]);
+    const listed = roots(item.deps);
+    const starts = (path: string, with_: string): boolean => path === with_ || (path.startsWith(with_) && /[.[]/.test(path[with_.length] ?? ''));
+    // `[user.id]` holds `user.id.length`, not `user`; and all that is asked of a `user` that is only tested
+    const holds = (path: string): boolean => {
+      const asked = path.endsWith('?');
+      const plain = asked ? path.slice(0, -1) : path;
+      return [...listed].map((l) => l.replace(/\?$/, '')).some((l) => starts(plain, l) || (asked && starts(l, plain)));
+    };
+    const missing = [...new Set([...read].filter((r) => !holds(r)).map((r) => r.replace(/\?$/, '')))];
+    // (a computed value follows the whole of what it reads a part of)
+    const followed = new Set([...read].flatMap((r) => [rootOf(r), rootOf(r).split('.')[0]!]));
+    const more = item.deps.filter((dep) => [...roots([dep])].some((r) => !followed.has(rootOf(r)) && !read.has(rootOf(r).split('.')[0]!)));
+    if (!missing.length && !more.length) return item;
+    const name = item.kind === 'block' ? item.name : t.isIdentifier(item.id) ? item.id.name : null;
+    const body = item.kind === 'block' ? item.statements : [t.returnStatement(item.init)];
+    if (missing.length && !listed.size && name) {
+      changed = true;
+      const init = item.kind === 'derived' ? item.init : t.callExpression(t.parenthesizedExpression(t.arrowFunctionExpression([], t.blockStatement(body))), []);
+      declare(ir, { name, kind: 'state', reactive: true });
+      return { kind: 'state', name, setter: null, init, type: item.type };
+    }
+    if (missing.length) {
+      const names = missing.join(', ');
+      diag('memo-list', 'warning', `The list of this useMemo does not hold ${names}, which it reads: React works ${name ?? 'the value'} out again only when the list changes, here it is worked out again when ${names} change${missing.length > 1 ? '' : 's'} too. With ${names} in the list the two are the same.`, item.deps[0]);
+    }
+    if (!more.length) return item;
+    changed = true;
+    const statements = [...more.map((dep) => t.expressionStatement(t.unaryExpression('void', cloneWithRefs(dep, ir)))), ...body];
+    if (item.kind === 'block') return { ...item, statements };
+    if (name) return { kind: 'block', name, statements, type: item.type, returns: true, deps: item.deps };
+    return { ...item, init: t.callExpression(t.parenthesizedExpression(t.arrowFunctionExpression([], t.blockStatement(statements))), []) };
+  });
+  return changed;
+}
+
+/** The path read from a name (`user.id` of `user.id.length` is `user.id.length`), with a `?` when it is only tested. */
+function pathRead(name: string, node: t.Node, above: readonly t.Node[]): string {
+  let path = name;
+  let at = node;
+  let i = 0;
+  for (; i < above.length; i++) {
+    const parent = above[i]!;
+    if (t.isTSNonNullExpression(parent)) {
+      at = parent;
+      continue;
+    }
+    if (!(t.isMemberExpression(parent) || t.isOptionalMemberExpression(parent)) || parent.object !== at) break;
+    const caller = above[i + 1];
+    if ((t.isCallExpression(caller) || t.isOptionalCallExpression(caller)) && caller.callee === parent) break;
+    path += parent.computed ? `[${print(parent.property)}]` : t.isIdentifier(parent.property) ? `.${parent.property.name}` : '';
+    at = parent;
+  }
+  const parent = above[i];
+  const tested =
+    ((t.isConditionalExpression(parent) || t.isIfStatement(parent)) && parent.test === at) ||
+    t.isUnaryExpression(parent, { operator: '!' }) ||
+    (t.isLogicalExpression(parent, { operator: '&&' }) && parent.left === at) ||
+    (t.isBinaryExpression(parent) && /^[!=]==?$/.test(parent.operator) && [parent.left, parent.right].some((x) => t.isNullLiteral(x) || t.isIdentifier(x, { name: 'undefined' })));
+  return tested ? `${path}?` : path;
+}
+
+/** What gives another answer each time it is asked, in a node or in the functions of the file it calls: its text. */
+function differsEachTime(node: t.Node, scope: Scope, depth = 0): string | null {
+  let found: string | null = null;
+  t.traverseFast(node, (n) => {
+    if (found) return;
+    if (t.isNewExpression(n) && t.isIdentifier(n.callee, { name: 'Date' }) && !n.arguments.length && !scope.hasBinding('Date', true)) found = 'new Date()';
+    if (!t.isCallExpression(n)) return;
+    const { callee } = n;
+    if (t.isMemberExpression(callee) && t.isIdentifier(callee.object) && t.isIdentifier(callee.property)) {
+      const text = `${callee.object.name}.${callee.property.name}`;
+      if (EACH_TIME.has(text) && !scope.hasBinding(callee.object.name, true)) found = `${text}()`;
+    } else if (t.isIdentifier(callee) && depth < 4) {
+      const made = scope.getBinding(callee.name)?.path.node;
+      if (made && (t.isFunctionDeclaration(made) || (t.isVariableDeclarator(made) && t.isFunction(made.init))) && differsEachTime(made, scope, depth + 1)) found = `${callee.name}()`;
+    }
+  });
+  return found;
+}
+const EACH_TIME: ReadonlySet<string> = new Set(['Math.random', 'Date.now', 'performance.now', 'crypto.randomUUID', 'crypto.getRandomValues']);
 
 /**
  * Whether each piece of markup kept out of the items (KeptMarkup) reads reactive state, worked out as computeReactivity
@@ -4227,7 +4644,7 @@ function settleKeptReactivity(ir: FunctionIR): void {
       // a kept render helper is no binding: its calls are read by name
       if (!name && helpers.has(n.name) && reactiveFns.has(n.name)) found = true;
     });
-    return found;
+    return found || readsLiveMember(node, ir);
   };
   // kept render helpers count as the component's functions: a value calling one that reads state is reactive
   const helpers = new Set(ir.keptMarkup.flatMap((k) => (k.kind === 'value' && k.item.kind === 'function' ? [k.item.name] : [])));
@@ -4354,6 +4771,12 @@ function lowerComponent(
   // a running index across nested rows becomes each row's own position (see ir/running-index)
   precomputeRunningIndex(fnPath);
   const fn = fnPath.node;
+  // `function Field(props) { return <input {...props} /> }`: the same as `{ ...props }` (see ir/whole-props)
+  const wholeType = readPropsType(fn.params[0], program, meta.propsType);
+  const listeners = ctx.propsApart === 'listeners too' ? [...wholeType.members.keys()].filter(isDomEventProp) : [];
+  // `interface Props extends LoaderProps`: its names are all known where the other file can be seen into
+  const isClosed = !wholeType.extendsHtml && wholeType.heritage.every((h) => ctx.heritageIsClosed?.(h)) && wholeType.members.size + wholeType.heritage.length > 0;
+  const keptWhole = ctx.propsApart ? takePropsApart(fnPath, listeners, isClosed, ctx.propsApart === 'props', new Set([...leftOutOf(wholeType.type, program)].filter((k) => !wholeType.members.has(k)))) : null;
   const base = newFunctionIR(name, ctx.file);
   const collected = collectReferences(fnPath, programScope);
   base.refs = collected.refs;
@@ -4386,6 +4809,14 @@ function lowerComponent(
   // an async function component is a React Server Component: it waits for data while it renders, which no client
   // component of any target does (a Vue setup, a Svelte script and an Angular class render synchronously)
   if (fn.async) diag('async-component', 'error', `${name} is an async component (a React Server Component that awaits while it renders); no target renders a component that waits. Load the data outside it (in the page or a loader) and pass it in as props, then convert the component that renders it.`, fn);
+  if (keptWhole) {
+    diag(
+      'props-whole',
+      'error',
+      `${name} passes on whatever props its caller gives (a spread of its props object) and ${keptWhole.reason}. In the output only the props its type names itself are certain to arrive. Take the props apart in the parameter, \`({ disabled, ...rest })\`, and spread the rest.`,
+      keptWhole.node,
+    );
+  }
   const param = fn.params[0];
   const typeInfo = readPropsType(param, program, meta.propsType);
   ir.propsType = typeInfo.type;
@@ -4417,12 +4848,13 @@ function lowerComponent(
     });
   };
 
-  const addProp = (key: string, local: string, defaultValue: t.Expression | null): void => {
+  const addProp = (key: string, local: string, defaultValue: t.Expression | null, readAt?: t.SourceLocation): void => {
     const member = typeInfo.members.get(key);
     const type = member?.type ?? null;
     ir.props.push({
       key,
       local,
+      ...(readAt ? { readAt } : {}),
       defaultValue,
       // a member of an imported props type that only the markup reads: its kind as that type declares it (the prop's own
       // type stays as before)
@@ -4449,7 +4881,7 @@ function lowerComponent(
         diag('prop-pattern', 'error', 'A computed prop name in the props destructuring.', prop);
         continue;
       }
-      if (t.isIdentifier(prop.value)) addProp(key, prop.value.name, null);
+      if (t.isIdentifier(prop.value)) addProp(key, prop.value.name, null, READ_AT.get(prop.value));
       else if (t.isAssignmentPattern(prop.value) && t.isIdentifier(prop.value.left)) addProp(key, prop.value.left.name, prop.value.right);
       else diag('prop-pattern', 'error', `The prop "${key}" is destructured into a nested pattern.`, prop);
     }
@@ -4551,17 +4983,22 @@ function lowerComponent(
   classifyRefs(ir, collected.uses);
   linkPendingCopies(ir);
   computeReactivity(ir);
+  if (followMemoLists(ir, diag)) computeReactivity(ir);
   extractCores(ir);
 
+  const written = ir.items.length;
   const lowerReturn = (e: t.Expression | null): TNode[] => (e ? lowerChild(e, tctx) : []);
   if (early.length) {
-    const branches: { test: t.Expression | null; children: TNode[] }[] = early.map((b) => ({ test: b.test, children: lowerReturn(b.value) }));
-    branches.push({ test: null, children: lowerReturn(returns) });
+    const failed = (count: number): { test: t.Expression; held: boolean }[] => early.slice(0, count).map((b) => ({ test: b.test, held: false }));
+    const branches: { test: t.Expression | null; children: TNode[] }[] = early.map((b, i) => ({ test: b.test, children: behind(tctx, [...failed(i), { test: b.test, held: true }], () => lowerReturn(b.value)) }));
+    branches.push({ test: null, children: behind(tctx, failed(early.length), () => lowerReturn(returns)) });
     ir.template = { type: 'if', branches };
   } else {
     const nodes = lowerReturn(returns);
     ir.template = nodes.length === 1 && nodes[0] ? nodes[0] : { type: 'fragment', children: nodes };
   }
+  // the lists that the template's loops name (wholeList) follow what they are worked out from
+  if (ir.items.length > written) computeReactivity(ir, ir.items.slice(written));
   // names that hold markup, read by the template outside the places it renders them: tests read their presence
   const mj = module.moduleJsx;
   ir.fragments = [...(tctx.fragments?.values() ?? [])].filter((f): f is FragmentDef => f !== null);
@@ -4907,6 +5344,13 @@ function lowerHook(fnPath: NodePath<t.Function>, name: string, exported: boolean
   const lowered = lowerBody(fnPath, ir, ctx, false, tctx, null, () => false);
   const { early } = lowered;
   let { returns } = lowered;
+  // `return useContext(Ctx)!`: read as after a guard
+  const said = t.isTSNonNullExpression(returns) && t.isIdentifier(returns.expression) ? returns.expression : null;
+  const held = said && ir.items.find((i) => i.kind === 'context' && i.name === said.name);
+  if (said && held?.kind === 'context') {
+    held.guarded = true;
+    returns = said;
+  }
   // `if (a) return x; if (b) return y; return z;`: the hook returns `a ? x : b ? y : z` (React runs the rest of its
   // body either way, as the rules of hooks require)
   if (early.length && returns) {
@@ -4935,7 +5379,13 @@ function lowerHook(fnPath: NodePath<t.Function>, name: string, exported: boolean
   }
   computeReactivity(ir);
   ir.returns = returns;
-  const memberOf = (e: t.Node | null | undefined, key: string): { name: string; reactive: boolean; isRef: boolean; fn?: true } => {
+  /** Whether nothing a function's `useCallback` lists can change. */
+  const isFixed = (b: Binding | undefined): boolean =>
+    b?.kind === 'setter' || (!!b?.deps && b.deps.every((dep) => {
+      const other = t.isIdentifier(dep) ? ir.bindings.get(ir.refs.get(dep) ?? dep.name) : undefined;
+      return !!other && (['setter', 'dispatch', 'ref'].includes(other.kind) || ((other.kind === 'function' || !!other.hookFunction) && isFixed(other)));
+    }));
+  const memberOf = (e: t.Node | null | undefined, key: string): { name: string; reactive: boolean; isRef: boolean; fn?: true; fixed?: true } => {
     if (e && t.isFunction(e)) return { name: key, reactive: false, isRef: false, fn: true };
     if (e && !t.isIdentifier(e)) {
       let reactive = false;
@@ -4944,13 +5394,13 @@ function lowerHook(fnPath: NodePath<t.Function>, name: string, exported: boolean
         const bb = bn ? ir.bindings.get(bn) : undefined;
         if (bb && (bb.reactive || bb.kind === 'state' || bb.kind === 'reducer')) reactive = true;
       });
-      return { name: key, reactive, isRef: false };
+      return { name: key, reactive: reactive || readsLiveMember(e, ir), isRef: false };
     }
     const id = e && t.isIdentifier(e) ? e : null;
     const bname = id ? (ir.refs.get(id) ?? null) : null;
     const b = bname ? ir.bindings.get(bname) : undefined;
     const reactive = !!b && (b.kind === 'state' || b.kind === 'reducer' || (b.kind === 'derived' && b.reactive) || (b.kind === 'hook' && b.reactive) || (b.kind === 'param' && b.reactive));
-    return { name: key, reactive, isRef: !!b && b.kind === 'ref' && b.refKind === 'dom', ...(b?.kind === 'function' || b?.kind === 'setter' ? { fn: true as const } : {}) };
+    return { name: key, reactive, isRef: !!b && b.kind === 'ref' && b.refKind === 'dom', ...(b?.kind === 'function' || b?.kind === 'setter' || b?.hookFunction ? { fn: true as const } : {}), ...(isFixed(b) ? { fixed: true as const } : {}) };
   };
   let ret = returns ? unwrap(returns) : null;
   if (t.isObjectExpression(ret)) moveMarkupMembers(ir, ret, diag, module);
@@ -5413,7 +5863,7 @@ export function lowerModule(code: string, ctx: LowerContext): ModuleIR {
       declPath = stmtPath.get('declaration') as NodePath;
       // `export default memo(function Chip() {…})`, `export default memo(forwardRef(…))`: the function is the component
       const wrapped = t.isExpression(declPath.node) && wrapperName(unwrap(declPath.node)) ? unwrapComponentInit(declPath) : null;
-      if (wrapped && containsJSX(wrapped.fn.node)) {
+      if (wrapped && isDrawn(wrapped.fn.node)) {
         const fnNode = wrapped.fn.node;
         const name = t.isFunctionExpression(fnNode) && fnNode.id && isComponentName(fnNode.id.name) ? fnNode.id.name : defaultNameFor(ctx.file);
         pending.push({ kind: 'component', path: wrapped.fn, name, exported, isDefault, forwardRef: wrapped.forwardRef, propsType: wrapped.propsType, handleType: wrapped.handleType });
@@ -5433,7 +5883,7 @@ export function lowerModule(code: string, ctx: LowerContext): ModuleIR {
     }
     if ((t.isFunctionDeclaration(decl) || (isDefault && (t.isArrowFunctionExpression(decl) || t.isFunctionExpression(decl)))) && 'body' in decl) {
       const name = t.isFunctionDeclaration(decl) && decl.id ? decl.id.name : defaultNameFor(ctx.file);
-      if (isComponentName(name) && containsJSX(decl) && takesProps(decl)) {
+      if (isComponentName(name) && isDrawn(decl) && takesProps(decl)) {
         pending.push({ kind: 'component', path: declPath as NodePath<t.Function>, name, exported, isDefault, forwardRef: false, propsType: null, handleType: null });
         if (exported && !isDefault) module.exportedNames.add(name);
         if (isDefault) module.defaultExport = name;
@@ -5456,7 +5906,7 @@ export function lowerModule(code: string, ctx: LowerContext): ModuleIR {
       if (d && dPath && t.isIdentifier(d.id) && d.init) {
         const initPath = dPath.get('init') as NodePath;
         const unwrapped = unwrapComponentInit(initPath);
-        if (unwrapped && isComponentName(d.id.name) && containsJSX(d.init) && takesProps(unwrapped.fn.node)) {
+        if (unwrapped && isComponentName(d.id.name) && (containsJSX(d.init) || isDrawn(unwrapped.fn.node)) && takesProps(unwrapped.fn.node)) {
           const propsType = unwrapped.propsType ?? componentAnnotationProps(d.id);
           pending.push({ kind: 'component', path: unwrapped.fn, name: d.id.name, exported, isDefault: false, forwardRef: unwrapped.forwardRef, propsType, handleType: unwrapped.handleType });
           comparatorNote(unwrapped.comparator, d.id.name);
@@ -5538,7 +5988,9 @@ export function lowerModule(code: string, ctx: LowerContext): ModuleIR {
       re.exportKind = list.exportKind === 'type' || s.exportKind === 'type' || from.type ? 'type' : 'value';
       module.reexports.push(re);
     }
-    const kept = list.specifiers.filter((s): s is t.ExportSpecifier => t.isExportSpecifier(s) && declared.has(s.local.name) && !(t.isIdentifier(s.exported) ? s.exported.name === 'default' : s.exported.value === 'default'));
+    // a hook is exported under its own name where it is written; `export { useFlag as useSwitch }` gives it another one
+    const isKept = (local: string, exportedAs: string): boolean => exportedAs !== 'default' && (declared.has(local) || (exportedAs !== local && pending.some((one) => one.kind === 'hook' && one.name === local)));
+    const kept = list.specifiers.filter((s): s is t.ExportSpecifier => t.isExportSpecifier(s) && isKept(s.local.name, t.isIdentifier(s.exported) ? s.exported.name : s.exported.value));
     if (kept.length) {
       const decl = t.exportNamedDeclaration(null, kept.map((s) => t.cloneNode(s, true)));
       decl.exportKind = list.exportKind ?? 'value';
@@ -5592,17 +6044,34 @@ export function lowerModule(code: string, ctx: LowerContext): ModuleIR {
   }
   // hooks first, so components in the same file see their signatures
   const localHooks = new Map<string, HookSignature>();
-  const localCtx: LowerContext = { file: ctx.file, importedHook: (n) => localHooks.get(n) ?? ctx.importedHook(n), ...(ctx.heritageMembers ? { heritageMembers: ctx.heritageMembers } : {}), ...(ctx.heritageNodesReadByCode ? { heritageNodesReadByCode: true } : {}), ...(ctx.soleMarkupMembers ? { soleMarkupMembers: true } : {}) };
-  for (const item of pending.filter((p) => p.kind === 'hook')) {
+  const localCtx: LowerContext = { ...ctx, importedHook: (n) => localHooks.get(n) ?? ctx.importedHook(n) };
+  const hooks = pending.filter((p) => p.kind === 'hook');
+  const lowered = new Map<string, HookIR>();
+  for (const item of calledFirst(hooks, programScope)) {
     const hook = lowerHook(item.path, item.name, item.exported, module, programScope, localCtx);
-    module.hooks.push(hook);
+    lowered.set(item.name, hook);
     localHooks.set(item.name, { name: item.name, returnShape: hook.returnShape, file: ctx.file, ...(hook.markupMembers ? { markup: hook.markupMembers } : {}) });
   }
+  module.hooks.push(...hooks.flatMap(({ name }) => lowered.get(name) ?? []));
   for (const item of pending.filter((p) => p.kind === 'component' && !written.has(p.name))) {
     module.components.push(lowerComponent(item.path, item.name, item, module, program, programScope, localCtx));
   }
   resolveCompoundTags(module);
   return module;
+}
+
+/** The hooks of a file with the ones each of them calls before it: a function may stand below the one that calls it. */
+function calledFirst<T extends { name: string; path: NodePath }>(hooks: readonly T[], scope: Scope): T[] {
+  const ordered = new Set<T>();
+  const seen = new Set<T>();
+  const add = (hook: T): void => {
+    if (seen.has(hook)) return;
+    seen.add(hook);
+    for (const other of hooks) if (scope.getBinding(other.name)?.referencePaths.some((r) => r.isDescendant(hook.path))) add(other);
+    ordered.add(hook);
+  };
+  hooks.forEach(add);
+  return [...ordered];
 }
 
 /**

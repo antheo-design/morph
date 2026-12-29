@@ -4,15 +4,17 @@ import { createRequire } from 'node:module';
 import { Worker } from 'node:worker_threads';
 import { fileURLToPath } from 'node:url';
 import { context, stop, transform, type BuildOptions, type OutputFile, type Plugin } from 'esbuild';
-import { parse as parseSfc, compileScript, compileStyle, compileTemplate } from '@vue/compiler-sfc';
+import { compileScript, compileStyle, compileTemplate } from '@vue/compiler-sfc';
 import { compile as compileSvelte, compileModule as compileSvelteModule } from 'svelte/compiler';
 import { compile as compileTailwind } from 'tailwindcss';
 import { applyAlias, resolveLocal, type Project } from '../analyzer/deps.js';
 import { nextFontObject } from '../targets/shared/module.js';
+import type { Carried } from '../fonts/local.js';
 import { googleFontShim, localFontShim } from '../fonts/shim.js';
-import { googleCarriedAt } from '../fonts/google.js';
 import { isDomEventProp } from '../ir/dom.js';
 import { VUE_PROP_RENAMES } from '../targets/vue/emit.js';
+import { fileStamp } from '../utils/freshness.js';
+import { parseSfc } from '../utils/vue-sfc.js';
 
 /** The package's own folder: every npm import in a sandbox bundle resolves from its node_modules, offline. */
 const MORPH_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -41,8 +43,8 @@ export interface BundleRequest {
    * library: over 30 s for `@lucide/angular` on a cold start), so a caller's clock can leave the wait out.
    */
   oneTimeWork?: (phase: 'start' | 'end') => void;
-  /** X6: the run has the fonts option: next/font/google gives React the Google files the conversion carries */
-  fonts?: boolean;
+  /** X6 (the fonts option): what the conversion's next/font/google calls carry, given to React's page too */
+  fonts?: Map<string, Carried>;
 }
 
 /**
@@ -81,7 +83,7 @@ function packagesPlugin(projectRoot: string): Plugin {
 }
 
 /** Path aliases of the project (tsconfig paths), and the Next.js modules a component may import. */
-function projectPlugin(project: Project, nextFonts: string[], fonts = false): Plugin {
+function projectPlugin(project: Project, nextFonts: string[], google?: Map<string, Carried>): Plugin {
   return {
     name: 'morph-project',
     setup(b) {
@@ -107,7 +109,6 @@ function projectPlugin(project: Project, nextFonts: string[], fonts = false): Pl
       // X6 (src/fonts/google.ts): only under the fonts option, next/font/google answers for the file that imports it
       // with the very Google files the conversion downloaded and carries; any call not carried gets the same fallback
       // object the converted output then has. Without the option this is not registered: nothing changes.
-      const google = fonts ? googleCarriedAt(project.root) : undefined;
       if (google) {
         b.onResolve({ filter: /^next\/font\/google$/ }, (args) => (args.importer ? { path: `next/font/google?${args.importer}`, namespace: 'morph-google-font', pluginData: args.importer } : undefined));
         b.onLoad({ filter: /.*/, namespace: 'morph-google-font' }, (args) => {
@@ -148,10 +149,11 @@ function projectPlugin(project: Project, nextFonts: string[], fonts = false): Pl
 /** The Angular linker and Babel are optional dependencies: a missing install says what to add. */
 const MISSING_ANGULAR_TOOLING = 'verify of Angular output needs the optional dependencies @babel/core and @angular/compiler-cli (npm install them).';
 
-/** Angular libraries after the Angular linker, by path: linking @angular/core takes a few seconds, once. */
-const linked = new Map<string, Promise<string>>();
-/** The paths whose link is done (a bundle that reads one waits for nothing). */
-const linkedDone = new Set<string>();
+/**
+ * Angular libraries after the Angular linker, by path: linking @angular/core takes a few seconds, once. `stamp` tells a
+ * file that was replaced since (a package upgraded while the process lives); `done`: a bundle that reads it waits for nothing.
+ */
+const linked = new Map<string, { stamp: string | null; code: Promise<string>; done: boolean }>();
 
 /** The thread the Angular linker runs on (link-worker.ts), started on the first link, and the links it owes. */
 let linkThread: Worker | null = null;
@@ -240,18 +242,22 @@ function angularLinkerPlugin(oneTimeWork?: (phase: 'start' | 'end') => void): Pl
         if (!inAngularPackage(args.path)) return undefined;
         const source = readFileSync(args.path, 'utf8');
         if (!source.includes('ɵɵngDeclare')) return undefined;
+        const stamp = fileStamp(args.path);
         let job = linked.get(args.path);
-        if (!job) {
-          job = linkOffThread(args.path, source);
-          // a failed link is not kept: the next bundle tries again
-          job.catch(() => linked.delete(args.path));
-          job.then(() => linkedDone.add(args.path), () => undefined);
-          linked.set(args.path, job);
+        if (!job || job.stamp !== stamp) {
+          const started = { stamp, code: linkOffThread(args.path, source), done: false };
+          started.code.then(
+            () => (started.done = true),
+            // a failed link is not kept: the next bundle tries again
+            () => linked.get(args.path) === started && linked.delete(args.path),
+          );
+          linked.set(args.path, started);
+          job = started;
         }
-        if (linkedDone.has(args.path)) return { contents: await job, loader: 'js', resolveDir: dirname(args.path) };
+        if (job.done) return { contents: await job.code, loader: 'js', resolveDir: dirname(args.path) };
         if (waiting++ === 0) oneTimeWork?.('start');
         try {
-          return { contents: await job, loader: 'js', resolveDir: dirname(args.path) };
+          return { contents: await job.code, loader: 'js', resolveDir: dirname(args.path) };
         } finally {
           if (--waiting === 0) oneTimeWork?.('end');
         }
@@ -516,6 +522,18 @@ async function withService<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
+/**
+ * What every bundle of a component needs: the project's aliases and Next.js stand-ins, packages from the right place, and
+ * the frameworks' own compilers. Live (src/live) builds its pages with the same ones, so it shows what verify measures.
+ */
+export function componentPlugins(framework: Framework, project: Project, nextFonts: string[], fonts?: Map<string, Carried>, oneTimeWork?: BundleRequest['oneTimeWork']): Plugin[] {
+  return [projectPlugin(project, nextFonts, fonts), packagesPlugin(project.root), vuePlugin(), sveltePlugin(), ...(framework === 'angular' ? [angularLinkerPlugin(oneTimeWork)] : [])];
+}
+
+/** Constants the frameworks' packages expect their bundler to fill in. */
+export const COMPONENT_DEFINES = { 'process.env.NODE_ENV': '"production"', __VUE_OPTIONS_API__: 'true', __VUE_PROD_DEVTOOLS__: 'false', __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false' };
+export const COMPONENT_LOADERS: NonNullable<BuildOptions['loader']> = { '.png': 'dataurl', '.jpg': 'dataurl', '.svg': 'dataurl', '.woff2': 'dataurl', '.woff': 'dataurl' };
+
 function bundleOptions(req: BundleRequest, entry: { contents: string; loader: 'js' | 'ts' }, outfile: string): BuildOptions {
   return {
     stdin: { contents: entry.contents, loader: entry.loader, resolveDir: req.outDir, sourcefile: `${req.framework}-entry.js` },
@@ -531,9 +549,9 @@ function bundleOptions(req: BundleRequest, entry: { contents: string; loader: 'j
     logLevel: 'silent',
     // written by bundleEntry once it knows the run was not stopped
     write: false,
-    define: { 'process.env.NODE_ENV': '"production"', __VUE_OPTIONS_API__: 'true', __VUE_PROD_DEVTOOLS__: 'false', __VUE_PROD_HYDRATION_MISMATCH_DETAILS__: 'false' },
-    loader: { '.png': 'dataurl', '.jpg': 'dataurl', '.svg': 'dataurl', '.woff2': 'dataurl', '.woff': 'dataurl' },
-    plugins: [projectPlugin(req.project, req.nextFonts, req.fonts === true), packagesPlugin(req.project.root), vuePlugin(), sveltePlugin(), ...(req.framework === 'angular' ? [angularLinkerPlugin(req.oneTimeWork)] : [])],
+    define: COMPONENT_DEFINES,
+    loader: COMPONENT_LOADERS,
+    plugins: componentPlugins(req.framework, req.project, req.nextFonts, req.fonts, req.oneTimeWork),
   };
 }
 

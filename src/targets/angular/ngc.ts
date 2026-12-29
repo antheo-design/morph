@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import type { EmittedFile } from '../../types.js';
 import { projectModuleResolver } from '../../typecheck/host.js';
+import { sourceHost } from '../../typecheck/library-files.js';
 
 /** The package's own folder: Angular and TypeScript types resolve from its node_modules, offline. */
 const MORPH_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
@@ -15,9 +16,6 @@ export interface AngularCompileResult {
 }
 
 let ngc: Promise<typeof import('@angular/compiler-cli')> | null = null;
-
-/** Declaration files every compile reads, parsed once (by path and language version). */
-const declarations = new Map<string, ts.SourceFile>();
 
 /**
  * Compiles emitted Angular files with the real Angular compiler (ngtsc), in memory: strict TypeScript and strict
@@ -66,7 +64,10 @@ export async function compileAngular(files: EmittedFile[], emit = false, project
     strictInputAccessModifiers: true,
     compilationMode: 'full',
   };
-  const host = ts.createCompilerHost(options, true);
+  // installed declaration files (TypeScript's lib, @angular/*, the project's packages) come parsed from the process's one
+  // store of them: re-parsing them was most of every compile (2.5-3.5 s → 0.8-1.1 s per compile measured), time in which
+  // this thread runs nothing
+  const host = sourceHost(options);
   const readFile = host.readFile.bind(host);
   const fileExists = host.fileExists.bind(host);
   const getSourceFile = host.getSourceFile.bind(host);
@@ -78,16 +79,7 @@ export async function compileAngular(files: EmittedFile[], emit = false, project
     const k = key(f);
     const text = virtual.get(k);
     if (text !== undefined) return ts.createSourceFile(f, text, language, true);
-    if (!k.endsWith('.d.ts') || !k.includes('/node_modules/')) return getSourceFile(f, language, onError, create);
-    // installed declaration files (TypeScript's lib, @angular/*, the project's packages) are parsed once per process: re-parsing
-    // them was most of every compile (2.5-3.5 s → 0.8-1.1 s per compile measured), time in which this thread runs nothing
-    const version = typeof language === 'object' ? `${language.languageVersion}|${language.impliedNodeFormat ?? ''}` : String(language);
-    let sf = declarations.get(`${k}|${version}`);
-    if (!sf) {
-      sf = getSourceFile(f, language, onError, create);
-      if (sf) declarations.set(`${k}|${version}`, sf);
-    }
-    return sf;
+    return getSourceFile(f, language, onError, create);
   };
   if (projectRoot !== undefined) {
     // (resolveModuleNames, not the literal form: Angular's own resolver of decorator imports asks the host by that name)

@@ -5,8 +5,10 @@ import type { Diagnostic, InteractionState, LeakCounts, StateComparison, StateSh
 import type { Project } from '../analyzer/deps.js';
 import { makeProject } from '../analyzer/deps.js';
 import { compileFile } from '../pipeline.js';
+import { googleCarriedBy } from '../fonts/google.js';
+import { onAbort } from '../utils/abort.js';
 import { makeTempDir } from '../utils/cleanup.js';
-import { writeInside } from '../utils/fs-safe.js';
+import { bytesOf, writeInside } from '../utils/fs-safe.js';
 import { MorphError } from '../utils/errors.js';
 import { validateFiles } from '../validate.js';
 import { compileAngular } from '../targets/angular/ngc.js';
@@ -17,8 +19,13 @@ import { LEAK_PROBE_SCRIPT, describeLeaks, noLeaks, readLeakReport, subtractLeak
 import { StepError, checkSteps, collectContent, collectFacts, describeMismatches, diffFacts, performStep, type StepFacts } from './steps.js';
 import { discoverSteps, resolveMaxSteps } from './auto-steps.js';
 
-const MAX_PAGE_TIMEOUT = 10_000;
-const MAX_TOTAL_TIMEOUT = 60_000;
+/**
+ * How many times as long a run may wait, for a machine that is busy or slow: `MORPH_VERIFY_PATIENCE=4`. It is about waiting
+ * alone; what is compared, and how close it has to be, stays the same.
+ */
+const PATIENCE = Math.min(10, Math.max(1, Number(process.env['MORPH_VERIFY_PATIENCE']) || 1));
+const MAX_PAGE_TIMEOUT = 10_000 * PATIENCE;
+const MAX_TOTAL_TIMEOUT = 60_000 * PATIENCE;
 /** virtual ms after unmount (past a few frames) for cleanups and one last timeout to run before the leak window opens */
 const UNMOUNT_SETTLE_MS = 500;
 /** the leak window lasts until every timeout pending when it opens is due, at most this many virtual ms */
@@ -249,7 +256,7 @@ export function componentFile(files: { path: string; kind: string }[], exportNam
 }
 
 /** next/font loader names anywhere in the compiled graph (the React bundle gets matching shims). */
-function nextFontNames(root: string, graph: string[]): string[] {
+export function nextFontNames(root: string, graph: string[]): string[] {
   const names = new Set<string>();
   for (const rel of graph) {
     if (rel.endsWith('.css')) continue;
@@ -269,6 +276,12 @@ function nextFontNames(root: string, graph: string[]): string[] {
  * and a press stepped on a virtual clock, and compares each against React pixel by pixel.
  */
 export async function runVerify(file: string, options: VerifyOptions = {}): Promise<VerifyResult> {
+  return verifyWith(launchBrowser, file, options);
+}
+
+/** `runVerify` with the browser it opens given (tests stand one in). */
+export async function verifyWith(launch: typeof launchBrowser, file: string, options: VerifyOptions): Promise<VerifyResult> {
+  options.signal?.throwIfAborted();
   const pageTimeout = Math.min(options.pageTimeoutMs ?? MAX_PAGE_TIMEOUT, MAX_PAGE_TIMEOUT);
   const totalTimeout = Math.min(options.totalTimeoutMs ?? MAX_TOTAL_TIMEOUT, MAX_TOTAL_TIMEOUT);
   const run = new VerifyRun();
@@ -281,12 +294,21 @@ export async function runVerify(file: string, options: VerifyOptions = {}): Prom
       reject(error);
     });
   });
+  // the caller's signal stops the run as its own clock does
+  let release = (): void => undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    release = onAbort(options.signal, (reason) => {
+      run.stop(reason);
+      reject(reason);
+    });
+  });
   let result: VerifyResult | undefined;
   try {
-    result = await Promise.race([verifyInner(file, options, pageTimeout, run), timeout]);
+    result = await Promise.race([verifyInner(launch, file, options, pageTimeout, run), timeout, aborted]);
     return result;
   } finally {
     cancel?.();
+    release();
     const failures = await run.close();
     // a cleanup that failed stays registered with the process-exit cleanup (utils/cleanup), which tries it again; a
     // finished run also says so in its result. A failed or stopped run already rejects with its own error.
@@ -335,10 +357,10 @@ export function armTotalClock(totalMs: number, allowanceMs: number, takeExcused:
 }
 
 /**
- * One verify run and everything it opened. A timeout cannot halt code that is running, so the abandoned run goes on in
- * the background until its next step: every step checks `alive()` first (and bundles get the abort signal, which
- * cancels the build in flight), so after `stop` it writes nothing and starts nothing. Whatever it had already started
- * when it was stopped (a browser still launching, a server) is closed the moment it is handed to `own`.
+ * One verify run and everything it opened. A timeout or an abort cannot halt code that is running, so the abandoned run
+ * goes on in the background until its next step: every step checks `alive()` first (and bundles get the abort signal,
+ * which cancels the build in flight), so after `stop` it writes nothing and starts nothing. Whatever it had already
+ * started when it was stopped (a browser still launching, a server) is closed the moment it is handed to `own`.
  */
 class VerifyRun {
   private readonly controller = new AbortController();
@@ -375,7 +397,7 @@ class VerifyRun {
     return this.controller.signal;
   }
 
-  stop(reason: MorphError): void {
+  stop(reason: unknown): void {
     if (!this.controller.signal.aborted) this.controller.abort(reason);
   }
 
@@ -471,7 +493,7 @@ async function unmountLeaks(leftovers: Map<Framework, LeakCounts>, b: BaselinePa
   return out;
 }
 
-async function verifyInner(file: string, options: VerifyOptions, pageTimeout: number, run: VerifyRun): Promise<VerifyResult> {
+async function verifyInner(launch: typeof launchBrowser, file: string, options: VerifyOptions, pageTimeout: number, run: VerifyRun): Promise<VerifyResult> {
   const entry = resolve(file);
   const project = makeProject(entry, options);
   const targets: WebTarget[] = options.targets ?? ['vue', 'svelte'];
@@ -497,6 +519,7 @@ async function verifyInner(file: string, options: VerifyOptions, pageTimeout: nu
   // cold start (TypeScript, Volar, svelte2tsx) would come out of the render budget
   const compiled = reuse ? { ...reuse, targets: reuse.targets.filter((x) => (targets as string[]).includes(x.target)) } : await compileFile(entry, { ...options, targets, validate: true, typecheck: false, signal: run.signal });
   run.alive();
+  const googleFonts = options.fonts ? googleCarriedBy(compiled.analysis) : undefined;
   const diagnostics: Diagnostic[] = compiled.targets.flatMap((tr) => tr.diagnostics.filter((d) => d.severity === 'error'));
   const exportName = options.exportName ?? compiled.analysis.components.find((c) => c.isDefault)?.name ?? compiled.analysis.components.find((c) => c.exported)?.name ?? compiled.analysis.components[0]?.name;
   if (!exportName) throw new MorphError('no-component', `${compiled.file} has no component to render.`);
@@ -518,7 +541,7 @@ async function verifyInner(file: string, options: VerifyOptions, pageTimeout: nu
     // Angular check: it would read them as React Native code)
     const validated = override ? tr.target === 'angular' || validateFiles(override, tr.target).length === 0 : tr.validated;
     if (files.some((f) => /from ['"]react-dom\/client['"]/.test(f.contents))) reactRuntime.add(tr.target);
-    for (const f of files) writeInside(out, f.path, f.contents);
+    for (const f of files) writeInside(out, f.path, bytesOf(f));
     const path = tr.target === 'angular' ? angularComponentFile(files, exportName) : componentFile(files, exportName, tr.target === 'vue' ? '.vue' : '.svelte', compiled.file);
     if (!path || !validated) {
       diagnostics.push({ code: 'verify-skipped', severity: 'error', message: `${tr.target}: ${path ? 'the output did not pass its compiler' : `no ${exportName} component was emitted`}, so it was not rendered.`, target: tr.target });
@@ -551,7 +574,7 @@ async function verifyInner(file: string, options: VerifyOptions, pageTimeout: nu
   };
   for (const fw of frameworks) {
     try {
-      const { js, css } = await bundleEntry({ framework: fw.framework, file: fw.file, exportName, props, children, outDir: www, project, nextFonts, ...(options.probe ? { probe: options.probe } : {}), ...(leakCheck ? { unmount: true } : {}), ...(options.fonts ? { fonts: true } : {}), oneTimeWork: (phase) => run.excuse(phase) }, run.signal);
+      const { js, css } = await bundleEntry({ framework: fw.framework, file: fw.file, exportName, props, children, outDir: www, project, nextFonts, ...(options.probe ? { probe: options.probe } : {}), ...(leakCheck ? { unmount: true } : {}), ...(googleFonts ? { fonts: googleFonts } : {}), oneTimeWork: (phase) => run.excuse(phase) }, run.signal);
       run.alive();
       bundles.push(readFileSync(js, 'utf8'));
       if (!css) writeFileSync(join(www, `${fw.framework}.css`), '');
@@ -564,6 +587,8 @@ async function verifyInner(file: string, options: VerifyOptions, pageTimeout: nu
       }
       writeFileSync(join(www, `${fw.framework}.html`), PAGE_HTML(fw.framework, options.fill ?? false));
     } catch (error) {
+      // a build that ended because the run was stopped is the stop, not that target's failure
+      run.alive();
       if (error instanceof MorphError) throw error;
       fail(fw.framework, `${fw.framework} did not build: ${(error instanceof Error ? error.message : String(error)).split('\n').slice(0, 2).join(' ')}`);
     }
@@ -576,7 +601,7 @@ async function verifyInner(file: string, options: VerifyOptions, pageTimeout: nu
   const server = await startServer(www, options.assetsDir ? resolve(options.assetsDir) : null);
   run.own(server.close);
   run.alive();
-  const browser = await launchBrowser(options.executablePath);
+  const browser = await launch(options.executablePath);
   run.own(browser.close);
   run.alive();
 

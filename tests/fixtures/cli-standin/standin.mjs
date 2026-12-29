@@ -11,6 +11,10 @@ const [mode, record, ...args] = process.argv.slice(2);
 if (mode === 'sleep') {
   // a grandchild that would outlive its parent if only the parent were killed
   setTimeout(() => undefined, 120_000);
+} else if (mode === 'linger') {
+  setTimeout(() => undefined, 20_000);
+} else if (mode === 'late') {
+  setTimeout(() => process.stdout.write('```vue\n<template><p>late</p></template>\n```\n'), 4000);
 } else {
   const chunks = [];
   process.stdin.on('data', (c) => chunks.push(c));
@@ -25,7 +29,19 @@ if (mode === 'sleep') {
       return;
     }
     writeFileSync(record, JSON.stringify(seen));
-    if (mode === 'answer') {
+    if (mode === 'handover') {
+      // the answer is left to a program that has the CLI's own output, and the CLI ends before it comes
+      spawn(process.execPath, [fileURLToPath(import.meta.url), 'late'], { stdio: ['ignore', 'inherit', 'inherit'], detached: true }).unref();
+    } else if (mode === 'leftover' || mode === 'leftover-quiet') {
+      // a helper that takes over the CLI's own output and lives on after it, as an update check does
+      const g = spawn(process.execPath, [fileURLToPath(import.meta.url), 'linger'], { stdio: ['ignore', 'inherit', 'inherit'], detached: true });
+      g.unref();
+      seen.grandchild = g.pid ?? null;
+      writeFileSync(record, JSON.stringify(seen));
+      if (mode === 'leftover') process.stdout.write('```vue\n<template><p>ok</p></template>\n```\n');
+      // (process.exit would not wait for the text above to be written)
+      process.exitCode = 0;
+    } else if (mode === 'answer') {
       process.stdout.write('Here is the file.\n\n```vue\n<template><p>ok</p></template>\n```\n');
     } else if (mode === 'fail') {
       process.stderr.write('auth failed for key sk-ant-api03-STANDINSECRET0123456789abcdef and AIzaSyStandInSecret0123456789abcdefgh\n');

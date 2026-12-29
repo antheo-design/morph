@@ -25,18 +25,19 @@ function project(files: Record<string, string>): { dir: string; file: (name: str
 
 /**
  * Each fixture is refused on every web target for a reason of principle, not one conversion is working towards: it
- * renders a class component of its own (`class-component`: only function components are converted). The exported
+ * renders a class component of its own that catches errors (`class-component`: no function does that). The exported
  * component is a function component, so what the tests check of the bridge is unchanged.
  */
 const MARKER = `
 class Marker extends Component<{ on: boolean }> {
+  componentDidCatch(error: Error) { console.error(error); }
   render() {
     return this.props.on ? ' *' : null;
   }
 }
 `;
 
-/** Refused on every web target (it renders a class component). */
+/** Refused on every web target (it renders a class component that catches errors). */
 const STACK = `import { Component, useState, type ReactNode } from 'react';
 
 export function Stack({ count, label, icon, onPick, children }: { count: number; label: string; icon?: ReactNode; onPick?: (n: number) => void; children?: ReactNode }) {
@@ -254,10 +255,11 @@ test('bridge mode: a required render prop cannot cross, so the file stays refuse
   }
 });
 
-/** An exported class component: refused on every target, and exactly what bridge mode is for. */
+/** An exported class component that catches errors: refused on every target, and exactly what bridge mode is for. */
 const COUNTER = `import { Component, type ReactNode } from 'react';
 
 export class Counter extends Component<{ label: string; start?: number; onCount?: (n: number) => void; children?: ReactNode }, { n: number }> {
+  componentDidCatch(error: Error) { console.error(error); }
   state = { n: this.props.start ?? 0 };
   render() {
     return <button type="button" onClick={() => { this.setState({ n: this.state.n + 1 }); this.props.onCount?.(this.state.n + 1); }}>{this.props.label} {this.state.n}{this.props.children}</button>;

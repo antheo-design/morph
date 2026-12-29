@@ -13,7 +13,10 @@ export interface TypeMember {
 export type Members = Map<string, TypeMember>;
 
 /** React's HTML attribute types: members come from the DOM, the targets map them on their own. */
-const HTML_TYPES = /HTMLAttributes$|^SVGProps$|^SVGAttributes$|^ComponentProps(WithoutRef|WithRef)?$|^DetailedHTMLProps$|^PropsWithChildren$/;
+const HTML_TYPES = /HTMLAttributes$|^SVGProps$|^SVGAttributes$|^LucideProps$|^ComponentProps(WithoutRef|WithRef)?$|^DetailedHTMLProps$|^PropsWithChildren$/;
+
+/** What a file imports, by the names it has there. */
+type Imports = ReadonlyMap<string, { file: string; name: string }>;
 
 /**
  * Resolves a props type to its members across the compiled files: local and imported interfaces (with their
@@ -23,7 +26,7 @@ const HTML_TYPES = /HTMLAttributes$|^SVGProps$|^SVGAttributes$|^ComponentProps(W
  */
 export class TypeResolver {
   /** a file being lowered (not in `modules` yet): its imports, by local name (see membersWhileLowering) */
-  private lowering: { file: string; imports: ReadonlyMap<string, { file: string; name: string }> } | null = null;
+  private lowering: { file: string; imports: Imports } | null = null;
 
   constructor(
     private readonly modules: Map<string, ModuleIR>,
@@ -35,11 +38,20 @@ export class TypeResolver {
    * imports (it is not in `modules` yet); everything else resolves as `members` does. Null when any part cannot be
    * seen into (a type the file itself declares among them included).
    */
-  membersWhileLowering(type: t.TSType, file: string, imports: ReadonlyMap<string, { file: string; name: string }>): Members | null {
-    if (this.modules.has(file)) return this.members(type, file);
+  membersWhileLowering(type: t.TSType, file: string, imports: Imports): Members | null {
+    return this.whileLowering(file, imports, () => this.members(type, file));
+  }
+
+  /** Whether every prop of such a type is known by its name: all of it can be seen into, and no element's attributes are in it. */
+  isClosedWhileLowering(type: t.TSType, file: string, imports: Imports): boolean {
+    return this.whileLowering(file, imports, () => this.members(type, file) !== null && !this.extendsHtml(type, file));
+  }
+
+  private whileLowering<A>(file: string, imports: Imports, ask: () => A): A {
+    if (this.modules.has(file)) return ask();
     this.lowering = { file, imports };
     try {
-      return this.members(type, file);
+      return ask();
     } finally {
       this.lowering = null;
     }
@@ -227,10 +239,11 @@ function literalMembers(members: t.TSTypeElement[], file: string): Members {
       const key = t.isIdentifier(m.key) ? m.key.name : m.key.value;
       out.set(key, { type: m.typeAnnotation?.typeAnnotation ?? null, optional: !!m.optional, file });
     } else if (t.isTSMethodSignature(m) && t.isIdentifier(m.key)) {
-      const params = m.parameters;
-      const ret = m.typeAnnotation ?? t.tsTypeAnnotation(t.tsVoidKeyword());
-      out.set(m.key.name, { type: t.tsFunctionType(null, params, ret), optional: !!m.optional, file });
+      out.set(m.key.name, { type: methodType(m), optional: !!m.optional, file });
     }
   }
   return out;
 }
+
+/** `onChange(value: string): void` in a type, as the function it is. */
+export const methodType = (m: t.TSMethodSignature): t.TSFunctionType => t.tsFunctionType(m.typeParameters, m.parameters, m.typeAnnotation ?? t.tsTypeAnnotation(t.tsVoidKeyword()));

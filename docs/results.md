@@ -20,17 +20,19 @@ The codes you will meet most:
 | `radix-prop` | error | a Radix prop that morph's map of `reka-ui` / `bits-ui` does not cover, or a form that cannot be written (`asChild` decided at run time, a ref, several children under `asChild`) |
 | `radix-behaviour`, `radix-data`, `radix-css-var`, `radix-state` | warning | a documented difference of `reka-ui` or `bits-ui` from Radix; see the Radix section |
 | `async-component` | error | an `async` function component (a React Server Component that awaits while it renders); no target renders a component that waits. Load the data outside it and pass it in as props |
-| `as-child` | error | Radix `Slot` / `asChild` cannot be carried over: always on Angular, and on Svelte when the merged attributes include a style, a ref or markup, or the component has no `child` snippet prop |
+| `as-child` | error, warning | Radix `Slot` / `asChild` cannot be carried over: on Svelte when the merged attributes include a style, a ref or markup, or the component has no `child` snippet prop; on Angular when the attributes cannot be put on the caller's element (error) or a ref would hold nothing (warning) |
 | `hook-markup` | error, info | a hook returns markup: info when it is moved to where it is rendered, error when the component reads it as a value |
 | `suspense` | info | `<Suspense>` renders its children and its fallback is left out |
 | `angular-svg-child` | error | a component is rendered inside `<svg>` and its host cannot be an SVG `<g>`: it is also rendered outside `<svg>`, it is exported, or it comes from another file. An Angular host element is not an SVG element, so the browser draws nothing from it |
 | `angular-svg-host` | info | a component of the same file rendered only inside `<svg>` and not exported gets an SVG `<g>` host (selector `g[uiName]`, written `<svg:g uiName>` by its parent); the drawing is React's, but the DOM has one `<g>` more than React renders |
 | `graph-too-large` | error | the import graph passed 400 local files; the rest are not converted |
 | `server-action` | error | a `'use server'` file |
-| `unsupported-dependency` | error | an app-level or React-only dependency (Redux, zustand, styled-components) is not converted |
+| `unsupported-dependency` | error | an app-level or React-only dependency is not converted, or one that is (Redux, zustand, jotai, styled-components, Emotion) is used in a way morph does not read |
 | `unresolved-import` | error | an import could not be resolved |
-| `class-component` | error | only function components are converted |
-| `react-runtime` | error | module-level code reads a React runtime API (`createContext` outside the supported shapes, `cloneElement`, `lazy`) |
+| `class-component` | error, warning | a class that cannot be written as a function (an error boundary, for one); the message says why. A warning names what its function does otherwise |
+| `lazy` | info | a `lazy` component is imported with the file that shows it, not loaded later |
+| `convert-failed` | error | a fault of morph itself on this file. Please report it |
+| `react-runtime` | error | module-level code reads a React runtime API (`createContext` outside the supported shapes, `cloneElement`, `lazy` with a path worked out at run time) |
 | `module-jsx` | error | JSX outside a component that has no place in the target: a render helper that cannot take the target's form (see Markup held in script values), markup that reads a function's parameters, or (Angular) markup held in module-level data |
 | `angular-dynamic-tag` | error | Angular: a tag or component chosen at run time that has no `@switch` or `ngComponentOutlet` form (see Markup held in script values) |
 | `angular-children-twice` | warning | Angular: a component renders `children` in more than one place; the content shows once |
@@ -59,7 +61,7 @@ The codes you will meet most:
 | `wheel-passive` | warning | Svelte: an `onWheel` handler that may call `preventDefault()`, which React's passive listener ignores and Svelte's `onwheel` honours |
 | `memo-comparator` | info | a `memo` comparator is not carried over |
 | `inner-html` | warning | `dangerouslySetInnerHTML` was converted; review it |
-| `type-error` | warning | a TypeScript error in Vue or Svelte output |
+| `type-error` | warning | a TypeScript error in Vue, Svelte, React or React Native output |
 | `validation-failed` | error | an emitted file failed the target's real compiler |
 
 Each code also appears in the CLI output as `[severity] code file:line: message`. `compile-timeout` and `compile-crash` are reported by `batch` when one file takes over `fileTimeoutMs` (default 180000) or its worker dies; that file counts as `unsupported` for every target and the batch goes on.

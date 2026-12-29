@@ -1,14 +1,14 @@
 <h1 align="center">Antheo Morph</h1>
 
 <p align="center">
-  <b>React components in. Vue 3, Svelte 5 and Angular out.</b><br />
-  Each result is checked by the target's own compiler and compared with React in a real browser.
+  <b>React components in. Vue 3, Svelte 5, Angular and React Native out.</b><br />
+  Each result is checked by the target's own compiler and compared with the original, part by part.
 </p>
 
 <p align="center">
   <a href="https://www.npmjs.com/package/@antheo/morph"><img alt="npm version" src="https://img.shields.io/npm/v/@antheo/morph.svg" /></a>
   <a href="#licence"><img alt="Licence: FSL-1.1-MIT" src="https://img.shields.io/badge/licence-FSL--1.1--MIT-blue.svg" /></a>
-  <img alt="1,422 tests" src="https://img.shields.io/badge/tests-1%2C422-brightgreen.svg" />
+  <img alt="6,264 tests" src="https://img.shields.io/badge/tests-6%2C264-brightgreen.svg" />
   <img alt="Targets: Vue 3, Svelte 5, Angular" src="https://img.shields.io/badge/targets-Vue%203%20%C2%B7%20Svelte%205%20%C2%B7%20Angular-8A2BE2.svg" />
 </p>
 
@@ -25,7 +25,20 @@ What sets it apart is that it does not guess:
 
 - **Exact, or refused.** A file that converts is `clean`. A file with a known difference from React is `partial`, and every difference is a located warning. A file that has no faithful form is `unsupported`, with the exact line. Nothing is emitted as if it worked.
 - **Checked by the real tools.** Every output file goes through the target's own compiler (`@vue/compiler-sfc`, `svelte/compiler`, Angular's `ngc`) and a strict type check.
-- **Proven in a browser.** `verify` renders the React original and the converted component side by side in a sandboxed headless Chromium and compares them pixel by pixel: at rest, on hover, while pressed and through scripted interactions. The pass bar is 99 percent. It also checks that nothing is left running after unmount.
+- **Compared with the original, with no browser.** `convert` reads its own output back with a second, separate reader and compares it with your React file: every state, handler, effect and piece of markup. It prints how many parts are proved the same, and the line of each one that is not. See [Proof](docs/proof.md).
+- **Compared in a browser when you want the pixels.** `verify` renders the React original and the converted component side by side in a sandboxed headless Chromium and compares them pixel by pixel: at rest, on hover, while pressed and through scripted interactions. The pass bar is 99 percent. It also checks that nothing is left running after unmount.
+
+## New in 0.4
+
+| | |
+|---|---|
+| **[Proof](docs/proof.md)** | `convert` says for each result what is proved the same as your React, what is not, and what could not be decided. `prove A.tsx A.vue` does it for a file somebody wrote by hand. |
+| **[React Native](docs/react-native.md)** (experimental) | The output is your React file, changed only where a phone needs it: `View`, `Text`, `Pressable`, native styles from Tailwind and CSS, Reanimated for Framer Motion and CSS transitions, gestures, Expo modules for browser calls. What has no native form runs in a labelled web view. |
+| **[Live](docs/live.md)** | `live Switch.tsx` shows every version side by side. Save the file and all of them change, with their state kept. |
+| **[Teleport](docs/live.md#on-a-phone-experimental)** (experimental) | Hand a running component, with its state, from one framework to another or to an Expo app on a phone, and back. |
+| **[Any](docs/any.md)** | `convert` takes a Vue, Svelte or signal-based Angular file too, and writes React and the other targets from it. |
+| **[Learns](docs/learns.md)** | Where morph refuses, the agent in your editor (over [MCP or `SKILL.md`](docs/gate.md)) or a model with your API key writes a conversion rule. The rule is data, it is kept only when Proof accepts it, and it works offline from then on. |
+| **[The .morph file](docs/morph-file.md)** | `save` puts one component, with all a conversion needs, in one text file that converts anywhere. |
 
 ## Why morph
 
@@ -173,11 +186,15 @@ for (const t of result.targets) console.log(t.target, t.status, t.validated, t.d
 | `analyze <file>` | says what is in a component, without converting it |
 | `convert <file>` | converts one component and the local files it imports |
 | `batch <folder>` | converts a folder and writes a report |
+| `prove <file> [output]` | compares a component with its converted file, part by part, with no browser; without a file it converts in memory and proves every target |
+| `live <file>` | shows every version side by side while you edit, with state kept; `--phone <folder>` adds an Expo app |
+| `learn <file>` | gives you or your agent the question, and keeps the rule that answers it only when Proof accepts it |
+| `save <file>`, `open <file.morph>` | writes a component to one `.morph` file, and gives the React files back |
 | `verify <file>` | renders React and each target in a headless browser and compares them |
 | `gate <file> --candidate <file>` | runs the four checks on a file you or an agent wrote by hand |
 | `add <url-or-file>` | converts a shadcn-format registry item into your Vue, Svelte or Angular project |
 | `publish <folder>` | writes shadcn-format registries for Vue, Svelte and Angular, with a scorecard |
-| `mcp` | serves convert, verify and gate to an AI editor over the Model Context Protocol |
+| `mcp` | serves convert, prove, verify, gate and learn to an AI editor over the Model Context Protocol |
 
 Every command takes `--json`. Exit codes: 2 when a file is `unsupported`, 3 when a check fails, 1 for any other failure. Details: [Command line and API](docs/cli-and-api.md).
 
@@ -234,7 +251,7 @@ You do not need an API key to use a model with morph. The agent already in your 
 2. The agent writes a candidate file.
 3. `gate --auto-steps --unmount` runs the four checks and names the failing check, line and score.
 
-[`SKILL.md`](SKILL.md) teaches that loop to any agent, and `antheo-morph mcp` exposes it as three tools. For CI there are key-based providers (Anthropic, OpenAI, Gemini, xAI Grok, OpenRouter, local Ollama) and providers that run your own installed `claude`, `codex` or `gemini` command line. morph never reads a sign-in token. Details: [Gate, SKILL.md and the MCP server](docs/gate.md), [Assisted mode and providers](docs/assisted-mode.md).
+[`SKILL.md`](SKILL.md) teaches that loop to any agent, and `antheo-morph mcp` exposes it as tools. With [`morph_learn`](docs/learns.md) the same agent writes a rule for what the compiler refuses, and morph keeps it only when it is proved. For CI there are key-based providers (Anthropic, OpenAI, Gemini, xAI Grok, OpenRouter, local Ollama) and providers that run your own installed `claude`, `codex` or `gemini` command line. morph never reads a sign-in token. Details: [Gate, SKILL.md and the MCP server](docs/gate.md), [Assisted mode and providers](docs/assisted-mode.md).
 
 ## Registries
 
@@ -248,28 +265,28 @@ Each cell is clean / partial / unsupported.
 
 | | Vue 3 | Svelte 5 | Angular |
 |---|---|---|---|
-| The maintainers' own library, 380 files | 258 / 85 / 37 | 265 / 81 / 34 | 245 / 79 / 56 |
-| shadcn/ui, 61 components, unchanged | 42 / 4 / 15 | 29 / 14 / 18 | 20 / 6 / 35 |
+| The maintainers' own library, 380 files | 247 / 97 / 36 | 246 / 100 / 34 | 239 / 81 / 60 |
+| shadcn/ui, 61 components, unchanged | 41 / 5 / 15 | 30 / 16 / 15 | 30 / 8 / 23 |
 | Magic UI, 81 components, unchanged | 45 / 23 / 13 | 44 / 20 / 17 | 43 / 16 / 22 |
 
 | | Vue 3 | Svelte 5 | Angular |
 |---|---|---|---|
-| Benchmark: of 41 product components, the same as React in every state and step | 40, and 1 with a noted difference | 39, and 2 with a noted difference | 39, and 2 with a noted difference |
+| Benchmark: of 41 product components, the same as React in every state and step | 40, and 1 with a noted difference | 39, and 2 with a noted difference | 40, and 1 with a noted difference |
 | Unmount sweep: of 55 components, those that leave nothing running that React does not | 55 | 55 | 55 |
 
-How to read this: the first row is the best case, because the compiler was built against that code. The two outside libraries show what to expect on code written by other people. The three library rows and the benchmark were measured again on 6 December 2026: the library sweep on 0.3.4, the outside libraries and the benchmark on 0.3.3. The unmount sweep is from 0.1 (4 December) and has not been run again. The test suite has 1,422 tests; on 0.3.10, 1,421 pass and one machine-wide browser count fails while other jobs run browsers on the test machine (see Measured results). Full tables and method: [Measured results](docs/measured-results.md).
+How to read this: the first row is the best case, because the compiler was built against that code. The two outside libraries show what to expect on code written by other people. The first two rows are from 29 December 2026, on 0.4.0. The library itself has changed since 0.3.4, and 0.4.0 also warns where earlier versions said nothing, so it has fewer clean files than 0.3.4 gave (258, 265 and 245). Magic UI is from 6 December, on 0.3.3. The benchmark was run again in a browser on 0.4.0 on 29 December. The unmount sweep is from 0.1 (4 December) and has not been run again. The test suite has 6,264 tests, and all of them passed on 0.4.0 on 29 December (see Measured results). React Native has [its own table](docs/react-native.md#how-much-converts). Full tables and method: [Measured results](docs/measured-results.md).
 
 Run `batch` on your own components to get your own number.
 
 ## Known limits
 
-- React-only libraries other than Radix (cmdk, vaul, react-hook-form, recharts and similar) are refused as conversions. [Bridge mode](docs/bridge-mode.md) can mount the React original inside the target instead.
-- Redux, jotai, styled-components and Emotion are refused. Next.js app APIs (the router, route and search params, server actions) and zustand stores are refused by default, and since 0.2 [Extract-UI mode](docs/extract-ui.md) can slice them out.
-- Class components are refused. An `async` server component is refused by default; since 0.2 Extract-UI mode can turn the data it awaits into a prop.
-- Angular covers fewer Radix packages than Vue and Svelte: the six mapped to radix-ng, plus slider and alert-dialog, which morph writes itself since 0.2. It cannot convert `asChild`.
-- React Native output is experimental and is not verified in a browser.
+- React-only libraries other than Radix (cmdk, vaul, react-query, react-hook-form, react-router, recharts and similar) are refused as conversions to Vue, Svelte and Angular. [Bridge mode](docs/bridge-mode.md) can mount the React original inside the target instead. React Native keeps or maps many of them ([the list](docs/react-native.md#what-becomes-what)).
+- zustand, Redux and jotai stores, styled-components and Emotion convert since 0.4, in the usual ways of writing them; a file that uses them in another way is refused and says so. Next.js app APIs (the router, route and search params, server actions) are refused by default, and [Extract-UI mode](docs/extract-ui.md) can slice them out.
+- Class components with state and lifecycle methods convert since 0.4. An error boundary does not on Vue, Svelte and Angular, and neither do most uses of `cloneElement` and `Children.map`. An `async` server component is refused by default; Extract-UI mode can turn the data it awaits into a prop.
+- Angular covers fewer Radix packages than Vue and Svelte: the six mapped to radix-ng, plus slider and alert-dialog, which morph writes itself since 0.2. Your own components may offer `asChild` since 0.4.
+- React Native output is experimental: it has been run on a simulated phone only, never on a real one, and `verify` does not compare it in a browser. It is called clean only when its types were checked against a real React Native: the project's own, or the one in the folder `MORPH_NATIVE_KIT` names ([what is checked](docs/cli-and-api.md#react-native-what-is-checked)).
 - A passing `verify` means the component matched React in the states and steps that were run, not in every situation. Since 0.2, `--auto-steps` finds and runs the interactions a click, a key or typing reaches; a state behind a drag or a timer still needs a steps file.
-- The providers, the vendor command lines and the MCP server are new in 0.3 and have been tested with stand-ins only. None has been run against the real service yet. `add` has been run against the real registries: on 0.3.1, three items from `ui.shadcn.com` and `magicui.design` into a Vue project (two clean, one partial with located warnings).
+- The key-based providers and the vendor command lines are new in 0.3 and have been tested with stand-ins only. The MCP server has been used by one real agent, Claude Code, which taught morph a rule with `morph_learn`; no other agent has been tried. `add` has been run against the real registries: on 0.3.1, three items from `ui.shadcn.com` and `magicui.design` into a Vue project (two clean, one partial with located warnings).
 
 The full list: [Known limits](docs/known-limits.md).
 
@@ -280,6 +297,9 @@ The full list: [Known limits](docs/known-limits.md).
 | [Command line and API](docs/cli-and-api.md) | every command, option and exit code |
 | [What converts](docs/what-converts.md) | React, Radix and shadcn/ui, animation, markup built in code, fonts |
 | [How results are reported](docs/results.md) | statuses and every diagnostic code |
+| [Proof](docs/proof.md) | what is compared, what the three verdicts mean, and what a proof does not say |
+| [React Native](docs/react-native.md) | what becomes what on a phone, and what is checked |
+| [Live and Teleport](docs/live.md), [Any](docs/any.md), [Learns](docs/learns.md), [The .morph file](docs/morph-file.md) | what is new in 0.4 |
 | [Verification](docs/verification.md) | the browser comparison, steps, `--auto-steps`, the unmount check |
 | [Bridge mode](docs/bridge-mode.md), [Extract-UI mode](docs/extract-ui.md), [Assisted mode](docs/assisted-mode.md) | the three opt-in modes |
 | [Gate, SKILL.md and the MCP server](docs/gate.md) | morph inside an AI editor |

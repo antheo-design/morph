@@ -122,6 +122,12 @@ for (const [pkg, { ns, parts }] of Object.entries(BITS_PACKAGES)) {
     const radixPkg = found.radix.get(pkg);
     assert.ok(radixPkg, `@radix-ui/react-${pkg} is installed`);
     for (const [part, map] of Object.entries(parts)) {
+      if (map.core) {
+        // written by morph, as bits-ui has no part for it
+        assert.equal(map.from, 'morph', `${pkg} ${part}`);
+        assert.ok(radixPkg.get(part), `${pkg} ${part}: Radix exports ${part}`);
+        continue;
+      }
       assert.equal(map.from, 'bits-ui');
       const [nsName, member] = map.name.split('.');
       assert.equal(nsName, ns, `${pkg} ${part}: ${map.name} is in ${ns}`);

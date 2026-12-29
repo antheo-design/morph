@@ -1,6 +1,8 @@
 import * as t from '@babel/types';
+import { lineOf } from './element-line.js';
 import type { Diagnostic, Target } from '../types.js';
 import type { AttrNode, ComponentIR, ElementNode, ModuleIR, TNode } from './model.js';
+import { isBlankText } from './walk.js';
 import { forEachElement } from './radix.js';
 import type { TypeOracle } from './oracle.js';
 
@@ -310,7 +312,7 @@ export function uiSdkReactName(a: AttrNode): string | null {
 export function renderElementOf(el: ElementNode): ElementNode | null {
   const render = el.attrs.find((a): a is Extract<AttrNode, { kind: 'slotProp' }> => a.kind === 'slotProp' && a.name === 'render');
   if (!render || render.render || render.when) return null;
-  const content = render.children.filter((c) => !(c.type === 'text' && !c.value.trim()));
+  const content = render.children.filter((c) => !(c.type === 'text' && isBlankText(c.value)));
   const only = content.length === 1 ? content[0] : undefined;
   return only?.type === 'element' ? only : null;
 }
@@ -418,7 +420,7 @@ export function claimUiSdk(mod: ModuleIR, target: Exclude<Target, 'react-native'
           report(`${where}: the slot ${part.slot} writes attributes of its own (attrs or role) and render's element is one a render prop hands over, whose class and style morph cannot see here: React merges them with the element's winning, which ${label}'s part does not do the same way. Not converted.`, line);
           return;
         }
-        if (el.children.some((c) => !(c.type === 'text' && !c.value.trim()))) {
+        if (el.children.some((c) => !(c.type === 'text' && isBlankText(c.value)))) {
           report(`${where}: the part has children beside render (React renders render's own children and drops these, or uses them only when render has none). Not converted.`, line);
           return;
         }
@@ -454,7 +456,7 @@ export function claimUiSdk(mod: ModuleIR, target: Exclude<Target, 'react-native'
           report(`${where}: render's element writes its own data-slot, which UI SDK writes for every part (in React the element's wins, in ${label} the part's). Not converted.`, line);
           return;
         }
-        const content = el.children.filter((c) => !(c.type === 'text' && !c.value.trim()));
+        const content = el.children.filter((c) => !(c.type === 'text' && isBlankText(c.value)));
         if (content.length) {
           report(`${where}: the part has children beside render (React renders render's own children and drops these, or uses them only when render has none); write them inside the element. Not converted.`, line);
           return;
@@ -522,21 +524,6 @@ export function claimUiSdk(mod: ModuleIR, target: Exclude<Target, 'react-native'
 function isFunction(e: t.Expression): boolean {
   const x = unwrapExpr(e);
   return t.isArrowFunctionExpression(x) || t.isFunctionExpression(x);
-}
-
-function lineOf(el: ElementNode): number | undefined {
-  for (const a of el.attrs) {
-    const e = a.kind === 'event' ? a.handler : 'expr' in a ? a.expr : null;
-    const line = e?.loc?.start.line;
-    if (line) return line;
-    if (a.kind === 'slotProp') {
-      for (const c of a.children) if (c.type === 'element') {
-        const inner = lineOf(c);
-        if (inner) return inner;
-      }
-    }
-  }
-  return undefined;
 }
 
 /** A part's render element on Vue and Svelte: the scope's name is on its `render` slot prop (`uiSdkScope`), the spread of the part's props onto the element is marked `uiSdk` (both survive the copies a target makes of private components' markup). */

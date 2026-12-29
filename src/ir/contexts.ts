@@ -185,12 +185,12 @@ function resolveProviders(comp: ComponentIR, lookup: (local: string) => ContextR
           return [n];
       }
     });
-  const [root] = walk([comp.template], { loop: false, branch: false, provided: false, when: [], path: [] });
-  comp.template = root ?? { type: 'fragment', children: [] };
+  // a provider at the root leaves all its children in its place, not one node
+  const whole = (nodes: TNode[]): TNode => (nodes.length === 1 ? nodes[0]! : { type: 'fragment', children: nodes });
+  comp.template = whole(walk([comp.template], { loop: false, branch: false, provided: false, when: [], path: [] }));
   for (const f of comp.fragments) {
     // a helper's markup renders where it is called: a call outside the providers is counted there
-    const [template] = walk([f.template], { loop: false, branch: true, provided: true, when: null, path: [] });
-    f.template = template ?? { type: 'fragment', children: [] };
+    f.template = whole(walk([f.template], { loop: false, branch: true, provided: true, when: null, path: [] }));
   }
   // what renders only where every provider under a condition does not (another branch of its `if`) reads the value
   // from above, as in React

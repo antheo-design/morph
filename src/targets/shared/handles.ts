@@ -1,4 +1,5 @@
 import * as t from '@babel/types';
+import { readsLiveMember } from '../../ir/hook-reads.js';
 import type { AttrNode, ComponentIR, ElementNode, FunctionIR, HandleMember, ModuleIR, ScriptItem, TNode } from '../../ir/model.js';
 import { resolveLocal } from '../../analyzer/deps.js';
 import { unwrap } from '../../ir/lower.js';
@@ -35,7 +36,9 @@ export function domElementType(written: string): t.TSType {
 
 /** The element the forwarded ref lands on (`<input ref={ref} />`), when it is one of the component's own elements. */
 export function forwardedElement(comp: ComponentIR): { node: ElementNode; attr: AttrNode } | null {
-  const name = comp.forwardRef;
+  // (handed on through a ref of its own, that ref is on the element: ir/forward-refs)
+  const own = comp.items.find((item) => item.kind === 'forward');
+  const name = own?.kind === 'forward' ? own.ref : comp.forwardRef;
   if (!name) return null;
   let found: { node: ElementNode; attr: AttrNode } | null = null;
   const visit = (n: TNode): void => {
@@ -55,6 +58,12 @@ export function forwardedElement(comp: ComponentIR): { node: ElementNode; attr: 
   return found;
 }
 
+/** Whether an element is there as long as the component is: under no test, in no list and in nothing another component draws. */
+export function isAlwaysDrawn(comp: ComponentIR, element: ElementNode): boolean {
+  const holds = (n: TNode): boolean => n === element || (((n.type === 'element' && !n.component) || n.type === 'fragment') && n.children.some(holds));
+  return holds(comp.template);
+}
+
 /** Whether evaluating a value reads reactive state or props (a function inside it reads them when called, not now). */
 export function readsReactive(node: t.Node, ir: FunctionIR): boolean {
   let found = false;
@@ -72,7 +81,7 @@ export function readsReactive(node: t.Node, ir: FunctionIR): boolean {
     }
   };
   visit(node);
-  return found;
+  return found || (!t.isFunction(node) && readsLiveMember(node, ir));
 }
 
 /** The members of a handle that is not a literal: from its form, else from its type (written on it, or the ref's). */

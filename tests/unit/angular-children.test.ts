@@ -1,7 +1,7 @@
 /**
  * Children Angular projects: a choice between the children and a fallback is `<ng-content>` with fallback content
- * (Angular shows it when the parent projects nothing); a wrapper rendered only when children were given has no exact
- * form and stays reported.
+ * (Angular shows it when the parent projects nothing); a component that asks whether children were given has an input,
+ * hasChildren, that every use sets.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -49,31 +49,63 @@ export function Pick({ children }: { children?: ReactNode }) {
   });
   await assertCompiles(ng);
   assert.match(code, /<ng-content>\s*<span class="empty">Nothing here<\/span>\s*<\/ng-content>/);
-  assert.match(code, /<i><ng-content>empty<\/ng-content><\/i>/);
+  assert.match(code, /<i>\s*<ng-content>empty<\/ng-content>\s*<\/i>/);
   assert.match(code, /<section>\s*<ng-content>\s*<em>none<\/em>\s*<\/ng-content>\s*<\/section>/);
   // no test of the children survives as a constant (`@if (true != null)`, `{{ true }}`)
   assert.doesNotMatch(code, /@if \(true|\{\{ true/);
   const notes = ng.diagnostics.filter((d) => d.code === 'angular-children-test');
-  assert.ok(notes.length > 0 && notes.every((d) => d.severity === 'warning' && /fallback content/.test(d.message)), notes.map((d) => d.message).join(' | '));
+  assert.ok(notes.length > 0 && notes.every((d) => d.severity === 'info' && /fallback content/.test(d.message)), notes.map((d) => d.message).join(' | '));
 });
 
-test('Angular children: a wrapper shown only when children were given stays reported, and a literal test is decided', async () => {
+test('Angular children: a component that asks whether it is given children has an input that says it, which every use sets', async () => {
   const { ng, code } = await angular({
     'Entry.tsx': `
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 export function Alert({ title, children }: { title: string; children?: ReactNode }) {
+  const [n, setN] = useState(0);
   return (
-    <div role="status">
-      <p>{title}</p>
+    <div role="status" onClick={() => setN(n + 1)}>
+      <p>{title}{n}</p>
       {children && <div className="body">{children}</div>}
       {children != null && <hr />}
     </div>
   );
 }
+export function Page({ user }: { user?: { name: string } }) {
+  return <main><Alert title="none" /><Alert title="one"><b>x</b></Alert><Outer /><Outer>{user && <i>{user.name}</i>}</Outer></main>;
+}
+function Outer({ children }: { children?: ReactNode }) {
+  const [n, setN] = useState(0);
+  return <section onClick={() => setN(n + 1)}>{n}<Plain>{children}</Plain></section>;
+}
+function Plain({ children }: { children?: ReactNode }) {
+  const [n, setN] = useState(0);
+  return <p onClick={() => setN(n + 1)}>{n}{children ? <u>{children}</u> : 'nothing'}</p>;
+}
 `,
   });
   await assertCompiles(ng);
-  assert.match(code, /<div class="body">\s*<ng-content \/>\s*<\/div>/);
-  assert.doesNotMatch(code, /@if \(true/);
+  assert.match(code, /@if \(hasChildren\(\)\) \{\s*<div class="body">\s*<ng-content \/>/);
+  assert.match(code, /@if \(hasChildren\(\)\) \{\s*<hr>/);
+  assert.match(code, /\[hasChildren\]="false" \[title\]="'none'"/);
+  assert.doesNotMatch(code, /hasChildren[^>]*'one'/);
+  // handed on: the component in between has the input too, and passes it along
+  assert.match(code, /uiPlain \[hasChildren\]="hasChildren\(\)"/);
+  assert.match(code, /uiOuter \[hasChildren\]="!!/);
+  assert.deepEqual(ng.diagnostics.filter((d) => d.severity !== 'info').map((d) => d.message), []);
+  // the class is used by hand too, so its input is told of
+  assert.ok(ng.diagnostics.some((d) => d.code === 'angular-children-input' && d.message.startsWith('Alert ')));
+});
+
+test('Angular children: where hasChildren is a prop of its own, a test of the children stays reported', async () => {
+  const { ng } = await angular({
+    'Entry.tsx': `
+import type { ReactNode } from 'react';
+export function Alert({ hasChildren, children }: { hasChildren?: boolean; children?: ReactNode }) {
+  return <div>{hasChildren && <hr />}{children && <p>{children}</p>}</div>;
+}
+`,
+  });
+  await assertCompiles(ng);
   assert.ok(ng.diagnostics.some((d) => d.code === 'angular-children-test' && d.severity === 'warning' && /reads as given/.test(d.message)));
 });

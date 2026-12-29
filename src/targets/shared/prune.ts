@@ -289,6 +289,8 @@ export function angularNames(markup: string): Set<string> {
   const out = new Set<string>();
   for (const m of text.matchAll(/\{\{([\s\S]*?)\}\}/g)) codeNames(m[1] ?? '', out);
   for (const m of text.matchAll(/\s(?:\[[^\]\s=]+\]|\([^)\s=]+\)|\[\([^)\s=]+\)\])="([^"]*)"/g)) codeNames(unescape(m[1] ?? ''), out);
+  // `*ngTemplateOutlet="row(); context: { on: on() }"`: each part apart
+  for (const m of text.matchAll(/\s\*[\w$]+="([^"]*)"/g)) for (const part of unescape(m[1] ?? '').split(';')) codeNames(part.replace(/^\s*[\w$]+:(?!:)/, ''), out);
   for (const m of text.matchAll(/@(?:if|else if|for|switch|case|defer)\b/g)) codeNames(controlFlowHeader(text, m.index + m[0].length), out);
   for (const m of text.matchAll(/@let\s+[\w$]+\s*=([^;]*);/g)) codeNames(m[1] ?? '', out);
   return out;

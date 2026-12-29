@@ -55,7 +55,7 @@ export default function Words({ text }: { text: string | string[] }) {
 }
 `);
   assert.ok(ng.validated, loud(ng).join(' | '));
-  assert.match(src, /const text = this\.text\(\);\s*Array\.isArray\(text\) \? text\.join\('\|'\) : text;/);
+  assert.match(src, /const text = this\.text\(\);\s*return Array\.isArray\(text\) \? text\.join\('\|'\) : text;/);
 });
 
 test('Angular validation: an object method whose every `this` the emitter wrote for the component becomes an arrow property', async () => {

@@ -1,0 +1,83 @@
+.toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 12px 16px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  padding: 0 16px 24px;
+}
+
+@media (min-width: 768px) {
+  .grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.card {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.card img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+}
+
+.sale {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: crimson;
+  color: white;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.like {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 50%;
+  background: rgb(255 255 255 / 90%);
+  font-size: 16px;
+  color: #71717a;
+}
+
+.like[aria-pressed='true'] {
+  color: crimson;
+}
+
+.info {
+  padding: 10px 12px 12px;
+}
+
+.name {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.price {
+  margin: 4px 0 0;
+  font-size: 0.875rem;
+}
+
+.price s {
+  margin-left: 6px;
+  color: #a1a1aa;
+}

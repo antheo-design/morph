@@ -1,7 +1,8 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,13 +55,33 @@ let out = '';
 let result: PublishResult;
 const messages: string[] = [];
 
+// the component files read in this thread: the batch compiles in a thread of its own, whose files are the ones published
+const readHere: string[] = [];
+
 before(async () => {
   out = scratch();
-  result = await publishFolder(FIXTURE, { out, onProgress: (m) => messages.push(m) });
+  const read = fs.readFileSync;
+  fs.readFileSync = ((...args: Parameters<typeof read>) => {
+    if (String(args[0]).endsWith('.tsx')) readHere.push(String(args[0]));
+    return read(...args);
+  }) as typeof read;
+  syncBuiltinESMExports();
+  try {
+    result = await publishFolder(FIXTURE, { out, onProgress: (m) => messages.push(m) });
+  } finally {
+    fs.readFileSync = read;
+    syncBuiltinESMExports();
+  }
 });
 
 after(() => {
   for (const dir of folders) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+test('publish: each component is compiled once, in the batch', () => {
+  assert.deepEqual(readHere, []);
+  const compiling = messages.filter((m) => m.startsWith('compiling '));
+  assert.equal(compiling.length, result.scorecard.components.length);
 });
 
 test('publish: an index, the items and the scorecard are written for vue, svelte and angular', () => {
@@ -289,13 +310,13 @@ test('antheo-morph publish: exits 2 and still writes the scorecard when no compo
 });
 
 test('antheo-morph publish: flags are checked before any work', () => {
-  assert.match(run('publish', FIXTURE).stderr, /publish needs --out <dir>/);
+  assert.match(run('publish', FIXTURE).stderr, /publish needs --out <folder>/);
   assert.match(run('publish', FIXTURE, '--out', 'x', '--target', 'react-native').stderr, /Unknown value "react-native"/);
   assert.match(run('publish', FIXTURE, '--out', 'x', '--base-url', 'http://registry.example.test').stderr, /--base-url must be a plain https URL/);
-  assert.match(run('publish', FIXTURE, '--out', 'x', '--fonts').stderr, /--fonts applies to convert and batch and verify, not publish/);
-  assert.match(run('publish', FIXTURE, '--out', 'x', '--bridge').stderr, /--bridge applies to convert and batch, not publish/);
-  assert.match(run('publish', FIXTURE, '--out', 'x', '--report', 'r.json').stderr, /--report does not apply to publish/);
+  assert.match(run('publish', FIXTURE, '--out', 'x', '--fonts').stderr, /--fonts applies to convert, batch and verify, not publish/);
+  assert.match(run('publish', FIXTURE, '--out', 'x', '--bridge').stderr, /--bridge applies to convert, batch and add, not publish/);
+  assert.match(run('publish', FIXTURE, '--out', 'x', '--report', 'r.json').stderr, /--report applies to batch, not publish/);
   assert.match(run('batch', FIXTURE, '--verify').stderr, /--verify applies to publish, not batch/);
   assert.match(run('convert', 'Button.tsx', '--base-url', 'https://registry.example.test').stderr, /--base-url applies to publish, not convert/);
-  assert.match(run('--help').stdout, /antheo-morph publish <folder> --out dir/);
+  assert.match(run('publish', '--help').stdout, /antheo-morph publish <folder> --out <folder>/);
 });

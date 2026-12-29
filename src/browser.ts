@@ -8,6 +8,8 @@
  *   it carries `validated: false` and an info diagnostic saying so.
  * - TypeScript's checker (the type oracle) is not bundled: types the source does not write down come out as the
  *   emitters' written fallbacks, as when the oracle has no answer.
+ * - React Native output is not type checked and has no web views, for the same reason. Tailwind is the one Morph carries; a
+ *   configuration file or a plugin is code, so it is not run, and the result says so.
  *
  * - extract-UI (the CLI's `--extract-ui`, option `extractUi`) needs TypeScript's checker for the type of every prop it
  *   lifts. The checker is a second script the worker loads on demand (browser/shims/ts-slice.ts); without it the file
@@ -18,7 +20,7 @@
 import type { AnalyzeResult, CompileResult, Diagnostic, Status, Target, TargetResult } from './types.js';
 import { makeProject } from './analyzer/deps.js';
 import { buildAnalysis } from './analyzer/manifest.js';
-import { buildGraph, emitTarget } from './pipeline.js';
+import { buildGraph, convertGraph } from './pipeline.js';
 import { setFiles, VFS_ROOT } from './browser/vfs.js';
 import { extractUi, type ExtractedUi } from './ir/extract-ui.js';
 import { MorphError, errorMessage } from './utils/errors.js';
@@ -96,7 +98,8 @@ export async function convertSource(files: Record<string, string>, entry: string
   try {
     setFiles(files);
     const file = `${VFS_ROOT}/${entry.replace(/^\/+/, '')}`;
-    const project = makeProject(file, { root: VFS_ROOT, aliases: { '@/': `${VFS_ROOT}/src/` } });
+    // a web view's props are read by TypeScript's checker, which is not here: what has no native form is an error with its line
+    const project = { ...makeProject(file, { root: VFS_ROOT, aliases: { '@/': `${VFS_ROOT}/src/` } }), nativeOnly: true };
     const { nodes, diagnostics: graphDiagnostics } = buildGraph(file, project);
     // the entry itself could not be read or parsed: a failure at its line, as compileFile refuses it, not an output
     // that claims to have passed a compiler with no files in it
@@ -111,11 +114,11 @@ export async function convertSource(files: Record<string, string>, entry: string
     for (const target of targets) {
       // the Angular compiler is not in the browser build: its output is emitted unchecked, and says so
       const validate = target !== 'angular';
-      const result = await emitTarget(target, nodes, project, validate);
-      const notes: Diagnostic[] = validate
-        ? []
-        : [{ code: 'not-validated-in-browser', severity: 'info', message: 'The Angular compiler does not run in the browser, so this output was not compiled here. The CLI checks it with strict template type-checking.', target }];
-      result.diagnostics = dedupe([...(extracted?.diagnostics ?? []).map((d) => ({ ...d, target })), ...graphDiagnostics.map((d) => ({ ...d, target })), ...result.diagnostics, ...notes]);
+      const { result, still } = await convertGraph(file, target, nodes, project, { validate });
+      const notes: Diagnostic[] = [];
+      if (!validate) notes.push({ code: 'not-validated-in-browser', severity: 'info', message: 'The Angular compiler does not run in the browser, so this output was not compiled here. The CLI checks it with strict template type-checking.', target });
+      if (target === 'react-native' && result.status === 'unsupported') notes.push({ code: 'no-web-view', severity: 'info', message: 'What has no native form can run in a web view inside the app. The CLI writes that; it needs a type checker, which is not in the browser build.', target });
+      result.diagnostics = dedupe([...(extracted?.diagnostics ?? []).map((d) => ({ ...d, target })), ...still(graphDiagnostics).map((d) => ({ ...d, target })), ...result.diagnostics, ...notes]);
       if (extracted?.contract) result.files.push(extracted.contract);
       result.status = statusOf(result.diagnostics);
       results.push(result);

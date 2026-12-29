@@ -52,6 +52,21 @@ export function transform(node: t.Node, visit: Visitor, parent: t.Node | null = 
   return visit(node, parent) ?? node;
 }
 
+/** `props.className` and `const { className, ...others } = props`: the prop under the name the target gives it. */
+function renameRead(props: t.Identifier, parent: t.Node | null, renames: Map<string, string>): void {
+  if ((t.isMemberExpression(parent) || t.isOptionalMemberExpression(parent)) && parent.object === props && !parent.computed && t.isIdentifier(parent.property)) {
+    const renamed = renames.get(parent.property.name);
+    if (renamed) parent.property = t.identifier(renamed);
+  }
+  if (!t.isVariableDeclarator(parent) || parent.init !== props || !t.isObjectPattern(parent.id)) return;
+  for (const p of parent.id.properties) {
+    const renamed = t.isObjectProperty(p) && !p.computed && t.isIdentifier(p.key) ? renames.get(p.key.name) : undefined;
+    if (!renamed || !t.isObjectProperty(p)) continue;
+    p.key = t.identifier(renamed);
+    p.shorthand = false;
+  }
+}
+
 function isCurrentMember(n: t.Node | null, object: t.Node): n is t.MemberExpression {
   return !!n && (t.isMemberExpression(n) || t.isOptionalMemberExpression(n)) && n.object === object && !n.computed && t.isIdentifier(n.property, { name: 'current' });
 }
@@ -180,6 +195,7 @@ export function rewrite<T extends t.Node>(node: T, options: RewriteOptions): T {
     if (t.isIdentifier(n)) {
       const b = binding(n);
       if (!b) return null;
+      if (options.propRenames && (b.kind === 'propsObject' || b.kind === 'rest')) renameRead(n, parent, options.propRenames);
       if (b.kind === 'ref' || (b.kind === 'hook' && b.refKind === 'dom')) {
         if (isCurrentMember(parent, n)) return null;
         // an element ref handed to a function (`useStageView(wrapRef)`), or held in an object given to a hook of the
@@ -213,14 +229,17 @@ export function rewrite<T extends t.Node>(node: T, options: RewriteOptions): T {
         const valueType = (): t.TSType => (declared ? t.cloneNode(declared, true) : t.tsTypeQuery(scriptMode ? t.tsQualifiedName(t.identifier(state), t.identifier('value')) : t.identifier(state)));
         const previous = t.identifier(state === 'previous' ? 'prior' : 'previous');
         previous.typeAnnotation = t.tsTypeAnnotation(valueType());
-        param.typeAnnotation = t.tsTypeAnnotation(t.tsUnionType([valueType(), t.tsParenthesizedType(t.tsFunctionType(null, [previous], t.tsTypeAnnotation(valueType())))]));
+        const updater = (): t.TSFunctionType => t.tsFunctionType(null, [t.cloneNode(previous, true)], t.tsTypeAnnotation(valueType()));
+        param.typeAnnotation = t.tsTypeAnnotation(t.tsUnionType([valueType(), t.tsParenthesizedType(updater())]));
+        // (a value typed by the hook's own `T` may be a function to TypeScript, which then cannot call it)
+        const generic = 'typeParams' in ir && !!ir.typeParams;
         const assign = t.assignmentExpression(
           '=',
           scriptMode ? valueOf(state) : t.identifier(state),
           t.conditionalExpression(
             t.binaryExpression('===', t.unaryExpression('typeof', t.identifier(paramName)), t.stringLiteral('function')),
-            t.callExpression(t.identifier(paramName), [scriptMode ? valueOf(state) : read()]),
-            t.identifier(paramName),
+            t.callExpression(generic ? t.tsAsExpression(t.identifier(paramName), updater()) : t.identifier(paramName), [scriptMode ? valueOf(state) : read()]),
+            generic ? t.tsAsExpression(t.identifier(paramName), valueType()) : t.identifier(paramName),
           ),
         );
         const fn = t.arrowFunctionExpression([param], assign);
@@ -232,14 +251,6 @@ export function rewrite<T extends t.Node>(node: T, options: RewriteOptions): T {
         return valueOf(n.name);
       }
       return null;
-    }
-    if (options.propRenames && (t.isMemberExpression(n) || t.isOptionalMemberExpression(n)) && !n.computed && t.isIdentifier(n.property)) {
-      const b = binding(n.object);
-      const renamed = b?.kind === 'propsObject' || b?.kind === 'rest' ? options.propRenames.get(n.property.name) : undefined;
-      if (renamed) {
-        n.property = t.identifier(renamed);
-        return null;
-      }
     }
     if ((t.isMemberExpression(n) || t.isOptionalMemberExpression(n)) && isCurrentMember(n, n.object)) {
       const b = binding(n.object);
@@ -331,16 +342,24 @@ export function renameFree<T extends t.Node>(node: T, map: Map<string, t.Express
   return visit(node, null, new Set()) as T;
 }
 
-/** Removes TypeScript-only syntax from an expression (templates are plain JavaScript). */
+/** `(row: any) => …`: written where nothing around it says a type, so the types cannot be checked without it. */
+export const isAny = (type: t.Node | null | undefined): boolean => t.isTSTypeAnnotation(type) && t.isTSAnyKeyword(type.typeAnnotation);
+
+/**
+ * Removes TypeScript-only syntax from an expression (templates are plain JavaScript); `keepNonNull` and `keepCast` where
+ * the output is TypeScript, which keeps what it needs.
+ */
 export function stripTypes<T extends t.Node>(node: T, keepNonNull = false, keepCast?: (type: t.TSType) => boolean): T {
-  return transform(node, (n) => {
+  return transform(node, (n, parent) => {
+    // `x as unknown as Key` is one step: without the second cast, the first would leave a value nobody can use
+    const isHalf = t.isTSAsExpression(n) && t.isTSUnknownKeyword(n.typeAnnotation) && t.isTSAsExpression(parent) && !keepCast?.(parent.typeAnnotation);
     // `x as SortKey` stays where the output is TypeScript and declares that type under the same name
-    if (t.isTSAsExpression(n) && keepCast?.(n.typeAnnotation)) return null;
+    if (t.isTSAsExpression(n) && !isHalf && keepCast?.(n.typeAnnotation)) return null;
     // `x!` stays where the output is TypeScript (a Vue template of a `lang="ts"` component): it states what React's types proved
     if (t.isTSNonNullExpression(n) && keepNonNull) return null;
     if (KEPT_CASTS.has(n)) return null;
     if (t.isTSAsExpression(n) || t.isTSSatisfiesExpression(n) || t.isTSNonNullExpression(n) || t.isTSTypeAssertion(n)) return n.expression;
-    if (t.isIdentifier(n) && n.typeAnnotation) n.typeAnnotation = null;
+    if (t.isIdentifier(n) && n.typeAnnotation && !(keepCast && isAny(n.typeAnnotation))) n.typeAnnotation = null;
     if ((t.isArrowFunctionExpression(n) || t.isFunctionExpression(n)) && (n.returnType || n.typeParameters)) {
       n.returnType = null;
       n.typeParameters = null;
@@ -365,6 +384,22 @@ export function writesState(node: t.Node, ir: FunctionIR): boolean {
     if (t.isAssignmentExpression(n) || t.isUpdateExpression(n)) found = true;
   });
   return found;
+}
+
+/**
+ * Whether code run for what it does gives nothing back: a setter's call, `void x`, and a choice between such calls. Any
+ * other expression body of a function passed to a component is what the component gets from its call
+ * (`onCreate={(name) => create(name)}`), so it stays returned when the function is given a block.
+ */
+export function givesNothing(e: t.Expression, ir: FunctionIR): boolean {
+  const x = t.isParenthesizedExpression(e) ? e.expression : e;
+  if (t.isUnaryExpression(x)) return x.operator === 'void';
+  if (t.isLogicalExpression(x)) return givesNothing(x.right, ir);
+  if (t.isConditionalExpression(x)) return givesNothing(x.consequent, ir) && givesNothing(x.alternate, ir);
+  if (t.isSequenceExpression(x)) return givesNothing(x.expressions[x.expressions.length - 1]!, ir);
+  if (!t.isCallExpression(x) || !t.isIdentifier(x.callee)) return t.isIdentifier(x, { name: 'undefined' });
+  const kind = ir.bindings.get(ir.refs.get(x.callee) ?? '')?.kind;
+  return kind === 'setter' || kind === 'dispatch';
 }
 
 /** Component-binding names an expression reads. */

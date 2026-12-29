@@ -1,7 +1,7 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import ts from 'typescript';
 import type { Project } from '../analyzer/deps.js';
+import { reactSourceHost } from '../typecheck/react-host.js';
+import { reactSourceOptions } from '../utils/tsconfig.js';
 
 /**
  * What a bridge does with one prop of the React component:
@@ -24,6 +24,8 @@ export interface BridgeProp {
   own: boolean;
   /** a union of props types declares it in some members only */
   partial: boolean;
+  /** it is or holds a function whose result the component uses (`format: (n: number) => string`) */
+  result: boolean;
 }
 
 export interface BridgeComponent {
@@ -82,6 +84,25 @@ function holdsMarkup(checker: ts.TypeChecker, type: ts.Type, node: ts.Node, dept
   return false;
 }
 
+/** Whether a value is or holds a function that gives something back, other than a promise. */
+function givesResult(checker: ts.TypeChecker, type: ts.Type, node: ts.Node, depth: number, seen: Set<ts.Type>): boolean {
+  if (depth > 3 || seen.has(type)) return false;
+  seen.add(type);
+  return members(type).some((m) => {
+    if (isPrimitive(m) || (m.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0) return false;
+    const calls = m.getCallSignatures();
+    if (calls.length) {
+      return calls.some((sig) => members(sig.getReturnType()).some((r) => (r.flags & (ts.TypeFlags.Void | ts.TypeFlags.Undefined | ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.Never)) === 0 && !/^Promise(?:Like)?</.test(checker.typeToString(r))));
+    }
+    const index = m.getNumberIndexType() ?? m.getStringIndexType();
+    if (index && givesResult(checker, index, node, depth + 1, seen)) return true;
+    if (checker.isArrayType(m) || checker.isTupleType(m)) return false;
+    // a date, a map or an element has methods of its own, which are no part of the data
+    if (m.getSymbol()?.declarations?.some((d) => d.getSourceFile().isDeclarationFile)) return false;
+    return m.getProperties().some((p) => givesResult(checker, checker.getTypeOfSymbolAtLocation(p, node), node, depth + 1, seen));
+  });
+}
+
 function planOf(checker: ts.TypeChecker, name: string, type: ts.Type, optional: boolean, node: ts.Node): { plan: PropPlan; reason?: string } {
   const text = checker.typeToString(type, undefined, ts.TypeFormatFlags.NoTruncation);
   const cannot = (reason: string): { plan: PropPlan; reason: string } => ({ plan: optional ? 'drop' : 'refuse', reason });
@@ -101,13 +122,8 @@ function planOf(checker: ts.TypeChecker, name: string, type: ts.Type, optional: 
 
 /** One TypeScript program per bridged entry: the project's tsconfig (as the TypeOracle reads it), React's JSX. */
 export function bridgeProgram(project: Project, files: string[], extra: ts.CompilerOptions = {}): ts.Program {
-  const configPath = join(project.root, 'tsconfig.json');
-  let options: ts.CompilerOptions = { jsx: ts.JsxEmit.ReactJSX, strict: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler };
-  if (existsSync(configPath)) {
-    const config = ts.readConfigFile(configPath, ts.sys.readFile);
-    if (!config.error) options = ts.parseJsonConfigFileContent(config.config, ts.sys, project.root).options;
-  }
-  return ts.createProgram(files, { ...options, skipLibCheck: true, incremental: false, composite: false, ...extra });
+  const options: ts.CompilerOptions = { ...reactSourceOptions(ts, project.root), skipLibCheck: true, incremental: false, composite: false, ...extra };
+  return ts.createProgram(files, options, reactSourceHost(options, project.root));
 }
 
 /**
@@ -171,9 +187,12 @@ export function bridgeComponents(program: ts.Program, entry: string, wanted: { n
           const f = d.getSourceFile().fileName.replace(/\\/g, '/').toLowerCase();
           return f.startsWith(rootKey + '/') && !f.includes('/node_modules/');
         });
-        const { plan, reason } = planOf(checker, name, checker.getTypeOfSymbolAtLocation(p, node), optional, node);
+        const its = checker.getTypeOfSymbolAtLocation(p, node);
+        const { plan, reason } = planOf(checker, name, its, optional, node);
         const partial = !members(propsType).every((m) => checker.getPropertyOfType(m, name));
-        props.push({ name, optional, plan, own, partial, ...(reason ? { reason } : {}) });
+        // a handler of the element's own attributes gives nothing back that anybody reads
+        const result = own && givesResult(checker, its, node, 0, new Set());
+        props.push({ name, optional, plan, own, partial, result, ...(reason ? { reason } : {}) });
       }
     }
     out.push({ exportName, name: w.name, props, line, union, noProps: !param });

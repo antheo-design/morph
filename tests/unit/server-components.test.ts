@@ -37,10 +37,10 @@ test('an async component is refused on every target, located, with what to do in
   });
 });
 
-test('use(), lazy(), a class (error boundary) and a use-server file stay refused on every target', async () => {
+test('use(), lazy() of a path worked out when it runs, a class (error boundary) and a use-server file stay refused on every target', async () => {
   const cases: [string, string, string][] = [
     ['Names.tsx', "import { use } from 'react';\nexport default function Names({ names }: { names: Promise<string[]> }) {\n  const list = use(names);\n  return <ul>{list.map((d) => <li key={d}>{d}</li>)}</ul>;\n}\n", 'react-use'],
-    ['Wrap.tsx', "import { lazy } from 'react';\nconst Inner = lazy(() => import('./Wrap'));\nexport default function Wrap() {\n  return <div><Inner /></div>;\n}\n", 'react-runtime'],
+    ['Wrap.tsx', "import { lazy } from 'react';\nconst from = './Inner';\nconst Inner = lazy(() => import(from));\nexport default function Wrap() {\n  return <div><Inner /></div>;\n}\n", 'react-runtime'],
     ['Boundary.tsx', "import { Component, type ReactNode } from 'react';\nexport default class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {\n  state = { failed: false };\n  static getDerivedStateFromError() {\n    return { failed: true };\n  }\n  render() {\n    return this.state.failed ? <p>failed</p> : this.props.children;\n  }\n}\n", 'class-component'],
     ['Form.tsx', "'use server';\nexport async function save(name: string) {\n  return name.length;\n}\nexport default function Form() {\n  return <form><input name=\"n\" /></form>;\n}\n", 'server-action'],
   ];

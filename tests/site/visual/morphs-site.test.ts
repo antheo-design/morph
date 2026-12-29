@@ -46,9 +46,6 @@ const VUE_REF_PROP = /TS2322: Type '(\{ current: HTML\w+Element \| null; \}' is 
 
 /** What each case had before the shell took `part`, unchanged by it (see the header). */
 const KNOWN: Record<string, { allowed?: RegExp; refused?: RegExp; below?: string }> = {
-  // the trigger's icon, passed only while a test holds, which MorphTrigger renders through a helper Angular cannot see
-  'ConfirmMorph/angular': { refused: /^render-prop: "icon" on <MorphTrigger> passes markup only while a test holds/ },
-  'PublishMorph/angular': { refused: /^render-prop: "icon" on <MorphTrigger> passes markup only while a test holds/ },
   // a key handler that reads React's `nativeEvent` (isComposing), which a DOM KeyboardEvent does not have
   'FormMorph/svelte': { allowed: /TS2339: Property 'nativeEvent' does not exist on type 'KeyboardEvent/ },
   // the open menu's rows differ in a few pixels (a click opens it at 95.06% on 905471ae^ and here alike)
@@ -109,7 +106,7 @@ for (const morph of MORPHS) {
         .filter((s) => !(s.variance > 0 && s.box.width > 0 && s.box.height > 0))
         .map((s) => `${s.framework} ${s.label}`);
       assert.deepEqual(blank, [], 'no blank render');
-      assert.equal(r.comparisons.length, 1, 'idle compared');
+      assert.equal(r.comparisons.length, 1, `idle compared: ${r.diagnostics.map((d) => d.message).join(' | ')}`);
       assert.equal(ran.length, steps.length, 'every step compared');
       assert.deepEqual(ran.filter((s) => s.failure !== undefined).map((s) => `${s.step}: ${s.failure}`), [], 'every step was carried out');
       assert.deepEqual(ran.filter((s) => !s.changedInReact).map((s) => s.step), [], 'every step changes the React render');

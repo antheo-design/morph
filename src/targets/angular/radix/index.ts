@@ -12,10 +12,7 @@ export { angularRadixBindings, angularRadixImports } from './template.js';
  * NG_RADIX (checked against the installed type declarations), but they are not claimed, so each is refused, with what
  * was measured, until its proof passes.
  */
-export const NG_GATED: Readonly<Record<string, string>> = {
-  popover:
-    "mapped, browser proof not passed: on the real shadcn popover.tsx the open steps match React at 71.22% and 80.24% (pixelmatch 0.1, of the pixels the step changes; measured again with the CPU-rasterizing harness, unchanged). The content's place is the same to the 1/10000 px (getBoundingClientRect of the positioned wrapper 96, 88, 288 x 78 and of the text inside equal on both pages); what differs is how it is placed: Radix's popper wrapper is position: fixed at left 0, top 0 with transform: translate(96px, 88px) and z-index 50, radix-ng's positioner is position: absolute at top 88px, left 96px with no transform (and --radix-popper-available-width 470px against Radix's 480px), and Chrome rasterizes the text inside a transformed box differently. No radix-ng input places its positioner by transform, and writing a transform over its own style binding breaks its first placement (measured: 14.57% on the first open). Tooltip, dropdown-menu, select, hover-card, context-menu and menubar use the same positioner",
-};
+export const NG_GATED: Readonly<Record<string, string>> = {};
 
 /**
  * Radix packages with no map on Angular, each with the reason measured against the installed radix-ng (said once per

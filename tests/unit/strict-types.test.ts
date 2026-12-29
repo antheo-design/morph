@@ -60,7 +60,7 @@ test('a hook keeps its value parameter typed and live, its callbacks callable, i
       assert.doesNotMatch(hook, /handler\(\)\(\)/, tr.target);
       // the effect runs again when `enabled` changes, as React's dependency list says
       if (tr.target === 'vue') assert.match(hook, /watch\(\s*\(\) => enabled\(\) \?\? true/, tr.target);
-      else assert.match(hook, /\$effect\(\(\) => \{\s*enabled\(\) \?\? true;/, tr.target);
+      else assert.match(hook, /const followed = \$derived\(enabled\(\) \?\? true\);\s*\$effect\(\(\) => \{\s*followed;/, tr.target);
       assert.doesNotMatch(hook, /null \| null/, tr.target);
       if (tr.target === 'vue') assert.match(hook, /return \[value, set\] as const;/);
     }

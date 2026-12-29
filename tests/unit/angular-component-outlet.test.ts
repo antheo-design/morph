@@ -1,8 +1,8 @@
 /**
  * A component held in a value and rendered as a tag, on Angular: a prop React types as a component (`ElementType`,
  * `ComponentType<P>`) or a local whose value is a component of this conversion (or a choice of them) is created by
- * NgComponentOutlet, its props set as the component's inputs. What the outlet cannot pass (a handler, children) keeps an
- * error that says why.
+ * NgComponentOutlet, its props set as the component's inputs. What the outlet cannot pass (a handler, children), and what
+ * may be the name of an element (`ElementType`), is drawn by a directive of the output's own (`[drawn]`).
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -47,10 +47,11 @@ export function Card({ Icon, Mark = Badge, title }: { Icon: ElementType; Mark?: 
   assert.deepEqual(errors(ng), []);
   assert.deepEqual(problems, []);
   assert.match(code, /import \{ NgComponentOutlet \} from '@angular\/common';/);
-  assert.match(code, /imports: \[NgComponentOutlet\]/);
-  assert.ok(code.includes(`<ng-container [ngComponentOutlet]="Icon()" [ngComponentOutletInputs]="{ className: 'h-12 w-12' }" />`));
+  assert.match(code, /imports: \[Drawn, NgComponentOutlet\]/);
+  // an ElementType is an element's name as well as a component
+  assert.ok(code.includes(`<ng-template [drawn]="Icon()" [drawnProps]="{ className: 'h-12 w-12' }"></ng-template>`));
   assert.ok(code.includes(`<ng-container [ngComponentOutlet]="Mark()" [ngComponentOutletInputs]="{ label: title(), className: 'mark' }" />`));
-  assert.match(code, /public readonly Icon = input\.required<Type<unknown>>\(\);/);
+  assert.match(code, /public readonly Icon = input\.required<string \| Type<unknown>>\(\);/);
 });
 
 test('Angular: a local choosing between components of the file and an optional component prop render through the outlet', async () => {
@@ -81,13 +82,13 @@ export function Panel({ wide = false, title, Badge }: { wide?: boolean; title: s
   assert.match(code, /^class Narrow \{/m);
   assert.match(code, /imports: \[NgComponentOutlet\],/);
   assert.ok(code.includes('protected readonly Body = computed(() => (this.wide() ? Wide : Narrow));'));
-  assert.ok(code.includes(`<ng-container [ngComponentOutlet]="Body()" [ngComponentOutletInputs]="{ title: title() }" />`));
+  assert.ok(code.includes(`<ng-container [ngComponentOutlet]="$any(Body())" [ngComponentOutletInputs]="{ title: title() }" />`));
   // an optional prop with no default: undefined is the outlet's null
   assert.ok(code.includes(`<ng-container [ngComponentOutlet]="Badge() ?? null" [ngComponentOutletInputs]="{ className: 'badge' }" />`));
 });
 
-test('Angular: a handler or children on a component chosen at run time keep an error naming the outlet', async () => {
-  const { ng, code } = await angular(`
+test('Angular: a handler or children reach a component chosen at run time through the drawing directive', async () => {
+  const { ng, code, problems } = await angular(`
 import type { ComponentType, ReactNode } from 'react';
 
 export function Row({ Item, Wrap, onPick }: { Item: ComponentType<{ onPick: () => void }>; Wrap: ComponentType<{ children: ReactNode }>; onPick: () => void }) {
@@ -99,8 +100,9 @@ export function Row({ Item, Wrap, onPick }: { Item: ComponentType<{ onPick: () =
   );
 }
 `);
-  const errs = errors(ng);
-  assert.ok(errs.some((e) => e.startsWith('angular-dynamic-tag: <Item> is a component chosen at run time') && e.includes('onPick would be an output, and the outlet sets inputs only')), errs.join('\n'));
-  assert.ok(errs.some((e) => e.startsWith('angular-dynamic-tag: <Wrap> is a component chosen at run time') && e.includes('takes no template content as children')), errs.join('\n'));
-  assert.ok(!code.includes('NgComponentOutlet'), 'nothing converted, nothing imported');
+  assert.deepEqual(errors(ng), []);
+  assert.deepEqual(problems, []);
+  assert.ok(code.includes('<ng-template [drawn]="Item()" [drawnProps]="{ onPick: onPick() }"></ng-template>'), code);
+  assert.ok(code.includes('<ng-template [drawn]="Wrap()"><b>hi</b></ng-template>'));
+  assert.ok(!code.includes('NgComponentOutlet'));
 });

@@ -128,12 +128,12 @@ function run(...args: string[]): { status: number | null; stdout: string; stderr
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
-test('auto-steps: the CLI flag is documented, applies to verify only, and is not taken with --steps', () => {
-  const help = run('--help');
+test('auto-steps: the CLI flag is documented, applies to verify and gate, and is not taken with --steps', () => {
+  const help = run('verify', '--help');
   assert.equal(help.status, 0);
-  assert.match(help.stdout, /--auto-steps\s+verify: without --steps, discover a script on the React page/);
-  assert.match(run('convert', 'Button.tsx', '--auto-steps').stderr, /--auto-steps applies to verify, not convert/);
-  assert.match(run('batch', 'src', '--auto-steps').stderr, /--auto-steps applies to verify, not batch/);
+  assert.match(help.stdout, /--auto-steps\s+find such a list by trying the switches/);
+  assert.match(run('convert', 'Button.tsx', '--auto-steps').stderr, /--auto-steps applies to verify and gate, not convert/);
+  assert.match(run('batch', 'src', '--auto-steps').stderr, /--auto-steps applies to verify and gate, not batch/);
   const p = tempProject({ 'steps.json': JSON.stringify([{ name: 'w', action: 'wait' }]) });
   try {
     const both = run('verify', 'Button.tsx', '--auto-steps', '--steps', p.file('steps.json'));

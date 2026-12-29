@@ -9,9 +9,10 @@ import type { WebTarget } from '../../src/types.js';
 import { addFromRegistry, type AddResult } from '../../src/index.js';
 import { parseRegistryItem, MAX_FILES } from '../../src/registry/item.js';
 import { safeRelativePath } from '../../src/registry/paths.js';
+import { fetchRegistryText } from '../../src/registry/fetch.js';
 import { detectTarget, rewriteImports } from '../../src/registry/add.js';
 import { MorphError } from '../../src/utils/errors.js';
-import { json, shadcnItems, startRegistry } from '../registry-server.js';
+import { endlessRedirect, json, shadcnItems, startRegistry } from '../registry-server.js';
 import { PACKAGE_ROOT } from '../helpers.js';
 
 // `antheo-morph add` (v0.3 Milestone B). No test reaches an outside host: items come from a local server on 127.0.0.1,
@@ -264,6 +265,34 @@ test('add: references that are not followed, and a local item whose relative dep
   }
 });
 
+test('add: an item its files import from their own registry comes along, and library types are known without the libraries', { timeout: 300_000 }, async () => {
+  // (shadcn's dialog imports its button so since September 2026, and lists no registryDependencies.)
+  const dir = mkdtempSync(join(tmpdir(), 'morph-add-sibling-'));
+  const p = project({ vue: '^3.5.0' }, false);
+  const item = (name: string, content: string): void =>
+    writeFileSync(join(dir, `${name}.json`), JSON.stringify({ name, type: 'registry:ui', files: [{ path: `registry/new-york-v4/ui/${name}.tsx`, type: 'registry:ui', content }] }));
+  try {
+    item('button', "import * as React from 'react';\nimport { cva, type VariantProps } from 'class-variance-authority';\nconst buttonVariants = cva('btn', { variants: { variant: { default: 'a', ghost: 'b' } }, defaultVariants: { variant: 'default' } });\nexport function Button({ className, variant = 'default', ...props }: React.ComponentProps<'button'> & VariantProps<typeof buttonVariants>) {\n  return <button className={buttonVariants({ variant, className })} {...props} />;\n}\n");
+    item('card', "import * as React from 'react';\nimport { Popover as Primitive } from 'radix-ui';\nimport { Button } from '@/registry/new-york-v4/ui/button';\nexport function Card({ align = 'center', ...props }: React.ComponentProps<typeof Primitive.Content>) {\n  return <Primitive.Root><Primitive.Trigger>Open</Primitive.Trigger><Primitive.Content align={align} {...props}><Button variant=\"ghost\">Go</Button></Primitive.Content></Primitive.Root>;\n}\n");
+    const card = await addFromRegistry(join(dir, 'card.json'), { projectDir: p.dir });
+    assert.deepEqual(card.items.map((i) => i.name), ['card', 'button']);
+    // what reka-ui's popover does otherwise than Radix is said; nothing is said about types
+    assert.deepEqual([card.status, [...new Set(card.entries.flatMap((e) => e.diagnostics.map((d) => d.code)))]], ['partial', ['radix-behaviour']], JSON.stringify(card.entries));
+    assert.match(readFileSync(join(p.dir, 'components', 'ui', 'Button.vue'), 'utf8'), /variant\?: 'default' \| 'ghost'/);
+    assert.match(readFileSync(join(p.dir, 'components', 'ui', 'Card.vue'), 'utf8'), /align\?: (?=[^;]*'start')(?=[^;]*'center')[^;]*'end'/);
+
+    // one that is not beside it is named, and the import that needs it is refused where it stands
+    item('lost', "import { Gone } from '@/registry/new-york-v4/ui/gone';\nexport function Lost() { return <Gone />; }\n");
+    const lost = await addFromRegistry(join(dir, 'lost.json'), { projectDir: p.dir });
+    assert.equal(lost.status, 'unsupported');
+    assert.equal(lost.written.length, 0);
+    assert.match(lost.skipped.join('\n'), /^lost -> "gone": imported from its own registry, and not found beside it/);
+  } finally {
+    p.remove();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('add: the cn package stays a package: a utils item that re-exports it, an item that imports it, and the install line', { timeout: 300_000 }, async () => {
   // (shadcn's utils item is `export { cn } from "cn"` since September 2026. Rewriting that import to @/lib/utils, as add
   // did up to 0.3.4, made lib/utils.ts export from itself.)
@@ -315,7 +344,7 @@ test('add: an unsupported file writes nothing and names the ways out; the temp f
   const dir = mkdtempSync(join(tmpdir(), 'morph-add-fail-'));
   const p = project({ vue: '^3.5.0' });
   try {
-    writeFileSync(join(dir, 'klass.json'), JSON.stringify({ name: 'klass', type: 'registry:ui', files: [{ path: 'registry/new-york-v4/ui/klass.tsx', type: 'registry:ui', content: "import * as React from 'react';\nexport class Klass extends React.Component { render() { return <b>k</b>; } }\n" }] }));
+    writeFileSync(join(dir, 'klass.json'), JSON.stringify({ name: 'klass', type: 'registry:ui', files: [{ path: 'registry/new-york-v4/ui/klass.tsx', type: 'registry:ui', content: "import * as React from 'react';\nexport class Klass extends React.Component { componentDidCatch() {} render() { return <b>k</b>; } }\n" }] }));
     let temp = '';
     const r = await addFromRegistry(join(dir, 'klass.json'), { projectDir: p.dir, onTempDir: (d) => (temp = d) });
     assert.equal(r.status, 'unsupported');
@@ -389,7 +418,7 @@ test('add: files that would land at the root, in a dot folder or under node_modu
     assert.equal(readFileSync(join(p.dir, 'package.json'), 'utf8').includes('evil'), false);
 
     // bridge mode copies the React original and its files beside the wrapper: still none of these
-    writeFileSync(join(dir, 'klass.json'), JSON.stringify({ name: 'klass', type: 'registry:ui', files: [{ path: 'registry/new-york-v4/ui/klass.tsx', type: 'registry:ui', content: "import * as React from 'react';\nexport class Klass extends React.Component<{ label: string }> { render() { return <b>{this.props.label}</b>; } }\n" }, ...files] }));
+    writeFileSync(join(dir, 'klass.json'), JSON.stringify({ name: 'klass', type: 'registry:ui', files: [{ path: 'registry/new-york-v4/ui/klass.tsx', type: 'registry:ui', content: "import * as React from 'react';\nexport class Klass extends React.Component<{ label: string }> { componentDidCatch() {} render() { return <b>{this.props.label}</b>; } }\n" }, ...files] }));
     // typecheck off: the wrapper's type check resolves react-dom from the temp folder's parents, not from this project (README, Add)
     const bridged = await addFromRegistry(join(dir, 'klass.json'), { projectDir: p.dir, bridge: true, typecheck: false });
     assert.equal(bridged.status, 'bridged', JSON.stringify(bridged.entries));
@@ -426,7 +455,7 @@ test('add CLI: prints the install line and never runs it; exit 2 for unsupported
     assert.equal(r.written.length, 0);
     assert.ok(r.unchanged.length >= 2);
 
-    writeFileSync(join(dir, 'klass.json'), JSON.stringify({ name: 'klass', type: 'registry:ui', files: [{ path: 'k.tsx', type: 'registry:ui', content: "import * as React from 'react';\nexport class Klass extends React.Component { render() { return <b>k</b>; } }\n" }] }));
+    writeFileSync(join(dir, 'klass.json'), JSON.stringify({ name: 'klass', type: 'registry:ui', files: [{ path: 'k.tsx', type: 'registry:ui', content: "import * as React from 'react';\nexport class Klass extends React.Component { componentDidCatch() {} render() { return <b>k</b>; } }\n" }] }));
     const bad = spawnSync(process.execPath, [CLI, 'add', join(dir, 'klass.json'), '--target', 'svelte'], { cwd: p.dir, encoding: 'utf8', timeout: 240_000 });
     assert.equal(bad.status, 2, bad.stderr);
     assert.match(bad.stdout, /class-component/);
@@ -484,5 +513,19 @@ test('add: bottom export { Component } (shadcn style) and UTF-8 BOM in package.j
   } finally {
     p.remove();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a redirect's own body is not read: its connection is closed and the next address asked", { timeout: 30_000 }, async () => {
+  const endless = endlessRedirect('/item.json');
+  const server = await startRegistry({ '/moved.json': endless.route, '/item.json': json(() => ({ name: 'x' })) });
+  try {
+    const got = await fetchRegistryText(`${server.base}/moved.json`, { allowLoopback: true, timeoutMs: 5000 });
+    assert.match(got.text, /"name":"x"/);
+    const until = Date.now() + 3000;
+    while (!endless.closed() && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+    assert.equal(endless.closed(), true, `the server is still sending: ${Math.round(endless.sent() / 2 ** 20)} MB so far`);
+  } finally {
+    await server.close();
   }
 });

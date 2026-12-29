@@ -1,4 +1,5 @@
 import * as t from '@babel/types';
+import { readsLiveMember } from './hook-reads.js';
 import { childAt, setChildAt } from './walk.js';
 import type { FunctionIR, HookIR, ModuleIR, ScriptItem } from './model.js';
 import { bindingsUsed, transform } from './rewrite.js';
@@ -25,7 +26,7 @@ function literalType(value: t.Expression): t.TSType | null {
 }
 
 /** How a hook takes one parameter after the pass. */
-export type ParamMode = { kind: 'object' } | { kind: 'value' } | { kind: 'callback' } | { kind: 'ref' } | { kind: 'keep' };
+export type ParamMode = { kind: 'object' } | { kind: 'value'; /** the hook asks which object it is, and does not only read what is in it */ asked?: boolean } | { kind: 'callback' } | { kind: 'ref' } | { kind: 'keep' };
 
 /** Applies `visit` to every Babel node a function's script items and return hold, replacing them in place. */
 function rewriteItems(ir: FunctionIR, extra: { returns?: t.Expression | null } | null, visit: (n: t.Node, parent: t.Node | null) => t.Node | null): void {
@@ -83,24 +84,42 @@ function snapshotReads(hook: HookIR, name: string, fallback: t.Expression | null
     const statements = [t.variableDeclaration('const', [t.variableDeclarator(t.identifier(local), read)]), t.returnStatement(t.isExpression(init) ? init : item.init)];
     return { kind: 'block', name: item.id.name, statements, type: item.type, returns: true };
   });
-  // a value returned as it is (`return useMemo(() => urls && urls.length ? [...urls] : DEFAULT, [urls])`): computed as
-  // a value of its own, named after the hook, that reads the argument once
-  if (hook.returns && referencesOf(hook, name, [hook.returns]).length >= 2) {
-    const local = `${name}Value`;
-    const body = transform(hook.returns, (x) => (t.isIdentifier(x) && hook.refs.get(x) === name ? t.identifier(local) : null));
-    const callee = t.identifier(name);
-    // already the getter's call: left alone by the rewrite below (no link to the parameter)
-    const read: t.Expression = fallback ? t.logicalExpression('??', t.callExpression(callee, []), t.cloneNode(fallback, true)) : t.callExpression(callee, []);
-    const base = hook.name.replace(/^use/, '');
-    let value = `${base.charAt(0).toLowerCase()}${base.slice(1)}` || 'value';
-    while (hook.bindings.has(value) || value === name || value === local) value = `${value}Value`;
-    const statements = [t.variableDeclaration('const', [t.variableDeclarator(t.identifier(local), read)]), t.returnStatement(t.isExpression(body) ? body : hook.returns)];
-    hook.items.push({ kind: 'block', name: value, statements, type: null, returns: true });
-    hook.bindings.set(value, { name: value, kind: 'derived', reactive: true });
-    const ret = t.identifier(value);
-    hook.refs.set(ret, value);
-    hook.returns = ret;
+  if (!hook.returns) return;
+  // `return { open: at === id, pick: () => setAt(id) }`: each member is a value of its own to the caller, who takes them apart
+  let given: t.Expression = hook.returns;
+  while (t.isTSAsExpression(given) || t.isTSSatisfiesExpression(given)) given = given.expression;
+  if (t.isObjectExpression(given)) {
+    for (const p of given.properties) if (t.isObjectProperty(p) && !p.computed && t.isIdentifier(p.key) && t.isExpression(p.value)) p.value = readOnce(hook, name, fallback, p.value, p.key.name);
+  } else if (t.isArrayExpression(given)) {
+    given.elements = given.elements.map((e) => (t.isExpression(e) ? readOnce(hook, name, fallback, e, null) : e));
+  } else hook.returns = readOnce(hook, name, fallback, hook.returns, null);
+}
+
+/**
+ * A value returned as it is (`return useMemo(() => urls && urls.length ? [...urls] : DEFAULT, [urls])`) that reads an
+ * argument more than once: computed as a value of its own that reads it once, named after its key or the hook. A function
+ * reads it once as it starts.
+ */
+function readOnce(hook: HookIR, name: string, fallback: t.Expression | null, value: t.Expression, key: string | null): t.Expression {
+  if (referencesOf(hook, name, [value]).length < 2) return value;
+  const local = `${name}Value`;
+  const body = transform(value, (x) => (t.isIdentifier(x) && hook.refs.get(x) === name ? t.identifier(local) : null));
+  const callee = t.identifier(name);
+  // already the getter's call: left alone by the rewrite below (no link to the parameter)
+  const read: t.Expression = fallback ? t.logicalExpression('??', t.callExpression(callee, []), t.cloneNode(fallback, true)) : t.callExpression(callee, []);
+  const once = t.variableDeclaration('const', [t.variableDeclarator(t.identifier(local), read)]);
+  if (t.isArrowFunctionExpression(body) || t.isFunctionExpression(body)) {
+    body.body = t.blockStatement([once, ...(t.isBlockStatement(body.body) ? body.body.body : [t.returnStatement(body.body)])]);
+    return body;
   }
+  const base = key ?? hook.name.replace(/^use/, '');
+  let made = `${base.charAt(0).toLowerCase()}${base.slice(1)}` || 'value';
+  for (const stem = made, taken = (n: string): boolean => hook.bindings.has(n) || n === name || n === local; taken(made); ) made = made === stem ? `${stem}Now` : `${made}Again`;
+  hook.items.push({ kind: 'block', name: made, statements: [once, t.returnStatement(t.isExpression(body) ? body : value)], type: null, returns: true });
+  hook.bindings.set(made, { name: made, kind: 'derived', reactive: true });
+  const ret = t.identifier(made);
+  hook.refs.set(ret, made);
+  return ret;
 }
 
 /**
@@ -133,6 +152,10 @@ function snapshotEffect(hook: HookIR, item: Extract<ScriptItem, { kind: 'effect'
   const statements = t.isBlockStatement(body) ? body.body : item.body.body;
   return { ...item, body: t.blockStatement([t.variableDeclaration('const', [t.variableDeclarator(t.identifier(local), read)]), ...statements]) };
 }
+
+/** Whether a value stands where it matters which object it is: `last.current !== value`, `seen.has(value)`, `Object.is(a, value)`. */
+const asksWhichOne = (parent: t.Node | null): boolean =>
+  (t.isBinaryExpression(parent) && /^[!=]==?$/.test(parent.operator)) || (t.isCallExpression(parent) && t.isMemberExpression(parent.callee) && t.isIdentifier(parent.callee.property) && /^(?:is|has|get|set|add|delete|includes|indexOf)$/.test(parent.callee.property.name));
 
 /** Rewrites a hook's parameters and body so its arguments are read where they are used; returns each parameter's mode. */
 export function makeHookLive(hook: HookIR): ParamMode[] {
@@ -187,8 +210,11 @@ export function makeHookLive(hook: HookIR): ParamMode[] {
     const named = t.isIdentifier(param) ? param : t.isAssignmentPattern(param) && t.isIdentifier(param.left) ? param.left : null;
     if (named) {
       const fallback = t.isAssignmentPattern(param) ? param.right : null;
-      // a name in a dependency list (`[ref, handler]`) is no use of its own: it only says when to run again
-      const uses = referencesOf(hook, named.name, itemRoots(hook, hook.returns)).filter((u) => !listed.has(u.node));
+      // a name in a dependency list (`[ref, handler]`) is no use of its own beside others: it only says when to run again.
+      // One that stands in nothing else (`attempt`, to try once more) is there for that alone, and has to be heard of
+      const all = referencesOf(hook, named.name, itemRoots(hook, hook.returns));
+      const read = all.filter((u) => !listed.has(u.node));
+      const uses = read.length ? read : all;
       // a ref box is read through `.current` and nothing else: an options object with a member named `current` (the
       // selected id, say) read beside its other members is a value
       const members = uses.flatMap((u) => (u.parent && (t.isMemberExpression(u.parent) || t.isOptionalMemberExpression(u.parent)) && u.parent.object === u.node ? [u.parent] : []));
@@ -206,6 +232,7 @@ export function makeHookLive(hook: HookIR): ParamMode[] {
       }
       // a value computed from the argument reads it once (`const imageUrlsValue = imageUrls()`), so a test on it narrows
       // what follows as it did in React (`imageUrls && imageUrls.length ? [...imageUrls] : []`)
+      const asked = uses.some((u) => asksWhichOne(u.parent));
       snapshotReads(hook, named.name, fallback);
       rewriteItems(hook, hook, (n) => {
         if (!t.isIdentifier(n) || hook.refs.get(n) !== named.name) return null;
@@ -224,7 +251,7 @@ export function makeHookLive(hook: HookIR): ParamMode[] {
         const returns = fallback || named.optional ? t.tsUnionType([t.cloneNode(written, true), t.tsUndefinedKeyword()]) : t.cloneNode(written, true);
         id.typeAnnotation = t.tsTypeAnnotation(t.tsFunctionType(null, [], t.tsTypeAnnotation(returns)));
       }
-      modes.push({ kind: 'value' });
+      modes.push({ kind: 'value', ...(asked ? { asked } : {}) });
       return id;
     }
     modes.push({ kind: 'keep' });
@@ -239,7 +266,7 @@ function reactiveIn(e: t.Node, ir: FunctionIR): boolean {
     const b = ir.bindings.get(name);
     if (b && (b.kind === 'prop' || b.kind === 'state' || b.kind === 'reducer' || b.kind === 'propsObject' || ((b.kind === 'derived' || b.kind === 'hook' || b.kind === 'param') && b.reactive))) return true;
   }
-  return false;
+  return readsLiveMember(e, ir);
 }
 
 /**
@@ -285,6 +312,34 @@ export function makeCallLive(call: t.CallExpression, modes: ParamMode[], caller:
   return live;
 }
 
+/** The object or list an argument makes: one written in the call, or all the props (or the rest of them), which a target puts together where they are read. */
+function madeHere(arg: t.Node | undefined, caller: FunctionIR): t.Expression | null {
+  if (t.isObjectExpression(arg) || t.isArrayExpression(arg)) return reactiveIn(arg, caller) ? arg : null;
+  const kind = t.isIdentifier(arg) ? caller.bindings.get(caller.refs.get(arg) ?? '')?.kind : undefined;
+  return t.isIdentifier(arg) && (kind === 'propsObject' || kind === 'rest') ? t.objectExpression([t.spreadElement(arg)]) : null;
+}
+
+/**
+ * `useChanged({ id, name })`: the object is made in the caller, so each read of a getter would make another one, and the
+ * hook would see a change where there is none (`last.current !== value`). It is a value of the caller's own, made anew
+ * when something in it changes. Returns what stands before the call.
+ */
+function heldArguments(call: t.CallExpression, modes: ParamMode[], caller: FunctionIR): ScriptItem[] {
+  return modes.flatMap((mode, i): ScriptItem[] => {
+    const arg = call.arguments[i];
+    const made = mode.kind === 'value' && mode.asked ? madeHere(arg, caller) : null;
+    if (!made) return [];
+    const taken = (name: string): boolean => caller.bindings.has(name) || caller.moduleNames.has(name);
+    let name = 'given';
+    for (let n = 2; taken(name); n++) name = `given${n}`;
+    caller.bindings.set(name, { name, kind: 'derived', reactive: true });
+    const id = t.identifier(name);
+    caller.refs.set(id, name);
+    call.arguments[i] = id;
+    return [{ kind: 'derived', id: t.identifier(name), names: [name], init: made, memo: true, type: null, declKind: 'const' }];
+  });
+}
+
 /**
  * The pass over one lowered module: its own hooks become live, then every call of a live hook (its own, or one it
  * imports, through `importedModes`) passes live arguments and is marked, so no target warns about it.
@@ -294,12 +349,13 @@ export function liveHookArgs(mod: ModuleIR, importedModes: (local: string) => Pa
   for (const hook of mod.hooks) own.set(hook.name, makeHookLive(hook));
   const modesOf = (name: string): ParamMode[] | null => own.get(name) ?? importedModes(name);
   for (const fn of [...mod.components, ...mod.hooks]) {
-    for (const item of fn.items as ScriptItem[]) {
-      if (item.kind !== 'hook' || item.source !== 'local') continue;
-      const modes = modesOf(item.hook);
-      if (!modes || !modes.some((m) => m.kind !== 'keep')) continue;
+    fn.items = (fn.items as ScriptItem[]).flatMap((item) => {
+      const modes = item.kind === 'hook' && item.source === 'local' ? modesOf(item.hook) : null;
+      if (item.kind !== 'hook' || !modes?.some((m) => m.kind !== 'keep')) return [item];
+      const held = heldArguments(item.call, modes, fn);
       item.live = makeCallLive(item.call, modes, fn);
-    }
+      return [...held, item];
+    });
   }
   return own;
 }

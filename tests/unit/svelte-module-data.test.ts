@@ -240,7 +240,7 @@ export function Spinner({ speed }: { speed: number }) {
   const out = tr.files.find((f) => f.path.endsWith('Spinner.svelte'))?.contents ?? '';
   assert.match(out, /import \{ cancelFrame, frame \} from 'motion';/);
   assert.match(out, /let firstFrame = 0;/);
-  assert.match(out, /\$effect\(\(\) => \{\s*const frameCallback: \(time: number, delta: number\) => void = \(time, delta\) => \{/);
+  assert.match(out, /\$effect\(\(\) => \{\s*const frameCallback: \(time: number, delta: number\) => void = \(time: number, delta: number\) => \{/);
   assert.match(out, /const tick = \(\{\s*timestamp,\s*delta,?\s*\}: \{\s*timestamp: number;\s*delta: number;?\s*\}\) => \{\s*if \(!firstFrame\) firstFrame = timestamp;\s*frameCallback\(timestamp - firstFrame, delta\);\s*\};/);
   assert.match(out, /frame\.update\(tick, true\);\s*return \(\) => cancelFrame\(tick\);/);
   // a callback that takes the time only still type-checks (Framer calls it with both)

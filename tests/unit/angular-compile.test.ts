@@ -306,8 +306,8 @@ export function Stage({ className, ...props }: { className?: string; titles?: st
   });
   await assertCompiles(ng);
   assert.ok(ng.validated, loud(ng).join(' | '));
-  assert.match(src('entry.ts'), /@let propsValue = props\(\);/);
-  assert.match(src('entry.ts'), /@if \(propsValue\.titles && propsValue\.titles\[active\(\)\]\)/);
+  assert.match(src('entry.ts'), /@let titlesValue = titles\(\);/);
+  assert.match(src('entry.ts'), /@if \(titlesValue && titlesValue\[active\(\)\]\)/);
 });
 
 test('Angular compile: an element ref handed through a hook to a function that only reads it is no escape', async () => {

@@ -45,7 +45,7 @@ export default function Pager({ page: pageIn, onPageChange }: { page?: number; o
   assert.equal(r.status, 'clean');
   assertAllCompile('vue', r.files);
   const out = r.files.find((f) => f.path.endsWith('Pager.vue'))?.contents ?? '';
-  assert.match(out, /return \[computed\(\(\) => (\w+)\.value\[0\]\), \1\.value\[1\]\] as const;/);
+  assert.match(out, /const (\w+) = computed\(\(\) => \{[^]*\}\);\s+return \[\1, set\] as const;/);
   assert.match(out, /const \[page, setPage\] = useValue\(/);
 });
 

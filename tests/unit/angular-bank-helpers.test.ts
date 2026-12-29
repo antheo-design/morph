@@ -75,7 +75,7 @@ export default function Demo({ word }: { word: string }) {
   assert.match(kit, /isMarkup\(badge\)/);
   assert.match(kit, /<ng-template #renderBadge_1 let-size="size" let-badge="badge">/);
   // the receiver renders the prop through the bank's directive, inside the projection's fallback
-  assert.match(kit, /<ng-container \[morphNode\]="icon\(\)" \/>/);
+  assert.match(kit, /<ng-container \[morphNode\]="\$any\(icon\(\)\)" \/>/);
   const entry = file(ng, /entry\.ts$/);
   assert.match(entry, /\[morphNode\]="renderBadge\('new', 10\)"/);
   await assertCompiles(ng);
@@ -177,7 +177,7 @@ test('Angular: a destructured handler parameter typed by a type named like the c
   await assertCompiles(ng);
 });
 
-test('Angular: markup projected into a component whose test of the prop guards its own slot is a located error (never rendered)', async () => {
+test('Angular: markup for a prop whose test guards its own place is given as a template, which the test sees', async () => {
   const ng = await angular({
     'Chip.tsx': [
       "import type { ReactNode } from 'react';",
@@ -199,16 +199,14 @@ test('Angular: markup projected into a component whose test of the prop guards i
       '',
     ].join('\n'),
   });
-  // `{icon && <i>{icon}</i>}`: the input is unset when the markup is projected, so the test is false on Angular and the
-  // markup never shows (a wrong render, refused with the place of the test)
-  const error = ng.diagnostics.find((d) => d.code === 'angular-projected-read');
-  assert.ok(error, loud(ng).join('\n'));
-  assert.equal(error.severity, 'error');
-  assert.match(error.message, /<Chip> renders its "icon" prop only while icon holds \(Chip\.tsx:5\)/);
-  assert.equal(ng.status, 'unsupported');
+  // projected markup would leave the input unset, and `{icon && <i>{icon}</i>}` would never show it
+  assert.deepEqual(loud(ng), []);
+  assert.match(file(ng, /chip\.ts$/), /@if \(icon\(\)\) \{\s*<i class="icon">\s*@if \(iconTemplate\(\); as template\)/);
+  assert.match(file(ng, /entry\.ts$/), /\[icon\]="iconTemplate"/);
+  await assertCompiles(ng);
 });
 
-test('Angular: markup projected into a component that reads the prop elsewhere than its slot guard is a located warning', async () => {
+test('Angular: markup for a prop that is read elsewhere too is given as a template, which every read sees', async () => {
   const ng = await angular({
     'Chip.tsx': [
       "import type { ReactNode } from 'react';",
@@ -230,11 +228,10 @@ test('Angular: markup projected into a component that reads the prop elsewhere t
       '',
     ].join('\n'),
   });
-  const warning = ng.diagnostics.find((d) => d.code === 'angular-projected-read');
-  assert.ok(warning, loud(ng).join('\n'));
-  assert.equal(warning.severity, 'warning');
-  assert.match(warning.message, /<Chip> reads its "icon" prop/);
-  assert.equal(ng.status, 'partial');
+  assert.deepEqual(loud(ng), []);
+  assert.match(file(ng, /chip\.ts$/), /'\[attr\.data-icon\]': "icon\(\) \? '' : undefined"/);
+  assert.match(file(ng, /entry\.ts$/), /\[icon\]="iconTemplate"/);
+  await assertCompiles(ng);
 });
 
 test('Angular: classes that count or cross element positions around a component host are located warnings, only where present', async () => {

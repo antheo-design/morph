@@ -1,3 +1,4 @@
+import { onAbort } from '../utils/abort.js';
 import { MorphError } from '../utils/errors.js';
 // the CLI providers (v0.3 Milestone A)
 import { CLI_PROVIDERS, completeCli, isCliProvider, type CliExecutable, type CliProviderName } from './cli-provider.js';
@@ -36,6 +37,8 @@ export interface ProviderOptions {
   /** for tests only (programmatic, never a flag): the program run in place of a CLI provider's vendor CLI */
   executable?: CliExecutable;
   timeoutMs?: number;
+  /** ends the request (or the CLI): it rejects with the signal's reason */
+  signal?: AbortSignal;
 }
 
 const ENV_KEYS: Record<HttpProviderName, string | null> = { anthropic: 'ANTHROPIC_API_KEY', openai: 'OPENAI_API_KEY', ollama: null, gemini: 'GEMINI_API_KEY', openrouter: 'OPENROUTER_API_KEY', xai: 'XAI_API_KEY' };
@@ -75,13 +78,16 @@ export async function complete(opts: ProviderOptions, system: string, user: stri
   // the user's own installed official CLI, run as a separate program (src/ai/cli-provider.ts)
   if (isCliProvider(provider)) {
     const secrets = [opts.apiKey, ...envSecrets()];
-    return completeCli({ provider, ...(opts.model ? { model: opts.model } : {}), ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}), ...(opts.executable ? { executable: opts.executable } : {}), redact: (t) => redact(t, secrets) }, system, user);
+    return completeCli({ provider, ...(opts.model ? { model: opts.model } : {}), ...(opts.timeoutMs ? { timeoutMs: opts.timeoutMs } : {}), ...(opts.executable ? { executable: opts.executable } : {}), ...(opts.signal ? { signal: opts.signal } : {}), redact: (t) => redact(t, secrets) }, system, user);
   }
   const doFetch = opts.fetchImpl ?? fetch;
   const key = keyFor(provider, opts);
   if (provider !== 'ollama' && !key) throw new MorphError('ai-no-key', `No API key for ${provider}: set ${ENV_KEYS[provider] ?? 'apiKey'}.`);
   if (provider !== 'anthropic' && provider !== 'gemini' && provider !== 'xai' && !opts.model) throw new MorphError('ai-no-model', `--model is required for ${provider}.`);
-  const signal = AbortSignal.timeout(opts.timeoutMs ?? 120_000);
+  // one signal for the request and the reading of its answer: the time limit, or the caller's stop
+  const stop = new AbortController();
+  const { signal } = stop;
+  const timeoutMs = opts.timeoutMs ?? 120_000;
   let url: string;
   let init: RequestInit;
   if (opts.provider === 'anthropic') {
@@ -130,12 +136,20 @@ export async function complete(opts: ProviderOptions, system: string, user: stri
     init = { method: 'POST', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: opts.model, stream: false, messages: [{ role: 'system', content: system }, { role: 'user', content: user }] }) };
   }
   let res: Response;
+  let text: string;
+  const timer = setTimeout(() => stop.abort(new Error(`no answer within ${Math.round(timeoutMs / 1000)} s`)), timeoutMs);
+  const release = onAbort(opts.signal, (reason) => stop.abort(reason));
   try {
+    signal.throwIfAborted();
     res = await doFetch(url, init);
+    text = await res.text();
   } catch (error) {
+    opts.signal?.throwIfAborted();
     throw new MorphError('ai-network', redact(`${opts.provider} request failed: ${error instanceof Error ? error.message : String(error)}`, [key, ...envSecrets()]));
+  } finally {
+    clearTimeout(timer);
+    release();
   }
-  const text = await res.text();
   if (!res.ok) throw new MorphError('ai-http', redact(`${opts.provider} returned ${res.status}: ${text.slice(0, 300)}`, [key, ...envSecrets()]));
   let body: unknown;
   try {

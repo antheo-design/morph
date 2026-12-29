@@ -1,5 +1,6 @@
 import * as t from '@babel/types';
-import type { ComponentIR, TNode } from '../../ir/model.js';
+import type { ComponentIR, ElementNode, TNode } from '../../ir/model.js';
+import { isValueTag } from '../shared/tag-kind.js';
 
 /**
  * React's `{...props}` on an element. Angular templates have no attribute spreading, so the spread object goes to one
@@ -34,7 +35,7 @@ export class SpreadProps {
 }
 
 /** Sets React props on an element (first: it has just been rendered); returns what undoes it. */
-function applyProps(element: HTMLElement | SVGElement, props: object, first: boolean): () => void {
+export function applyProps(element: HTMLElement | SVGElement, props: object, first: boolean): () => void {
   const undo: (() => void)[] = [];
   const svg = element instanceof SVGElement;
   for (const [key, value] of Object.entries(props)) {
@@ -65,8 +66,10 @@ function applyProps(element: HTMLElement | SVGElement, props: object, first: boo
       undo.push(() => Reflect.set(element, key, previous));
     } else {
       const name = key === 'htmlFor' ? 'for' : /^(aria|data)-/.test(key) || !/[A-Z]/.test(key) ? key : svg ? (SVG_CAMEL.has(key) ? key : key.replace(/[A-Z]/g, (c) => \`-\${c.toLowerCase()}\`)) : key.toLowerCase();
-      if (value === null || (value === false && !/^aria-/.test(key))) continue;
-      element.setAttribute(name, value === true ? '' : String(value));
+      // (aria-*, data-* and spellCheck say true and false in words; any other attribute is there or not)
+      const worded = /^(aria|data)-|^spellCheck$/.test(key);
+      if (value === null || typeof value === 'function' || (value === false && !worded)) continue;
+      element.setAttribute(name, value === true && !worded ? '' : String(value));
       undo.push(() => element.removeAttribute(name));
     }
   }
@@ -108,7 +111,7 @@ export function inheritsHtml(heritage: readonly t.TSType[]): boolean {
     t.traverseFast(h, (n) => {
       if (!t.isTSTypeReference(n)) return;
       const name = t.isIdentifier(n.typeName) ? n.typeName.name : t.isTSQualifiedName(n.typeName) ? n.typeName.right.name : '';
-      if (/HTMLAttributes$|^(SVGProps|SVGAttributes|AriaAttributes|DOMAttributes|DetailedHTMLProps|ComponentProps\w*|HTMLMotionProps|SVGMotionProps)$/.test(name)) found = true;
+      if (/HTMLAttributes$|^(SVGProps|SVGAttributes|LucideProps|AriaAttributes|DOMAttributes|DetailedHTMLProps|ComponentProps\w*|HTMLMotionProps|SVGMotionProps)$/.test(name)) found = true;
     });
   }
   return found;
@@ -116,7 +119,8 @@ export function inheritsHtml(heritage: readonly t.TSType[]): boolean {
 
 /**
  * The DOM element a component spreads its rest props on (`<input {...props} />`), if any. A Lucide icon
- * (`isIcon`) renders as its own `<svg>`, which takes every attribute the icon has no input for.
+ * (`isIcon`) renders as its own `<svg>`, which takes every attribute the icon has no input for. An element whose tag is
+ * a value of the component is '*'.
  */
 export function restElement(comp: ComponentIR, isIcon: (tag: string) => boolean = () => false): string | null {
   if (!comp.rest) return null;
@@ -124,10 +128,11 @@ export function restElement(comp: ComponentIR, isIcon: (tag: string) => boolean 
   const visit = (n: TNode): void => {
     if (tag) return;
     if (n.type === 'element') {
-      if ((!n.component || isIcon(n.tag)) && n.attrs.some((a) => a.kind === 'spread' && t.isIdentifier(a.expr, { name: comp.rest ?? '' }))) {
+      const isValue = n.component && isValueTag(comp, n.tag);
+      if ((!n.component || isIcon(n.tag) || isValue) && n.attrs.some((a) => a.kind === 'spread' && t.isIdentifier(a.expr, { name: comp.rest ?? '' }))) {
         // `<input type="checkbox">` and `<input type="radio">` take a choice's attributes
         const type = n.attrs.find((a) => a.kind === 'static' && a.name === 'type');
-        tag = n.component ? 'svg' : n.tag === 'input' && type?.kind === 'static' && /^(checkbox|radio)$/.test(type.value) ? 'input[checkbox]' : n.tag;
+        tag = isValue ? '*' : n.component ? 'svg' : n.tag === 'input' && type?.kind === 'static' && /^(checkbox|radio)$/.test(type.value) ? 'input[checkbox]' : n.tag;
         return;
       }
       for (const a of n.attrs) if (a.kind === 'slotProp') a.children.forEach(visit);
@@ -137,6 +142,47 @@ export function restElement(comp: ComponentIR, isIcon: (tag: string) => boolean 
   };
   visit(comp.template);
   return tag;
+}
+
+/**
+ * The components a component spreads its rest props on (`<Input data-slot="group" {...props} />`), each as it is
+ * written; none when it spreads them on an element of its own too (that element takes them, see restElement).
+ */
+export function restComponents(comp: ComponentIR, isIcon: (tag: string) => boolean = () => false): ElementNode[] {
+  const { rest } = comp;
+  if (!rest || restElement(comp, isIcon)) return [];
+  const out: ElementNode[] = [];
+  const visit = (n: TNode): void => {
+    if (n.type === 'element') {
+      if (n.component && n.attrs.some((a) => a.kind === 'spread' && t.isIdentifier(a.expr, { name: rest }))) out.push(n);
+      for (const a of n.attrs) if (a.kind === 'slotProp') a.children.forEach(visit);
+    }
+    const kids: TNode[] = n.type === 'if' ? n.branches.flatMap((b) => b.children) : n.type === 'slot' ? n.fallback : 'children' in n ? n.children : [];
+    kids.forEach(visit);
+  };
+  visit(comp.template);
+  return out;
+}
+
+/**
+ * Whether what a component shows is one element, in each of its branches, and its rest props are on it: a listener
+ * around the component then hears what one on that element would, and nothing of anything beside it.
+ */
+export function restAtRoot(comp: ComponentIR, childOf: (parent: ComponentIR, tag: string) => ComponentIR | null, isIcon: (comp: ComponentIR, tag: string) => boolean, above: ReadonlySet<ComponentIR> = new Set()): boolean {
+  const { rest } = comp;
+  if (!rest || above.has(comp)) return false;
+  const only = (nodes: readonly TNode[]): boolean => {
+    const shown = nodes.filter((n) => !(n.type === 'text' && !n.value.trim()));
+    const [n] = shown;
+    if (!n || shown.length > 1) return shown.length === 0;
+    if (n.type === 'fragment') return only(n.children);
+    if (n.type === 'if') return n.branches.every((b) => only(b.children));
+    if (n.type !== 'element' || !n.attrs.some((a) => a.kind === 'spread' && t.isIdentifier(a.expr, { name: rest }))) return false;
+    if (!n.component || isIcon(comp, n.tag)) return true;
+    const child = childOf(comp, n.tag);
+    return !!child && restAtRoot(child, childOf, isIcon, new Set([...above, comp]));
+  };
+  return only([comp.template]);
 }
 
 /** The type of an HTML attribute input. */

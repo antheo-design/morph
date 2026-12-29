@@ -442,6 +442,7 @@ function planPart(comp: ComponentIR, el: ElementNode, p: UiSdkParts, schema: UiS
   }
   const d = directiveName(p, slot);
   const plan: NgUiSdkPlan = { directive: d.cls, attribute: d.attribute, inputs, outputs };
+  if (outputs.length) el.apart = outputs.map((o) => ({ kind: 'event', name: o.output, react: o.output, capture: false, handler: o.handler }));
   const element = renderElementOf(el);
   const tag = p.tags.get(slot);
   if (value) {

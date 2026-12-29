@@ -294,7 +294,7 @@ interface Guard {
 }
 
 /** Whether every name an expression reads (outside its own variables) is the component's, the module's or a global. */
-function readsOnlyClassNames(expr: t.Expression, comp: ComponentIR, moduleNames: ReadonlySet<string>, isGlobal: (name: string) => boolean): boolean {
+function readsOnlyClassNames(expr: t.Expression, comp: ComponentIR, moduleNames: ReadonlySet<string>, isPageGlobal: (name: string) => boolean): boolean {
   const inside = boundInside([expr]);
   let ok = true;
   t.traverse(expr, (n, ancestors) => {
@@ -302,7 +302,7 @@ function readsOnlyClassNames(expr: t.Expression, comp: ComponentIR, moduleNames:
     const parent = ancestors[ancestors.length - 1];
     if (parent && (t.isMemberExpression(parent.node) || t.isOptionalMemberExpression(parent.node)) && parent.key === 'property' && !parent.node.computed) return;
     if (parent && (t.isObjectProperty(parent.node) || t.isObjectMethod(parent.node)) && parent.key === 'key' && !parent.node.computed) return;
-    if (inside.has(n.name) || moduleNames.has(n.name) || isGlobal(n.name)) return;
+    if (inside.has(n.name) || moduleNames.has(n.name) || isPageGlobal(n.name)) return;
     const own = comp.refs.get(n);
     if (own === undefined || !comp.bindings.has(own)) ok = false;
   });
@@ -315,7 +315,7 @@ function readsOnlyClassNames(expr: t.Expression, comp: ComponentIR, moduleNames:
  * key) the component takes as function inputs rather than outputs (it tests them, or uses what they return); `inlined`:
  * the private components the module writes in place where they are used.
  */
-export function planKeptValues(mod: ModuleIR, comp: ComponentIR, oracle: TypeOracle | null, moduleNames: ReadonlySet<string>, isGlobal: (name: string) => boolean, callbackInputs: ReadonlySet<string>, inlined: ReadonlySet<string>): KeptValues | null {
+export function planKeptValues(mod: ModuleIR, comp: ComponentIR, oracle: TypeOracle | null, moduleNames: ReadonlySet<string>, isPageGlobal: (name: string) => boolean, callbackInputs: ReadonlySet<string>, inlined: ReadonlySet<string>): KeptValues | null {
   if (!oracle) return null;
   // callback props that are outputs: the class reads their names as the output, not a function
   const outputs = new Set(comp.props.filter((p) => p.kind === 'event' && !callbackInputs.has(p.key)).map((p) => p.local));
@@ -325,9 +325,9 @@ export function planKeptValues(mod: ModuleIR, comp: ComponentIR, oracle: TypeOra
   const taken = new Set([...comp.bindings.keys(), ...moduleNames]);
   for (const s of keptSites(comp.template)) {
     const entry = comp.keptMarkup?.find((k): k is Extract<KeptMarkup, { kind: 'expression' }> => k.kind === 'expression' && k.id === s.id);
-    if (s.node === comp.template || !entry || !readsOnlyClassNames(entry.expr, comp, moduleNames, isGlobal)) continue;
+    if (s.node === comp.template || !entry || !readsOnlyClassNames(entry.expr, comp, moduleNames, isPageGlobal)) continue;
     // the branch tests the place sits under are written into the member too (they narrow what the expression reads)
-    if (!s.guards.every((g) => [...g.before, ...(g.test ? [g.test] : [])].every((e) => readsOnlyClassNames(e, comp, moduleNames, isGlobal)))) continue;
+    if (!s.guards.every((g) => [...g.before, ...(g.test ? [g.test] : [])].every((e) => readsOnlyClassNames(e, comp, moduleNames, isPageGlobal)))) continue;
     // reading a kept value lowering did not hand back as code: not followed
     if ((comp.keptMarkup ?? []).some((k) => k.kind === 'value' && readsAnyIn([entry.expr], new Set(k.names), comp))) continue;
     let name = 'view';

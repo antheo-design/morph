@@ -103,15 +103,35 @@ async function loadChromium(): Promise<typeof import('playwright-core').chromium
  */
 export const DETERMINISTIC_RASTER = ['--disable-gpu-rasterization'];
 
+/**
+ * One smoothing for all text. Chrome colours the edges of letters (subpixel smoothing) on a layer it knows to be opaque
+ * and greys them on any other, and which layer a floating box lands on is Chrome's own bookkeeping: the same box, at the
+ * same place, with the same letters, gave 61.86% beside React's popover, where the average of each pixel's three
+ * channels was equal. No person sees it, and nothing a page does decides it, so it is no part of the comparison.
+ */
+export const ONE_TEXT_SMOOTHING = ['--disable-lcd-text'];
+
+/** Waits for `work` to end, for `ms` at most. No timer is left behind: it would keep the process alive once all is done. */
+export async function waitAtMost(work: Promise<void>, ms: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([work, new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Headless Chrome (the installed one unless a path is given), registered so it is killed however the run ends. */
 export async function launchBrowser(executablePath?: string): Promise<SandboxBrowser> {
+  // a machine or a run that must not start a browser says so (a shared computer, a build step); nothing is launched
+  if (process.env.MORPH_NO_BROWSER) throw new Error('A browser is needed for this check, and MORPH_NO_BROWSER is set.');
   const launchOptions = {
     headless: true,
     // the cleanup registry owns SIGINT/SIGTERM: Playwright's own handlers would exit before our cleanup finishes
     handleSIGINT: false,
     handleSIGTERM: false,
     handleSIGHUP: false,
-    args: ['--disable-gpu-sandbox', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking', '--disable-sync', '--force-device-scale-factor=1', '--hide-scrollbars', '--font-render-hinting=none', ...DETERMINISTIC_RASTER],
+    args: ['--disable-gpu-sandbox', '--no-first-run', '--no-default-browser-check', '--disable-extensions', '--disable-background-networking', '--disable-sync', '--force-device-scale-factor=1', '--hide-scrollbars', '--font-render-hinting=none', ...DETERMINISTIC_RASTER, ...ONE_TEXT_SMOOTHING],
     ...(executablePath ? { executablePath } : { channel: 'chrome' }),
   };
   const chromium = await loadChromium();
@@ -137,7 +157,7 @@ export async function launchBrowser(executablePath?: string): Promise<SandboxBro
     async () => {
       await browser.close().catch(() => undefined);
       // close normally; if that hangs (a renderer stuck in a loop), kill the process
-      await Promise.race([server.close(), new Promise<void>((resolve) => setTimeout(resolve, 3000))]);
+      await waitAtMost(server.close(), 3000);
       if (proc.exitCode === null && proc.signalCode === null) kill();
     },
     kill,

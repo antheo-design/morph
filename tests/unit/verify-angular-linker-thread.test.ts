@@ -10,7 +10,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { bundleEntry, type BundleRequest } from '../../src/verify/bundle.js';
 import { compileAngular } from '../../src/targets/angular/ngc.js';
-import { PACKAGE_ROOT } from '../helpers.js';
+import { PACKAGE_ROOT, tempProject } from '../helpers.js';
 
 const PROBE = `import { ChangeDetectionStrategy, Component } from '@angular/core';
 
@@ -75,5 +75,29 @@ test('verify angular: the linker runs off this thread, and its once-per-process 
     assert.deepEqual(second, []);
   } finally {
     rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+test('verify angular: a library replaced while the process lives is linked again', async () => {
+  // an Angular library as it is published: its factory is a partial declaration the linker finishes
+  const library = (label: string): string =>
+    `import * as i0 from '@angular/core';\nexport class Labels {\n  text = '${label}';\n  static ɵfac = i0.ɵɵngDeclareFactory({ minVersion: '12.0.0', version: '20.0.0', ngImport: i0, type: Labels, deps: [], target: i0.ɵɵFactoryTarget.Injectable });\n}\n`;
+  const p = tempProject({
+    'node_modules/ng-labels/package.json': '{ "name": "ng-labels", "version": "1.0.0", "type": "module", "main": "index.js", "peerDependencies": { "@angular/core": "*" } }\n',
+    'node_modules/ng-labels/index.js': library('from version one'),
+    'probe.js': "import { Labels } from 'ng-labels';\nexport class Probe { labels = new Labels(); }\n",
+  });
+  const bundled = async (): Promise<string> => {
+    const { js } = await bundleEntry({ framework: 'angular', file: p.file('probe.js'), exportName: 'Probe', props: {}, children: null, outDir: p.dir, project: { root: p.dir, aliases: {}, exact: {} }, nextFonts: [] });
+    return readFileSync(js, 'utf8');
+  };
+  try {
+    const first = await bundled();
+    assert.ok(first.includes('from version one'));
+    assert.ok(!first.includes('ɵɵngDeclare'), 'the library went through the linker');
+    writeFileSync(p.file('node_modules/ng-labels/index.js'), library('from version two!'));
+    assert.ok((await bundled()).includes('from version two!'), 'the second bundle holds the first version');
+  } finally {
+    p.remove();
   }
 });

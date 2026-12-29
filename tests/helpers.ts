@@ -1,26 +1,60 @@
-import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdtempSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { parse as parseSfc, compileScript, compileTemplate } from '@vue/compiler-sfc';
 import { compile as compileSvelte } from 'svelte/compiler';
 import type { EmittedFile } from '../src/types.js';
-import { checkReactNative } from '../src/validate.js';
+import { checkNative } from '../src/native-check/index.js';
 
 /** packages/morph */
 export const PACKAGE_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const FIXTURES = join(PACKAGE_ROOT, 'tests', 'fixtures', 'components');
 
+/**
+ * The folder test projects stand in. A project finds the types of its packages in the `node_modules` above it, and what a
+ * machine happens to have there must not decide a test, so React's own types are put beside the projects, once.
+ */
+function projectsFolder(): string {
+  const folder = join(tmpdir(), 'morph-test-projects');
+  const packages = join(folder, 'node_modules');
+  if (existsSync(packages)) return folder;
+  mkdirSync(folder, { recursive: true });
+  const making = mkdtempSync(join(folder, 'types-'));
+  for (const name of ['@types/react', '@types/react-dom', 'csstype']) cpSync(join(PACKAGE_ROOT, 'node_modules', name), join(making, name), { recursive: true, dereference: true });
+  try {
+    renameSync(making, packages);
+  } catch (error) {
+    // another test process was faster
+    rmSync(making, { recursive: true, force: true });
+    if (!existsSync(packages)) throw error;
+  }
+  return folder;
+}
+
 /** A throwaway project (its own tsconfig) holding the given files; returns its folder and a remover. */
 export function tempProject(files: Record<string, string>): { dir: string; file: (name: string) => string; remove: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), 'morph-test-'));
+  const dir = mkdtempSync(join(projectsFolder(), 'morph-test-'));
   writeFileSync(join(dir, 'tsconfig.json'), '{ "compilerOptions": { "jsx": "react-jsx", "strict": true } }\n');
   for (const [name, code] of Object.entries(files)) {
     mkdirSync(dirname(join(dir, name)), { recursive: true });
     writeFileSync(join(dir, name), code);
   }
   return { dir, file: (name) => join(dir, name), remove: () => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) };
+}
+
+/** Two full garbage collections, after what is due has run, for tests of what a process holds (node:test gives no --expose-gc). */
+export async function collectGarbage(): Promise<void> {
+  setFlagsFromString('--expose_gc');
+  const gc = runInNewContext('gc') as () => void;
+  // (a WeakRef keeps what it was asked for until the job that asked ends)
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  gc();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  gc();
 }
 
 /** Runs the real @vue/compiler-sfc over an SFC (script with types resolved through the other files, then template). */
@@ -41,9 +75,10 @@ export function assertSvelteCompiles(file: EmittedFile): void {
   compileSvelte(file.contents, { filename: file.path, runes: true, generate: 'client' });
 }
 
-/** Parses React Native output with Babel and checks: no bare text in View/Pressable, no web tags left. */
+/** React Native output that parses, with no bare text in View/Pressable and no web tags left. */
 export function assertReactNativeClean(file: EmittedFile): void {
-  const problems = checkReactNative(file.contents, file.path);
+  const { findings } = checkNative([file], { types: false });
+  const problems = findings.filter((f) => f.severity === 'error' && (f.check === 'text' || f.code === 'rn-syntax')).map((f) => f.message);
   if (problems.length) throw new Error(`${file.path}: ${problems.join('; ')}`);
 }
 
@@ -105,7 +140,9 @@ export function processes(): ProcInfo[] {
 
 /** Browser processes a sandbox run starts (Playwright's headless Chrome profile). */
 export function sandboxBrowsers(): ProcInfo[] {
-  return processes().filter((p) => /playwright_chromiumdev_profile|--headless/.test(p.cmd) && /chrome|chromium/i.test(p.cmd));
+  // only what this process opened: another program on the machine may open browsers of its own meanwhile
+  const own = new Set(processTree(process.pid));
+  return processes().filter((p) => own.has(p.pid) && /playwright_chromiumdev_profile|--headless/.test(p.cmd) && /chrome|chromium/i.test(p.cmd));
 }
 
 /** The pid and every descendant of it, right now. */

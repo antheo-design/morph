@@ -1,4 +1,5 @@
 import * as t from '@babel/types';
+import { lineOf } from './element-line.js';
 import type { Diagnostic } from '../types.js';
 import type { AttrNode, ComponentIR, ElementNode, ModuleIR, TNode } from './model.js';
 import { templateExpressions } from '../targets/shared/inline.js';
@@ -123,7 +124,7 @@ export function radixPackageOf(source: string): string | null {
 }
 
 /** `DropdownMenu` → `dropdown-menu` (the unified package's export names a package in Pascal case). */
-function kebab(name: string): string {
+export function radixPackageNamed(name: string): string {
   return name.replace(/[A-Z]/g, (c, i: number) => (i ? '-' : '') + c.toLowerCase());
 }
 
@@ -132,7 +133,7 @@ function kebab(name: string): string {
  * `DialogContent`), and the long form is the package's name followed by the short one (the package's own name alone is
  * its Root).
  */
-function partName(pkg: string, name: string): string {
+export function radixPartNamed(pkg: string, name: string): string {
   const prefix = pkg.replace(/(^|-)([a-z])/g, (_, _dash: string, c: string) => c.toUpperCase());
   if (name === prefix) return 'Root';
   return name.startsWith(prefix) && /^[A-Z]/.test(name.slice(prefix.length)) ? name.slice(prefix.length) : name;
@@ -153,10 +154,10 @@ function bindingsOf(mod: ModuleIR): Map<string, RadixBinding> {
       if (pkg) {
         // `import * as DialogPrimitive`: the package; `import { Root }`: a part; a default import names nothing of Radix
         if (t.isImportNamespaceSpecifier(s)) out.set(s.local.name, { ...base, pkg, part: null });
-        else if (imported) out.set(s.local.name, { ...base, pkg, part: partName(pkg, imported) });
+        else if (imported) out.set(s.local.name, { ...base, pkg, part: radixPartNamed(pkg, imported) });
       } else if (imported && /^[A-Z]/.test(imported)) {
         // `import { Dialog as DialogPrimitive } from 'radix-ui'`: the package, its parts read as members
-        out.set(s.local.name, { ...base, pkg: kebab(imported), part: null });
+        out.set(s.local.name, { ...base, pkg: radixPackageNamed(imported), part: null });
       }
     }
   }
@@ -168,16 +169,23 @@ function partOfTag(tag: string, bindings: Map<string, RadixBinding>): RadixPart 
   const [root, member, ...more] = tag.split('.');
   const b = root ? bindings.get(root) : undefined;
   if (!b || more.length) return null;
-  if (b.part === null) return member ? { pkg: b.pkg, part: partName(b.pkg, member) } : null;
+  if (b.part === null) return member ? { pkg: b.pkg, part: radixPartNamed(b.pkg, member) } : null;
   return member ? null : { pkg: b.pkg, part: b.part };
 }
 
 /** Calls `visit` on every element of a component's markup (fragments and markup passed as props included). */
 export function forEachElement(comp: ComponentIR, visit: (el: ElementNode) => void): void {
+  forEachNode(comp, (n) => {
+    if (n.type === 'element') visit(n);
+  });
+}
+
+/** Calls `visit` on everything in a component's markup, as forEachElement does on its elements. */
+export function forEachNode(comp: ComponentIR, visit: (node: TNode) => void): void {
   const walk = (n: TNode): void => {
+    visit(n);
     switch (n.type) {
       case 'element':
-        visit(n);
         for (const a of n.attrs) if (a.kind === 'slotProp') a.children.forEach(walk);
         n.children.forEach(walk);
         return;
@@ -361,15 +369,6 @@ function isRadixHandler(name: string): boolean {
 
 /** Radix props that change behaviour (not DOM attributes): each must be in the map, or it is refused. */
 const RADIX_ONLY_PROP = /^(forceMount|loop|side|sideOffset|align|alignOffset|avoidCollisions|collisionPadding|collisionBoundary|updatePositionStrategy|container|nonce|getValueLabel|sticky|hideWhenDetached|position|disableOutsidePointerEvents|trapFocus|modal|orientation|activationMode|collapsible|textValue|delayDuration|skipDelayDuration|disableHoverableContent|decorative|delayMs|inverted|minStepsBetweenThumbs|arrowPadding|ratio|pressed|defaultPressed|rovingFocus|value|defaultValue|checked|defaultChecked|open|defaultOpen|disabled|required|name|type|dir|max|min|step)$/;
-
-function lineOf(el: ElementNode): number | undefined {
-  for (const a of el.attrs) {
-    const e = a.kind === 'event' ? a.handler : 'expr' in a ? a.expr : null;
-    const line = e?.loc?.start.line;
-    if (line) return line;
-  }
-  return undefined;
-}
 
 /** Whether the module reads a name anywhere but as an element's tag: its statements, script items or markup values. */
 function readOutsideTags(mod: ModuleIR, name: string): boolean {

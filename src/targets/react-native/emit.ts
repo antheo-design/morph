@@ -14,6 +14,7 @@ import { printProgram } from '../shared/markup.js';
 import type { GraphNode } from '../../pipeline.js';
 import { glslToSksl, looksLikeGlsl } from './skia.js';
 import { transformMotion } from './motion.js';
+import { isSheet } from '../../analyzer/sheets.js';
 
 export interface RNContext {
   project: Project;
@@ -389,7 +390,7 @@ export function emitReactNative(mod: ModuleIR, node: GraphNode, ctx: RNContext):
     }
     const source = stmt.source.value;
     const resolved = resolveLocal(node.file, source, ctx.project);
-    const kind = resolved ? (source.endsWith('.css') ? 'css' : 'local') : classifyImport(source);
+    const kind = resolved ? (isSheet(source) ? 'css' : 'local') : classifyImport(source);
     if (kind === 'css') {
       diag('rn-css-file', 'warning', `${source}: a stylesheet has no React Native counterpart; its classes do nothing.`, stmt);
       continue;

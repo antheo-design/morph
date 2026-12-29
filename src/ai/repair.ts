@@ -4,6 +4,7 @@ import type { CompileOptions, Diagnostic, EmittedFile, Status, Target, TargetRes
 import { compileFile } from '../pipeline.js';
 import { makeProject } from '../analyzer/deps.js';
 import { runVerify } from '../verify/runner.js';
+import { checkpoint, untilAborted } from '../utils/abort.js';
 import { MorphError, errorMessage } from '../utils/errors.js';
 import { complete, envSecrets, redact, type ProviderName, type ProviderOptions } from './provider.js';
 import { ASSIST_GATES, ASSIST_MATCH, NOT_CONVERTED, browserVerdict, extractCode, gateable, staticGates, type AssistGate, type AssistStop, type GateFailure } from './gate.js';
@@ -30,6 +31,8 @@ export interface AssistRequest {
   attempt: number;
   /** why the previous attempt was rejected (null on the first) */
   previous: string | null;
+  /** aborts when the run is stopped (the run does not wait for a writer that goes on) */
+  signal?: AbortSignal;
 }
 
 /**
@@ -38,7 +41,7 @@ export interface AssistRequest {
  */
 export type AssistWriter = (request: AssistRequest) => Promise<string>;
 
-export interface RepairOptions extends CompileOptions, Partial<Omit<ProviderOptions, 'provider'>> {
+export interface RepairOptions extends CompileOptions, Partial<Omit<ProviderOptions, 'provider' | 'signal'>> {
   target: Target;
   /** the model provider (an HTTPS one, or a local official CLI: see PROVIDERS); needed unless `writer` is given */
   provider?: ProviderName;
@@ -56,7 +59,7 @@ export interface RepairOptions extends CompileOptions, Partial<Omit<ProviderOpti
    * `steps`, the script is discovered on the React page (`autoSteps`, on by default; `autoSteps: false` turns it off)
    * once, and the same script then judges every attempt.
    */
-  verifyOptions?: Omit<VerifyOptions, 'targets' | 'files' | 'compiled' | 'unmount'>;
+  verifyOptions?: Omit<VerifyOptions, 'targets' | 'files' | 'compiled' | 'unmount' | 'signal'>;
 }
 
 /** Assisted mode for a batch: how to ask (provider or writer) and how to render; each refused target is its own run. */
@@ -108,7 +111,7 @@ function providerWriter(options: RepairOptions, provider: ProviderName): AssistW
   return async (r) => {
     const issues = r.diagnostics.map((d) => `- [${d.severity}] ${d.code}: ${d.message}`).join('\n');
     const prompt = `Target: ${r.target}\n\nOriginal React component (${r.sourceFile}):\n\`\`\`tsx\n${r.source}\n\`\`\`\n\nGenerated file (${r.generatedPath}):\n\`\`\`\n${r.generated}\n\`\`\`\n\nDiagnostics:\n${issues || '- (none: the output does not match React in the browser)'}${r.previous ? `\n\nYour previous attempt was rejected: ${r.previous}` : ''}`;
-    return complete(opts, SYSTEM, prompt);
+    return complete({ ...opts, ...(r.signal ? { signal: r.signal } : {}) }, SYSTEM, prompt);
   };
 }
 
@@ -121,12 +124,13 @@ const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' 
  * on blocking diagnostics (or, with `verify`, on the compiler's output failing the browser gate) and makes at most 3
  * attempts. An accepted result has status `assisted` and a warning that says a model wrote it and which gates it
  * passed; when nothing is accepted the result is the compiler's own, unchanged, and each attempt names the gate that
- * rejected it. Secrets are redacted from everything reported.
+ * rejected it. Secrets are redacted from everything reported. Once its signal aborts the run rejects with the signal's
+ * reason: a stop is never counted as an attempt that failed.
  */
 export async function runRepair(file: string, options: RepairOptions): Promise<RepairResult> {
   const entry = resolve(file);
   const iterations = Math.max(0, Math.min(options.maxIterations ?? MAX_REPAIR_ITERATIONS, MAX_REPAIR_ITERATIONS));
-  const { target } = options;
+  const { target, signal } = options;
   if (!options.writer && !options.provider) throw new MorphError('ai-provider', 'Assisted mode needs a provider (anthropic, openai, ollama, gemini, openrouter, xai, claude-cli, codex-cli, gemini-cli) or a writer.');
   const project = makeProject(entry, options);
   const compileOptions: CompileOptions = { ...(options.root ? { root: options.root } : {}), ...(options.aliases ? { aliases: options.aliases } : {}), ...(options.signal ? { signal: options.signal } : {}), ...(options.typecheck === false ? { typecheck: false } : {}), ...(options.fonts ? { fonts: options.fonts } : {}) };
@@ -199,9 +203,12 @@ export async function runRepair(file: string, options: RepairOptions): Promise<R
       previous = `${failure.gate}: ${reason}`;
     };
     let reply: string;
+    await checkpoint(signal);
     try {
-      reply = await writer({ target, sourceFile: compiled.file, source, generatedPath: component.path, generated: component.contents, diagnostics: own.diagnostics.filter((d) => d.severity !== 'info'), attempt: i, previous });
+      const asked = writer({ target, sourceFile: compiled.file, source, generatedPath: component.path, generated: component.contents, diagnostics: own.diagnostics.filter((d) => d.severity !== 'info'), attempt: i, previous, ...(signal ? { signal } : {}) });
+      reply = await untilAborted(asked, signal);
     } catch (error) {
+      signal?.throwIfAborted();
       reject({ gate: 'provider', reason: errorMessage(error) }, [], null);
       // a missing key, model or provider name fails the same way every time: no further attempt
       if (error instanceof MorphError && CONFIG_ERRORS.has(error.code)) break;
@@ -219,6 +226,7 @@ export async function runRepair(file: string, options: RepairOptions): Promise<R
     } catch (error) {
       failure = { gate: 'compiler', reason: `the check could not run: ${errorMessage(error)}` };
     }
+    await checkpoint(signal);
     if (failure) {
       reject(failure, failure.gate === 'typecheck' ? ['compiler'] : [], null);
       continue;
@@ -230,6 +238,7 @@ export async function runRepair(file: string, options: RepairOptions): Promise<R
       score = r.minMatch;
       failure = browserVerdict(r, target, states, steps, own.diagnostics);
     } catch (error) {
+      signal?.throwIfAborted();
       failure = { gate: 'browser', reason: `the browser harness could not run: ${errorMessage(error)}` };
     }
     if (failure) {

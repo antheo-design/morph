@@ -44,6 +44,8 @@ export interface Binding {
   hookFunction?: boolean;
   /** for a name holding a hook's object: the members that are functions the hook declares */
   hookFunctions?: string[];
+  /** for the same: those of them that are the same function at every render */
+  hookFixedFunctions?: string[];
   /** for a name holding a hook's object: the members the hook returns live (its state, values derived from it) */
   hookReactiveMembers?: string[];
   /** for useCallback functions: the dependencies React re-created it on, which an effect listing the function follows */
@@ -55,6 +57,8 @@ export interface PropDecl {
   key: string;
   /** the local name inside the component */
   local: string;
+  /** where the component reads it, for a prop that was read from the rest and has no name of its own there (ir/whole-props) */
+  readAt?: t.SourceLocation;
   defaultValue: t.Expression | null;
   kind: PropInfo['kind'];
   type: t.TSType | null;
@@ -81,9 +85,14 @@ export interface CoreExtraction {
 }
 
 export type ScriptItem =
-  /** `typeFrom`: a source expression whose checked type is the state's (a store read typed by its snapshot), see pipeline */
-  | { kind: 'state'; name: string; setter: string | null; init: t.Expression | null; type: t.TSType | null; typeFrom?: t.Node }
-  | { kind: 'reducer'; name: string; dispatch: string; reducer: t.Expression; init: t.Expression }
+  /**
+   * `typeFrom`: a source expression whose checked type is the state's (a store read typed by its snapshot), see pipeline.
+   * `plain`: it never holds an object, so it is no matter whether what comes out is the very thing that was put in.
+   * `givenBare`: the first value is an expression that may be a function React calls (see ir/starting-functions).
+   * `deep`: what it holds is changed in place and shown, so the target has to look into it (see ir/changed-in-place).
+   */
+  | { kind: 'state'; name: string; setter: string | null; init: t.Expression | null; type: t.TSType | null; typeFrom?: t.Node; plain?: boolean; deep?: boolean; givenBare?: true }
+  | { kind: 'reducer'; name: string; dispatch: string; reducer: t.Expression; /** the function a reducer given by name is, when the file declares it */ declared?: t.Function; init: t.Expression; plain?: boolean; deep?: boolean }
   | { kind: 'ref'; name: string; init: t.Expression | null; type: t.TSType | null }
   | { kind: 'derived'; id: t.LVal; names: string[]; init: t.Expression; memo: boolean; type: t.TSType | null; declKind: 'const' | 'let' | 'var'; /** a useMemo's dependency list */ deps?: t.Expression[] }
   /**
@@ -92,8 +101,8 @@ export type ScriptItem =
    * and return them as one object (`return { a, b }`) named `name`; each member is declared right after the block as a
    * derived value reading `name.member`.
    */
-  | { kind: 'block'; name: string; statements: t.Statement[]; type: t.TSType | null; returns?: boolean; members?: string[] }
-  | { kind: 'function'; name: string; node: t.FunctionDeclaration | t.ArrowFunctionExpression | t.FunctionExpression; /** the type its declaration gives it (`const onKeys: KeyHandler = (e) => …`), which types its parameters */ type?: t.TSType | null }
+  | { kind: 'block'; name: string; statements: t.Statement[]; type: t.TSType | null; returns?: boolean; members?: string[]; /** a useMemo's dependency list */ deps?: t.Expression[] }
+  | { kind: 'function'; name: string; node: t.FunctionDeclaration | t.ArrowFunctionExpression | t.FunctionExpression; /** the type its declaration gives it (`const onKeys: KeyHandler = (e) => …`), which types its parameters */ type?: t.TSType | null; /** React's useEffectEvent: a call that comes later reads what is there by then */ latest?: boolean }
   /**
    * `returnsExpression`: the callback was an expression (`() => stop`, `() => subscribe(fn)`), lowered as `return <it>`
    * because its value may be the cleanup React runs; a pass with React's types (ir/effect-returns) keeps the return only
@@ -102,7 +111,7 @@ export type ScriptItem =
   | { kind: 'effect'; phase: 'effect' | 'layout' | 'render'; deps: t.Expression[] | null; body: t.BlockStatement; core: CoreExtraction | null; returnsExpression?: boolean }
   | { kind: 'id'; name: string }
   /** `live`: its arguments are passed live (see ir/live-args), so a target reads them where the hook uses them */
-  | { kind: 'hook'; hook: string; call: t.CallExpression; id: t.LVal | null; source: 'local' | 'motion'; live?: boolean; /** kept whole (`const ctl = useThing()`) while it returns reactive members */ wholeReactive?: boolean }
+  | { kind: 'hook'; hook: string; call: t.CallExpression; id: t.LVal | null; source: 'local' | 'motion'; live?: boolean; /** kept whole (`const ctl = useThing()`) while it returns reactive members */ wholeReactive?: boolean; /** it gives a list of which some members change */ liveList?: boolean }
   /** `guard`: a check that a provider is above (`if (!ctx) throw …`), which needs running only once, at setup */
   | { kind: 'statement'; node: t.Statement; guard?: boolean }
   /** useImperativeHandle: the methods a parent reaches through a ref (defineExpose in Vue, exports in Svelte) */
@@ -167,9 +176,11 @@ export interface ProvideDecl {
 }
 
 export type AttrNode =
-  | { kind: 'static'; name: string; value: string }
-  | { kind: 'expr'; name: string; expr: t.Expression }
-  | { kind: 'bool'; name: string }
+  /** `starts`: React's `defaultValue` or `defaultChecked`, which a field only starts on (targets/shared/fields) */
+  | { kind: 'static'; name: string; value: string; starts?: true }
+  /** `held`: React's controlled `value` or `checked`, which a handler may refuse to follow (targets/shared/fields) */
+  | { kind: 'expr'; name: string; expr: t.Expression; starts?: true; held?: true }
+  | { kind: 'bool'; name: string; starts?: true }
   /** `uiSdk`: a UI SDK part's props spread onto its render element by the conversion (ir/ui-sdk), spread as they are */
   | { kind: 'spread'; expr: t.Expression; uiSdk?: boolean }
   | { kind: 'event'; name: string; react: string; capture: boolean; handler: t.Expression }
@@ -187,6 +198,8 @@ export type AttrNode =
 export interface ElementNode {
   type: 'element';
   tag: string;
+  /** the line of its opening tag in the React source; unset for an element a pass made */
+  line?: number;
   component: boolean;
   /** `motion.div` and friends: the plain tag in `tag`, Framer props in `motion` */
   motion: Record<string, t.Expression> | null;
@@ -206,6 +219,13 @@ export interface ElementNode {
    * passes, given the attributes as `props`.
    */
   asChild?: t.Expression;
+  /** What stands around the one element a caller gives a Slot (as-child.ts slotsApart): the attributes that go on that element. */
+  slotted?: AttrNode[];
+  /**
+   * Handlers a target took out of `attrs` to print them as events of a directive (Angular, for the parts of a library).
+   * They still run as the element's do, so whoever follows what a handler reads or calls looks here too.
+   */
+  apart?: Extract<AttrNode, { kind: 'event' }>[];
 }
 
 export type TNode =
@@ -236,6 +256,10 @@ export type TNode =
        * the type checker shows the test is never one) before any target sees the template.
        */
       rendersFalsy?: boolean;
+      /** `{count || null}`: the one branch renders its own test, which matters only for a number (see ir/falsy) */
+      dropsFalsy?: boolean;
+      /** `on ? <p/> : null`: null or undefined where no branch holds, which a component given it as children may ask for */
+      leavesNothing?: true;
     }
   | {
       type: 'for';
@@ -361,6 +385,8 @@ export interface FunctionIR {
 
 export interface ComponentIR extends FunctionIR {
   type: 'component';
+  /** the callback props it calls while it goes away, for the targets that asked (see ir/told-while-leaving) */
+  toldWhileLeaving?: Set<string>;
   /**
    * Markup a prop's data holds, written in the component's markup (`art={ink ? { list: draw(gem) } : undefined}`): the
    * data holds each one's name instead (`{ list: artList }`). Svelte declares each as a snippet of the component's
@@ -382,7 +408,7 @@ export interface ComponentIR extends FunctionIR {
   propsHeritage: t.TSType[];
   /** 'button' when the props extend React.ButtonHTMLAttributes<HTMLButtonElement>, etc. */
   /** `anyElement`: the attributes are written for any element (`HTMLAttributes<HTMLElement>`), not `element`'s own */
-  extendsHtml: { react: string; element: string; anyElement?: boolean } | null;
+  extendsHtml: { react: string; element: string; anyElement?: boolean; /** those of the tag a type parameter names (`ComponentProps<T>`) */ anyTag?: boolean } | null;
   forwardRef: string | null;
   /** `function Select<T>(...)`: the component is generic */
   typeParams: t.TSTypeParameterDeclaration | null;
@@ -408,7 +434,7 @@ export interface HookIR extends FunctionIR {
   /** what the hook returns, keyed by name when it returns an object literal or an array */
   returns: t.Expression | null;
   /** `fn`: the member is a function the hook declares (`useCallback`, an arrow, a method), so a component's `ref={…}` given it is a callback ref */
-  returnShape: { kind: 'object' | 'array' | 'value'; members: { name: string; reactive: boolean; isRef: boolean; fn?: true }[] };
+  returnShape: { kind: 'object' | 'array' | 'value'; members: { name: string; reactive: boolean; isRef: boolean; fn?: true; /** the same function at every render */ fixed?: true }[] };
   typeParams: t.TSTypeParameterDeclaration | null;
   returnType: t.TSType | null;
   /** markup it returned among its values, moved to the components that render it (see HookMarkup) */

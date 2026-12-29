@@ -23,7 +23,7 @@ export function helperStatements(code: string): t.Statement[] {
 export const BIND_REF = 'BindRef';
 
 /** The directive's file, written once per conversion and imported by every component that binds a ref this way. */
-export const BIND_REF_FILE = `import { Directive, effect, ElementRef, inject, input, untracked } from '@angular/core';
+export const BIND_REF_FILE = `import { afterNextRender, Directive, effect, ElementRef, inject, Injector, input, untracked } from '@angular/core';
 
 /**
  * React's \`ref\`: the element (or, on a component, the instance given as \`bindRefTo\`, whose members are the handle React
@@ -33,22 +33,38 @@ export const BIND_REF_FILE = `import { Directive, effect, ElementRef, inject, in
 @Directive({ selector: '[bindRef]' })
 export class BindRef<T> {
   readonly bindRef = input.required<((value: T | null) => void | (() => void)) | { current: T | null } | null | undefined>();
-  readonly bindRefTo = input<T>();
+  /** null while the component has no element to give */
+  readonly bindRefTo = input<T | null>();
+  /** what a callback depends on: it is called again when that changes */
+  readonly bindRefOn = input<readonly unknown[]>();
   private readonly element = inject<ElementRef<T>>(ElementRef).nativeElement;
+  private readonly injector = inject(Injector);
 
   constructor() {
     effect((onCleanup) => {
       const target = this.bindRef();
-      const value = this.bindRefTo() ?? this.element;
-      if (typeof target === 'function') {
-        const cleanup = untracked(() => target(value));
-        onCleanup(() => (typeof cleanup === 'function' ? cleanup() : target(null)));
-      } else if (target) {
-        target.current = value;
-        onCleanup(() => {
-          target.current = null;
-        });
-      }
+      this.bindRefOn();
+      const given = this.bindRefTo();
+      const value = given === undefined ? this.element : given;
+      if (value === null) return;
+      const give = (): (() => void) => {
+        if (typeof target === 'function') {
+          const cleanup = untracked(() => target(value));
+          return () => (typeof cleanup === 'function' ? cleanup() : target(null));
+        }
+        if (target) target.current = value;
+        return () => {
+          if (target) target.current = null;
+        };
+      };
+      // an element a component gives is there before the component has written on it
+      if (value === this.element || typeof Element === 'undefined' || !(value instanceof Element)) return onCleanup(give());
+      let takeBack: (() => void) | undefined;
+      const later = afterNextRender(() => (takeBack = give()), { injector: this.injector });
+      onCleanup(() => {
+        later.destroy();
+        takeBack?.();
+      });
     });
   }
 }`;

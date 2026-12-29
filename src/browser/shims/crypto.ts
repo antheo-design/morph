@@ -1,6 +1,7 @@
 /**
  * node:crypto for the browser build: `createHash('sha256')`, the one call the compile path makes (a font request's short
- * name, src/fonts/carry.ts), written out so the name is the same as Node's. Nothing else of node:crypto exists here.
+ * name, src/fonts/carry.ts, and the keys of its caches, src/utils/bounded-cache.ts), written out so the digest is the
+ * same as Node's. Nothing else of node:crypto exists here. Every emitted file is hashed, so the rounds work on numbers.
  */
 const K = new Uint32Array([
   0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174, 0xe49b69c1,
@@ -39,24 +40,41 @@ class Sha256 implements Hash {
     view.setUint32(padded.length - 4, (length * 8) >>> 0);
     const state = new Uint32Array([0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]);
     const w = new Uint32Array(64);
-    const v = new Uint32Array(8);
     for (let block = 0; block < padded.length; block += 64) {
       for (let i = 0; i < 16; i++) w[i] = view.getUint32(block + i * 4);
       for (let i = 16; i < 64; i++) {
-        const a = w[i - 15] ?? 0;
-        const b = w[i - 2] ?? 0;
-        const s0 = rotr(a, 7) ^ rotr(a, 18) ^ (a >>> 3);
-        const s1 = rotr(b, 17) ^ rotr(b, 19) ^ (b >>> 10);
-        w[i] = (w[i - 16] ?? 0) + s0 + (w[i - 7] ?? 0) + s1;
+        const x = w[i - 15] ?? 0;
+        const y = w[i - 2] ?? 0;
+        w[i] = (w[i - 16] ?? 0) + (rotr(x, 7) ^ rotr(x, 18) ^ (x >>> 3)) + (w[i - 7] ?? 0) + (rotr(y, 17) ^ rotr(y, 19) ^ (y >>> 10));
       }
-      v.set(state);
+      let a = state[0] ?? 0;
+      let b = state[1] ?? 0;
+      let c = state[2] ?? 0;
+      let d = state[3] ?? 0;
+      let e = state[4] ?? 0;
+      let f = state[5] ?? 0;
+      let g = state[6] ?? 0;
+      let h = state[7] ?? 0;
       for (let i = 0; i < 64; i++) {
-        const [a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, g = 0, h = 0] = v;
-        const t1 = h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + (K[i] ?? 0) + (w[i] ?? 0);
-        const t2 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
-        v.set([t1 + t2, a, b, c, d + t1, e, f, g]);
+        const t1 = (h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + (K[i] ?? 0) + (w[i] ?? 0)) | 0;
+        const t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) | 0;
+        h = g;
+        g = f;
+        f = e;
+        e = (d + t1) | 0;
+        d = c;
+        c = b;
+        b = a;
+        a = (t1 + t2) | 0;
       }
-      for (let i = 0; i < 8; i++) state[i] = (state[i] ?? 0) + (v[i] ?? 0);
+      state[0] = (state[0] ?? 0) + a;
+      state[1] = (state[1] ?? 0) + b;
+      state[2] = (state[2] ?? 0) + c;
+      state[3] = (state[3] ?? 0) + d;
+      state[4] = (state[4] ?? 0) + e;
+      state[5] = (state[5] ?? 0) + f;
+      state[6] = (state[6] ?? 0) + g;
+      state[7] = (state[7] ?? 0) + h;
     }
     return [...state].map((n) => n.toString(16).padStart(8, '0')).join('');
   }

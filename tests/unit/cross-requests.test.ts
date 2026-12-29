@@ -33,7 +33,7 @@ test('Angular: the pipeline compiles the output against the source project (its 
 
 test('Angular: a file already refused is not run through the compiler, and says so by validated: false', async () => {
   const p = tempProject({
-    'Entry.tsx': "import { Star } from 'lucide-react';\nconst TABS = [{ id: 'a', icon: <Star size={14} /> }, { id: 'b', icon: null }];\nexport default function Tabs() {\n  return <ul>{TABS.map((t) => <li key={t.id}>{t.icon}</li>)}</ul>;\n}\n",
+    'Entry.tsx': "import { Star } from 'lucide-react';\nexport const TABS = [{ id: 'a', icon: <Star size={14} /> }, { id: 'b', icon: null }];\nexport default function Tabs() {\n  return <ul>{TABS.map((t) => <li key={t.id}>{t.icon}</li>)}</ul>;\n}\n",
   });
   try {
     const r = await compile(p.file('Entry.tsx'), { targets: ['angular'] });
@@ -124,7 +124,7 @@ test("a hook's options object with a member named `current` is a value passed li
   }
 });
 
-test('Angular: `children` tested in a memo reads as given in class code too (nothing undeclared is named)', async () => {
+test('Angular: `children` tested in a memo asks the input that says whether any were given (nothing undeclared is named)', async () => {
   const p = tempProject({
     'Err.tsx': [
       "import { useMemo, type ReactNode } from 'react';",
@@ -146,8 +146,11 @@ test('Angular: `children` tested in a memo reads as given in class code too (not
     const r = await compile(p.file('Err.tsx'), { targets: ['angular'] });
     const ng = r.targets[0];
     assert.ok(ng);
-    assert.ok(ng.diagnostics.some((d) => d.code === 'angular-children-test'), loud(ng));
     const code = ng.files.find((f) => f.path === 'err.ts')?.contents ?? '';
+    // asked where it is drawn: around the element, and for what stands in it
+    assert.match(code, /@if \(!\(hasChildren\(\) \?/, loud(ng));
+    assert.match(code, /@if \(hasChildren\(\)\) \{\s*<ng-content \/>/, code);
+    assert.match(code, /readonly hasChildren = input/, code);
     assert.doesNotMatch(code.replace(/@Component\([\s\S]*?\}\)\nexport/, ''), /\bchildren\b/, code);
     assert.deepEqual((await compileAngular(ng.files, false, p.dir)).problems, []);
   } finally {

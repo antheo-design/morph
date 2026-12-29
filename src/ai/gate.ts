@@ -2,7 +2,6 @@ import type { Diagnostic, EmittedFile, InteractionState, StepStateMismatch, Targ
 import { contentExcerpt } from '../verify/steps.js';
 import { validateAngular, validateFiles } from '../validate.js';
 import { typecheckWeb } from '../typecheck/index.js';
-import { useProjectLib } from '../typecheck/host.js';
 
 /** The match every state and every step must reach against the React original. */
 export const ASSIST_MATCH = 0.99;
@@ -67,7 +66,6 @@ export async function staticGates(files: EmittedFile[], target: WebTarget, proje
       return { gate: 'compiler', reason: `${f.path} is not valid JSON.` };
     }
   }
-  useProjectLib(projectRoot);
   const typed = await typecheckWeb(files, target, projectRoot);
   if (typed.length) {
     const p = typed[0];

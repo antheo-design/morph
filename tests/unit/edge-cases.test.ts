@@ -53,7 +53,8 @@ interface Case {
 }
 
 /** what React leaves behind that no target may emit */
-const REACT_LEFTOVER: RegExp[] = [/\bclassName\b/, /\bhtmlFor\b/, /\bReact\./, /from\s+['"]react['"]/, /from\s+['"]react-dom['"]/];
+// (what a tag known only when the app runs is given keeps React's names: Angular's `[drawnProps]` takes them for an element and for a component)
+const REACT_LEFTOVER: RegExp[] = [/\bclassName\b(?!: 'box' \}")/, /\bhtmlFor\b/, /\bReact\./, /from\s+['"]react['"]/, /from\s+['"]react-dom['"]/];
 
 const cache = new Map<string, Promise<Map<Target, TargetResult>>>();
 
@@ -110,8 +111,10 @@ function runChecks(c: Case, target: Target, r: TargetResult | undefined): void {
     const options = Array.isArray(h) ? h : [h];
     assert.ok(options.some((re) => re.test(text)), `missing ${options.map(String).join(' or ')}`);
   }
+  // (Angular's directives take React's props by React's names)
+  const own = r.files.filter((f) => f.kind !== 'report' && !f.path.endsWith('.directive.ts')).map((f) => f.contents).join('\n');
   for (const re of [...REACT_LEFTOVER, ...(c.all?.not ?? []), ...(c.per?.[target]?.not ?? [])]) {
-    const m = re.exec(text);
+    const m = re.exec(own);
     assert.ok(!m, `React leftover or wrong token emitted: ${m?.[0]} (${String(re)})`);
   }
   if (c.minComponents && target === 'angular') {
@@ -292,9 +295,7 @@ export default function Tip({ container, children }: { container: HTMLElement; c
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
-// dynamic tag. Angular: converting, or the precise `angular-dynamic-tag` diagnostic.
-
-const ANGULAR_DYNAMIC_TAG: Expected = { code: 'angular-dynamic-tag', message: /./ };
+// dynamic tag. Angular draws it with a directive of the output's own.
 
 define({
   name: 'dynamic-tag-intrinsic',
@@ -305,13 +306,12 @@ export default function Box({ as, children }: { as?: keyof JSX.IntrinsicElements
   return <Tag className="box">{children}</Tag>;
 }
 `,
-  all: { has: [/class="box"/], not: [/<Tag\b/] },
+  all: { not: [/<Tag\b/] },
   per: {
-    vue: { has: [/<component\b[^>]*:is=/] },
-    svelte: { has: [/<svelte:element\b[^>]*\bthis=\{/] },
-    angular: { has: [[/ngComponentOutlet/, /ngTemplateOutlet/, /createElement/]] },
+    vue: { has: [/class="box"/, /<component\b[^>]*:is=/] },
+    svelte: { has: [/class="box"/, /<svelte:element\b[^>]*\bthis=\{/] },
+    angular: { has: [/<ng-template \[drawn\]="(?:this\.)?\w+\(\)" \[drawnProps\]="\{ className: 'box' \}"><ng-content \/><\/ng-template>/] },
   },
-  alt: { angular: ANGULAR_DYNAMIC_TAG },
 });
 
 define({
@@ -322,14 +322,13 @@ export default function Box({ as: Tag = 'div', children }: { as?: ElementType; c
   return <Tag className="box">{children}</Tag>;
 }
 `,
-  all: { has: [/class="box"/], not: [/<Tag\b[^>]*>\s*(\{\{|<slot)/] },
+  all: { not: [/<Tag\b[^>]*>\s*(\{\{|<slot)/] },
   per: {
-    vue: { has: [/<component\b[^>]*:is="(as|Tag)"/], not: [/<Tag\b/] },
+    vue: { has: [/class="box"/, /<component\b[^>]*:is="(as|Tag)"/], not: [/<Tag\b/] },
     // UNSURE: an ElementType is a tag name or a component; either `<svelte:element>` or `<Tag>` (component form) is accepted
-    svelte: { has: [[/<svelte:element\b[^>]*\bthis=\{/, /<Tag\b/]] },
-    angular: { has: [[/ngComponentOutlet/, /ngTemplateOutlet/, /createElement/]] },
+    svelte: { has: [/class="box"/, [/<svelte:element\b[^>]*\bthis=\{/, /<Tag\b/]] },
+    angular: { has: [/<ng-template \[drawn\]="(?:this\.)?\w+\(\)" \[drawnProps\]="\{ className: 'box' \}"><ng-content \/><\/ng-template>/] },
   },
-  alt: { angular: ANGULAR_DYNAMIC_TAG },
 });
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -436,6 +435,8 @@ export default function Art() {
 // React guarantee that the DOM value follows state even when the handler ignores the event is NOT asserted (the targets
 // differ). Uncontrolled asserts the initial value as a static attribute and no binding at all.
 
+/** A select or textarea that goes on following a value (its helper for the starting one has words of the kind in it). */
+const BOUND_FIELD = /<(?:select|textarea)\b[^>]*(?:v-model|\s:value=|bind:value|ngModel|\[value\]=)/;
 const NO_BINDING: RegExp[] = [/v-model/, /:value=/, /:checked=/, /bind:value/, /bind:checked/, /bind:group/, /ngModel/, /\[value\]/, /\[checked\]/, /defaultValue/, /defaultChecked/];
 
 define({
@@ -505,7 +506,13 @@ export default function Note() {
   return <textarea defaultValue="draft" />;
 }
 `,
-  all: { has: [[/\bvalue="draft"/, />\s*draft\s*<\/textarea>/]], not: NO_BINDING },
+  // a property of the element, never an attribute, which would show nothing
+  all: { not: [BOUND_FIELD] },
+  per: {
+    vue: { has: [/v-default-value="'draft'"/] },
+    svelte: { has: [/\bvalue="draft"/] },
+    angular: { has: [/\[defaultValue\]="'draft'"/] },
+  },
 });
 
 const OPTIONS = `<option value="a">A</option><option value="b">B</option>`;
@@ -534,7 +541,7 @@ export default function Pick() {
   return <select defaultValue="b">${OPTIONS}</select>;
 }
 `,
-  all: { has: [/<option\b/, [/<select\b[^>]*\bvalue="b"/, /<option\b[^>]*\bvalue="b"[^>]*\bselected\b/, /<option\b[^>]*\bselected\b[^>]*\bvalue="b"/]], not: NO_BINDING },
+  all: { has: [/<option\b/, [/<select\b[^>]*\bvalue="b"/, /<select\b[^>]*v-default-value="'b'"/, /<select\b[^>]*\[defaultValue\]="'b'"/, /<option\b[^>]*\bvalue="b"[^>]*\bselected\b/, /<option\b[^>]*\bselected\b[^>]*\bvalue="b"/]], not: [BOUND_FIELD] },
 });
 
 define({
@@ -905,14 +912,13 @@ export default function Box({ as, children }: { as?: ElementType; children?: Rea
   return <Tag className="box">{children}</Tag>;
 }
 `,
-  all: { has: [/class="box"/], not: [/<Tag\b[^>]*>\s*(\{\{|<slot)/] },
+  all: { not: [/<Tag\b[^>]*>\s*(\{\{|<slot)/] },
   per: {
-    vue: { has: [/<component\b[^>]*:is="Tag"/], not: [/<Tag\b/] },
-    // a tag name: the prop's type says so, as <svelte:element> renders no component
-    svelte: { has: [/<svelte:element\b[^>]*\bthis=\{Tag\}/, /as\?: keyof SvelteHTMLElements/] },
-    angular: { has: [[/ngComponentOutlet/, /ngTemplateOutlet/, /createElement/]] },
+    vue: { has: [/class="box"/, /<component\b[^>]*:is="Tag"/], not: [/<Tag\b/] },
+    // the name of an element or a component, which <svelte:element> does not render
+    svelte: { has: [/class="box"/, /<svelte:element\b[^>]*\bthis=\{Tag\}/, /<Tag class="box">/, /as\?: \(keyof SvelteHTMLElements & string\) \| Component<any>/] },
+    angular: { has: [/<ng-template \[drawn\]="(?:this\.)?\w+\(\)" \[drawnProps\]="\{ className: 'box' \}"><ng-content \/><\/ng-template>/] },
   },
-  alt: { angular: ANGULAR_DYNAMIC_TAG },
 });
 
 // a value computed after a discriminant guard reads the narrowed member: the narrowed type is stated with the prop's own

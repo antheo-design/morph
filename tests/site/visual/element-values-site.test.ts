@@ -3,16 +3,17 @@ import assert from 'node:assert/strict';
 import { compile, verify } from '../../../src/index.js';
 import type { Diagnostic, VerifyStep, WebTarget } from '../../../src/types.js';
 import { siteFile } from '../site-root.js';
+import { QUESTIONS, TREE } from './agents-content.js';
 
 /**
  * Site files whose only blocker on 0.3.8 was markup reached through a script value (`jsx-in-script`), converted in
  * 0.3.9 and rendered beside React on the targets each one was refused on:
  *
- * - SwarmMap (Vue, Angular): its tree helper `renderNode` reads the file's element constants (`IconChevron`), renders
- *   `Roll`, a small component of the file, and a UI SDK part; Vue draws it with `h()`, Angular with template-bank values,
- *   and `Roll` keeps a component of its own on both (Angular's bank could not render it written in place).
+ * - AgentTree (Vue, Angular): its tree helper `renderNode` reads the file's element constants (`IconChevron`), renders
+ *   `Roll`, a small component of the file, and a UI SDK part; Vue draws it with `h()`. Angular refuses it since it was
+ *   built anew, because the helper calls itself: the case holds that it says so.
  * - MoodPals (Vue, Svelte): the face's render helper `dots(rx, ry, shine = true)` has a default parameter.
- * - QuickChoice (Svelte, Angular): the module helper `words(text, from = 0)` has a default parameter.
+ * - QuickQuestions (Svelte, Angular): the module helper `words(text, from = 0)` has a default parameter.
  * - SplitMorph (Angular): `renderSplitIcon` renders a Lucide icon it picks from its arguments (`const Icon =
  *   ICONS[icon]`); it is a function of the class returning template-bank values.
  * - ToggleChecklist (Vue, Svelte, Angular): `const iconEl = renderHeaderIcon(icon)` is tested (`{iconEl && …}`), the
@@ -22,7 +23,7 @@ import { siteFile } from '../site-root.js';
  * Each case asserts that the conversion reports no error and no type error, that the rest state and every step match
  * React at 99% or more with the step carried out, that the DOM facts are React's and that the page logs no error.
  *
- * Run one case: node --test --test-name-pattern="SwarmMap in vue" .test-build/tests/site/visual/element-values-site.test.js
+ * Run one case: node --test --test-name-pattern="AgentTree in vue" .test-build/tests/site/visual/element-values-site.test.js
  */
 interface Case {
   name: string;
@@ -37,6 +38,8 @@ interface Case {
   knownTypeErrors?: Partial<Record<WebTarget, RegExp>>;
   /** the component is as wide as its box (`width: 100%`): it gets the viewport */
   fill?: boolean;
+  /** targets that do not take what the component is written as today, and what is said about it */
+  refused?: Partial<Record<WebTarget, RegExp>>;
   /** a step measured below 99% for a reason that is not the conversion's markup, explained at the case */
   below?: Record<string, number>;
 }
@@ -47,14 +50,16 @@ const MOOD_PALS_TYPES = /TS2344: Type 'HTMLElement' does not satisfy the constra
 
 const CASES: Case[] = [
   {
-    name: 'SwarmMap',
-    path: ['agents', 'swarm-map', 'SwarmMap.tsx'],
-    exportName: 'SwarmMap',
+    name: 'AgentTree',
+    path: ['agents', 'agent-tree', 'AgentTree.tsx'],
+    exportName: 'AgentTree',
     targets: ['vue', 'angular'],
-    props: { pace: 'snappy', calm: true },
+    props: { ...TREE, calm: true },
+    // since it was built anew its helper calls itself for the branches of a branch
+    refused: { angular: /renderNode renders itself \(a tree\)/ },
     steps: [
-      { name: 'fold a branch', action: 'click', target: { selector: '.sm-fold' }, wait: 800 },
-      { name: 'select a row', action: 'click', target: { selector: '.sm-name' }, wait: 800 },
+      { name: 'fold a branch', action: 'click', target: { selector: '.atr-fold[aria-label*="Coder"]' }, wait: 800 },
+      { name: 'select a row', action: 'click', target: { selector: '[data-node-id="copy"] .atr-name' }, wait: 800 },
     ],
     width: 820,
     height: 720,
@@ -75,11 +80,11 @@ const CASES: Case[] = [
     height: 520,
   },
   {
-    name: 'QuickChoice',
-    path: ['agents', 'quick-choice', 'QuickChoice.tsx'],
-    exportName: 'QuickChoice',
+    name: 'QuickQuestions',
+    path: ['agents', 'quick-questions', 'QuickQuestions.tsx'],
+    exportName: 'QuickQuestions',
     targets: ['svelte', 'angular'],
-    props: { autoAdvance: false },
+    props: { ...QUESTIONS, autoAdvance: false },
     steps: [
       { name: 'pick an option', action: 'click', target: { text: 'Cart only' }, wait: 1500 },
       { name: 'next question', action: 'click', target: { selector: '.qc-next' }, wait: 1500 },
@@ -138,6 +143,12 @@ for (const c of CASES) {
       const result = compiled.targets.find((x) => x.target === target);
       assert.ok(result, `${target} was compiled`);
       const known = c.knownTypeErrors?.[target];
+      const refusal = c.refused?.[target];
+      if (refusal) {
+        assert.equal(result.status, 'unsupported');
+        assert.match(result.diagnostics.filter((d) => d.severity === 'error').map(said).join('\n'), refusal, 'it is refused, and says why');
+        return;
+      }
       assert.deepEqual(result.diagnostics.filter((d) => d.severity === 'error' || (d.code === 'type-error' && !known?.test(d.message))).map(said), [], 'no error and no type error but the known ones');
       assert.ok(result.validated, 'passes its compiler and the strict type check');
 
@@ -149,7 +160,7 @@ for (const c of CASES) {
         .filter((s) => !(s.variance > 0 && s.box.width > 0 && s.box.height > 0))
         .map((s) => `${s.framework} ${s.label}`);
       assert.deepEqual(blank, [], 'no blank render');
-      assert.equal(r.comparisons.length, 1, 'rest compared');
+      assert.equal(r.comparisons.length, 1, `rest compared: ${r.diagnostics.map((d) => d.message).join(' | ')}`);
       assert.equal(ran.length, c.steps.length, 'every step compared');
       assert.deepEqual(ran.filter((s) => s.failure !== undefined).map((s) => `${s.step}: ${s.failure}`), [], 'every step was carried out');
       assert.deepEqual(ran.filter((s) => !s.changedInReact).map((s) => s.step), [], 'every step changes the React render');

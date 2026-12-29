@@ -4,6 +4,7 @@ import type { Target } from '../../types.js';
 import type { ComponentIR, ModuleIR } from '../../ir/model.js';
 import { inlinedComponents } from './inline.js';
 import { inCompound } from '../../ir/compounds.js';
+import { isSheet } from '../../analyzer/sheets.js';
 
 /**
  * Where one source file's output lives for one target, and where each of its exports can be imported from.
@@ -118,7 +119,7 @@ export function keepProvidersFiled(mod: ModuleIR, layout: ModuleLayout, target: 
  */
 export function layoutFor(mod: ModuleIR, sourceRel: string, target: Target, absSource: string, contextNamed?: (name: string) => boolean): ModuleLayout {
   const base: ModuleLayout = { ...emptyLayout(absSource, sourceRel, 'module'), defaultComponent: mod.defaultExport };
-  if (sourceRel.endsWith('.css')) return { ...base, kind: 'copy' };
+  if (isSheet(sourceRel)) return { ...base, kind: 'copy' };
   const noExt = stripExt(sourceRel);
   if (target === 'react-native') {
     for (const c of mod.components) base.components.set(c.name, sourceRel.replace(/\.(ts|js)$/, '.tsx'));
@@ -192,7 +193,10 @@ export class ImportSet {
   }
 
   defaultImport(source: string, local: string): void {
-    this.entry(source).defaultName = local;
+    const entry = this.entry(source);
+    // a file imported under two names: `import { default as Mark }` beside `import Logo`
+    if (entry.defaultName !== null && entry.defaultName !== local) entry.named.set(local, 'default');
+    else entry.defaultName = local;
   }
 
   namespace(source: string, local: string): void {

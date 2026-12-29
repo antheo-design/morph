@@ -1,0 +1,11 @@
+.tabs { border-bottom: 1px solid #e2e8f0; display: flex; }
+.tab { padding: 8px 12px; color: #64748b; background: none; border: none; border-bottom: 2px solid transparent; font-size: 14px; }
+.tab + .tab { margin-left: 4px; }
+.active { color: #0f172a; border-bottom-color: #0f172a; font-weight: 600; }
+.panel { padding: 16px 0; }
+.panel p:not(:last-child) { margin-bottom: 8px; }
+.panel p { margin: 0; }
+.panel p:last-child { color: #64748b; }
+.count { composes: pill; background: #e2e8f0; }
+.pill { border-radius: 999px; padding: 0 6px; font-size: 11px; }
+.active .count { background: #0f172a; color: #fff; }

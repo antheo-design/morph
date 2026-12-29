@@ -51,11 +51,12 @@ test('hook arguments stay live: the hook reads its options where it uses them, c
       }
       if (tr.target === 'svelte') {
         assert.match(hook, /const period = \$derived\(1000 \/ \(options\.speed \?\? 1\)\)/);
-        assert.match(hook, /\$effect\(\(\) => \{\s*options\.paused;\s*period;/);
+        assert.match(hook, /const optionsPaused = \$derived\(options\.paused\);\s*\$effect\(\(\) => \{\s*optionsPaused;\s*period;/);
       }
       if (tr.target === 'angular') {
         assert.match(hook, /const period = computed\(\(\) => 1000 \/ \(options\.speed \?\? 1\)\)/);
-        assert.match(hook, /afterRenderEffect\(\(onCleanup\) => \{\s*options\.paused;\s*period\(\);/);
+        // `options.paused` reads whatever the caller worked it out from: a computed value passes on only another answer
+        assert.match(hook, /const optionsPaused = computed\(\(\) => options\.paused\);\s*afterRenderEffect\(\(onCleanup\) => \{\s*optionsPaused\(\);\s*period\(\);/);
       }
       const comp = tr.files.find((f) => /pulse\.(vue|svelte|ts)$/i.test(f.path) && !/use-pulse/.test(f.path))?.contents ?? '';
       if (tr.target === 'angular') assert.match(comp, /live\(\{\s*speed: \(\) => this\.speed\(\),\s*paused: \(\) => this\.paused\(\)/, 'Angular builds the live options from its signals, one getter per value');

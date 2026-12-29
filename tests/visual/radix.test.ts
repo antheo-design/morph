@@ -31,6 +31,8 @@ const FIXTURES = [
   'Switch',
   'Checkbox',
   'DropdownMenu',
+  'DropdownMenuChecks',
+  'Popover', 'PopoverAnchor',
   'Select',
   'Tooltip',
   'Slider',

@@ -80,7 +80,7 @@ export async function typecheckSvelte(files: EmittedFile[], root: string, projec
   }
   const ambient = key(join(root, '__ambient.d.ts'));
   virtual.set(ambient, AMBIENT);
-  const options: ts.CompilerOptions = { ...baseOptions(), allowNonTsExtensions: true } as ts.CompilerOptions;
+  const options: ts.CompilerOptions = { ...baseOptions(projectRoot), allowNonTsExtensions: true } as ts.CompilerOptions;
   const host = createVirtualHost(options, root, virtual, (f) => (f.endsWith('.svelte') ? ts.ScriptKind.TS : undefined), projectRoot);
   const lucide = lucideSvelteShim();
   // `./Foo.svelte` resolves to the generated TypeScript kept under the .svelte name, `@lucide/svelte` to its one-file

@@ -1,25 +1,32 @@
 import * as t from '@babel/types';
 import type { EmittedFile } from '../../types.js';
+import { readsLiveMember } from '../../ir/hook-reads.js';
 import type { AttrNode, ComponentIR, ElementNode, FragmentDef, FunctionIR, HookIR, KeptMarkup, ModuleIR, PropDecl, ScriptItem, TNode } from '../../ir/model.js';
+import { isBlankText } from '../../ir/walk.js';
 import { parseSource } from '../../analyzer/parse.js';
 import { MOTION_PACKAGES, resolveLocal } from '../../analyzer/deps.js';
 import { assertPaths, nonNullFacts, patternNames, ROW_HELPERS, unwrap } from '../../ir/lower.js';
 import { asChildElements } from '../../ir/as-child.js';
+import { effectOrder } from '../../ir/effect-order.js';
 import { snippetHelperHolder } from '../../ir/helper-snippets.js';
 import { domAttributeName, domEventName, isDomEventProp } from '../../ir/dom.js';
-import { TYPED_SETTERS, bindingsUsed, cloneWithRefs, renameFree, rewrite, stripTypes, transform } from '../../ir/rewrite.js';
+import { TYPED_SETTERS, bindingsUsed, cloneWithRefs, givesNothing, isAny, renameFree, rewrite, stripTypes, transform } from '../../ir/rewrite.js';
 import { renameBinding } from '../../ir/rename.js';
+import { textForm } from '../shared/text-form.js';
 import { isStringy, isUnitless, kebabCase, numericLiteral, reactStyleValue, styleKey, unitlessSource } from '../../ir/style.js';
 import { markupNames, pruneUnused, wordsIn } from '../shared/prune.js';
+import { dispatchParams, reducerArguments, reducerTypes } from '../shared/reducer.js';
 import { reactValues, replaceElementTests, reportReactRuntime } from '../shared/react-values.js';
 import { ImportSet, importPath, keepProvidersFiled, type ModuleLayout } from '../shared/layout.js';
+import { childrenWhile, givenBothWays } from '../shared/given-children.js';
+import { isValueTag, tagKindOf } from '../shared/tag-kind.js';
 import { expandUse, passesMarkup, snippetArgument, takesRef, templateExpressions } from '../shared/inline.js';
 import { droppedSlotMessage, markupArgElement, rendersSlot, renderSignature } from '../../ir/render-props.js';
 import { childrenPassedOn, forwardedRefRead } from '../shared/forwarded-values.js';
-import { addOriginalImport, moduleFacts, namesIn, rewriteImportTypes, rewriteReexport, SVELTE_MOTION_HOOKS, transformModuleBody, type ModuleFacts, type WebContext } from '../shared/module.js';
+import { addOriginalImport, moduleFacts, namesIn, NEXT_IMAGE_ONLY, rewriteImportTypes, rewriteReexport, SVELTE_MOTION_HOOKS, transformModuleBody, type ModuleFacts, type WebContext } from '../shared/module.js';
 import { bareExpression, holdsMotionValue, isMotionTemplate, motionHookPlan, SCROLL_VALUES, type MotionHookPlan } from '../shared/motion-hooks.js';
 import { inheritedAttrType, mapReactTypes, type TypeImport } from '../shared/react-types.js';
-import { NameAllocator, buildCore, cutLeftoverJsx, moduleLets, moduleSetters, orNull, reactiveDeps, refHolds, routeModuleWrites, typedCall, type CoreModule } from '../shared/script.js';
+import { NameAllocator, asTuple, buildCore, cutLeftoverJsx, dependencyName, moduleLets, moduleSetters, orNull, reactiveDeps, refHolds, routeModuleWrites, typedCall, type CoreModule } from '../shared/script.js';
 import { SVG_TAGS, VOID_TAGS, componentStyle, escapeText, genericsAttr, innerHtmlWarning, printExpr, printInline, printProgram } from '../shared/markup.js';
 import { contextModuleBody, guardedContext, linkContexts, svelteContextHelper } from '../shared/context.js';
 import { childComponent, domElementType as tagElementType, forwardedElement, forwardsElement, handleMemberNames, handleMembers, handleType, handleValue, passesHandle, readsReactive } from '../shared/handles.js';
@@ -28,6 +35,9 @@ import { ACTION_PROPS, MOTION_ACTION, MOTION_ENTER, MOTION_EXIT, MOTION_HELPER_F
 // M2: layout / layoutId / drag (motion-layout.ts)
 import { LAYOUT_HELPER_FILE, MOTION_DRAG, MOTION_LAYOUT, layoutActions } from './motion-layout.js';
 import { layoutDragParams, playsLayoutOrDrag, useLayoutHelper } from '../shared/motion-layout.js';
+import { CONTROLLED_FILE, DEFAULT_VALUE_FILE, useFieldFile, type FieldFile } from '../shared/field-helpers.js';
+import { givenValue, heldOf, isGiven, passedChange, startsOn } from '../shared/fields.js';
+import { SVELTE_CONTROLLED, SVELTE_TOUCHED } from './fields.js';
 import { MarkupData } from './markup-data/data.js';
 import { MARKUP_ELEMENT_TYPE, MARKUP_MODULE_FILE, MARKUP_TYPE, MARKUP_VIEW, MARKUP_VIEW_FILE, useMarkupHelper } from './markup-data/helper.js';
 import { drawsModuleData, planModuleData, type ModuleDataPlan } from './markup-data/module-data.js';
@@ -37,7 +47,8 @@ import { SVELTE_PORTAL_SOURCE } from '../shared/portal.js';
 import { alreadyDomNamed, changeEvent, domPropsSource, inheritedAttributeName, staticDomProps } from './dom-spread.js';
 import { passesBitsChild, prepareSvelteRadix } from './radix/index.js';
 import { branchTargets, membersInEvery, reachedMembers } from './handle-branches.js';
-import { settlesLikeReact } from '../shared/ref-callback.js';
+import { forEachElement } from '../../ir/radix.js';
+import { callbackRefDeps, settlesLikeReact } from '../shared/ref-callback.js';
 import { svelteHtmlKeys } from './html-keys.js';
 
 /** Rune calls that only build a value: a binding nobody reads can go. */
@@ -45,8 +56,10 @@ const PURE_RUNES: ReadonlySet<string> = new Set(['$state', '$state.raw', '$deriv
 const SVELTE_APIS = ['onMount', 'untrack'] as const;
 type SvelteApi = (typeof SVELTE_APIS)[number];
 
-/** `$state` for a plain value, `$state.raw` for anything that could be an object (see the state case in `item`). */
-function stateRune(init: t.Expression | null | undefined): string {
+/** `$state` for a plain value and for what is changed in place, `$state.raw` for anything else that could be an object (see the state case in `item`). */
+function stateRune({ init, plain: isPlain, deep }: { init: t.Expression | null; plain?: boolean; deep?: boolean }): string {
+  if (deep) return '$state';
+  if (!isPlain) return '$state.raw';
   if (!init) return '$state';
   const plain = t.isStringLiteral(init) || t.isNumericLiteral(init) || t.isBooleanLiteral(init) || t.isNullLiteral(init) || t.isTemplateLiteral(init) || t.isIdentifier(init, { name: 'undefined' }) || (t.isUnaryExpression(init) && t.isNumericLiteral(init.argument));
   return plain ? '$state' : '$state.raw';
@@ -55,9 +68,10 @@ function stateRune(init: t.Expression | null | undefined): string {
 /**
  * Names Svelte reads as a rune when `$` comes before them. In a component, a binding named like one turns that rune
  * into a store subscription to the binding (`const state = ...` makes `$state(0)` read the store `state`), which fails
- * at runtime and only warns at compile time (store_rune_conflict). `$props` is the one Svelte tells apart.
+ * at runtime and only warns at compile time (store_rune_conflict). `props` that holds what `$props()` gave is the one
+ * Svelte tells apart (see isPropsRune).
  */
-const RUNE_NAMES = new Set(['state', 'derived', 'effect', 'bindable', 'inspect', 'host']);
+const RUNE_NAMES = new Set(['props', 'state', 'derived', 'effect', 'bindable', 'inspect', 'host']);
 
 /** Whether a component passes its forwarded ref on to child components (held in `$state.raw`, read through `$derived`). */
 function passesRefOn(ir: FunctionIR): boolean {
@@ -65,9 +79,14 @@ function passesRefOn(ir: FunctionIR): boolean {
   return isComponent(ir) && !!ir.forwardRef && (!!passesHandle(ir) || !!branchTargets(ir));
 }
 
+/** Whether `props` is what `$props()` gave, or one of its members, which Svelte lets be called that. */
+const isPropsRune = (ir: FunctionIR, name: string): boolean => name === 'props' && ['propsObject', 'prop', 'rest'].includes(ir.bindings.get(name)?.kind ?? '');
+
 /** Whether the function's script may call the rune (`$state` for its state, refs and element refs, and so on). */
 function mayUseRune(ir: FunctionIR, rune: string): boolean {
   switch (rune) {
+    case 'props':
+      return 'template' in ir && !isPropsRune(ir, rune);
     case 'state':
       return ir.items.some((i) => i.kind === 'state' || i.kind === 'reducer' || i.kind === 'ref' || i.kind === 'hook') || passesRefOn(ir);
     case 'derived':
@@ -131,6 +150,8 @@ function changeTargetIsField(handler: t.Expression): t.Expression {
   const copy = t.cloneNode(fn, true);
   t.traverse(copy, (n, ancestors) => {
     if (!t.isMemberExpression(n) || n.computed || !t.isIdentifier(n.object, { name }) || !t.isIdentifier(n.property, { name: 'target' })) return;
+    // (one with its type written is read when the event may be over, and then it is on no element: written/events)
+    if (t.isTSAsExpression(ancestors.at(-1)?.node)) return;
     // a nested function that declares the same name sees its own
     const shadowed = ancestors.some(({ node }) => node !== copy && t.isFunction(node) && node.params.some((p) => name in t.getBindingIdentifiers(p)));
     if (!shadowed) n.property = t.identifier('currentTarget');
@@ -195,15 +216,19 @@ function parseStatements(src: string): t.Statement[] {
 
 /** Script-side emission shared by components and rune modules. */
 class SvelteScript {
-  readonly svelte = new Map<SvelteApi, string>();
+  svelte = new Map<SvelteApi, string>();
   readonly helpers = new Set<'toPx' | 'toStyleString' | 'toStyleObject' | 'motion' | 'motionExit' | 'motionEnter' | 'domProps' | 'domPropsSvg'>();
   /** what the file's motion elements ask of the motion action (see motionFeatures) */
   readonly motion = new Set<MotionFeature>();
   /** the local name of the portal attachment (see SVELTE_PORTAL_SOURCE), once a portal uses it */
   portalName: string | null = null;
+  /** what the file's form fields use (targets/svelte/fields) */
+  fieldImports: { file: FieldFile; name: string; local: string }[] = [];
   readonly typeImports: TypeImport[] = [];
   readonly imports = new ImportSet();
   readonly cores: { module: CoreModule; name: string }[] = [];
+  /** the derived value the effects listing a prop follow, by prop */
+  private readonly given = new Map<string, string>();
   /** hook results read through `$derived(result.member)` */
   readonly propRenames = new Map<string, string>();
   private firstId: string | null = null;
@@ -229,6 +254,11 @@ class SvelteScript {
 
   r<T extends t.Node>(node: T, skip?: Set<string>): T {
     return rewrite(node, { ir: this.ir, mode: 'svelte', propRenames: this.propRenames, ...(skip ? { skip } : {}) });
+  }
+
+  /** `[first, second]` of what may be a text: Svelte takes a list apart, or what is gone through, but no text. */
+  mayBeText(pattern: t.Node): boolean {
+    return t.isArrayPattern(pattern) && (this.ctx.oracle?.takenApart(this.ctx.sourceFile, pattern.loc) ?? 'text') === 'text';
   }
 
   type(type: t.TSType | null): t.TSType | null {
@@ -264,8 +294,9 @@ class SvelteScript {
     // values lowering kept because they build elements (FunctionIR.keptMarkup), written as data where they can be, each
     // in its place in the source
     const kept = this.markup?.values() ?? [];
+    const written = (item: ScriptItem): t.Statement[] => this.item(item).map((s) => mapReactTypes(s, 'svelte', this.facts.reactNames, this.typeImports));
     const print = (item: ScriptItem): void => {
-      out.push(...this.item(item).map((s) => mapReactTypes(s, 'svelte', this.facts.reactNames, this.typeImports)));
+      out.push(...written(item));
     };
     const printKept = (k: Extract<KeptMarkup, { kind: 'value' }>): void => {
       out.push(...this.keptValue(k).map((s) => mapReactTypes(s, 'svelte', this.facts.reactNames, this.typeImports)));
@@ -276,11 +307,20 @@ class SvelteScript {
     // component's `$effect`s and onMounts in the order they are registered (deferred to mount in that order:
     // svelte/src/internal/client/context.js `pop`). A useEffect written before the last useLayoutEffect is registered
     // right after that layout effect, so the layout effects come first and each kind keeps its order.
-    const plan = this.effectReorder();
+    const plan = effectOrder(this.ir);
+    // the values those effects follow (`const rowsLength = $derived(rows.length)`) stay below what they are read from
+    const followed = new Map<ScriptItem, t.Statement[]>();
     for (const item of this.ir.items) {
       // the layout effects written after the first useEffect (or custom hook) are registered in front of it
-      if (plan && item === plan.before) for (const h of plan.hoisted) print(h);
-      if (plan?.hoisted.includes(item)) {
+      if (plan && item === plan.before) {
+        for (const h of plan.moved) {
+          const statements = written(h);
+          followed.set(h, statements.filter((s) => t.isVariableDeclaration(s)));
+          out.push(...statements.filter((s) => !t.isVariableDeclaration(s)));
+        }
+      }
+      if (plan?.moved.includes(item)) {
+        out.push(...(followed.get(item) ?? []));
         // values kept after it stay where they were: only the effect's registration moves
         for (const k of kept) if (k.after === item) printKept(k);
         continue;
@@ -314,16 +354,18 @@ class SvelteScript {
       // React state is only ever replaced by its setter, never changed in place, which is $state.raw: a deep $state
       // would hand back a proxy, so `prev !== props.items` stays true forever and an effect loops
       case 'state':
-        return [this.decl(item.name, this.rune(stateRune(item.init), item.init ? [this.r(item.init)] : [], this.type(item.type)), 'let')];
-      case 'reducer':
+        return [this.decl(item.name, this.rune(stateRune(item), item.init ? [this.r(item.init)] : [], this.type(item.type)), 'let')];
+      case 'reducer': {
+        const types = reducerTypes(item);
         return [
-          this.decl(item.name, this.rune(stateRune(item.init), [this.r(item.init)]), 'let'),
+          this.decl(item.name, this.rune(stateRune(item), [this.r(item.init)], this.type(types.state)), 'let'),
           t.functionDeclaration(
             t.identifier(item.dispatch),
-            [t.identifier('action')],
-            t.blockStatement([t.expressionStatement(t.assignmentExpression('=', t.identifier(item.name), t.callExpression(this.r(item.reducer), [t.identifier(item.name), t.identifier('action')])))]),
+            dispatchParams(types),
+            t.blockStatement([t.expressionStatement(t.assignmentExpression('=', t.identifier(item.name), t.callExpression(this.r(item.reducer), reducerArguments(t.identifier(item.name), types))))]),
           ),
         ];
+      }
       case 'ref': {
         const binding = b(item.name);
         const type = this.type(item.type);
@@ -357,7 +399,8 @@ class SvelteScript {
         }
         const id = t.cloneNode(item.id, true) as t.LVal;
         if (t.isIdentifier(id)) id.typeAnnotation = null;
-        return [this.decl(id, this.rune('$derived', [this.r(item.init)], t.isIdentifier(item.id) ? this.type(item.type) : null))];
+        const init = this.r(item.init);
+        return [this.decl(id, this.rune('$derived', [this.mayBeText(id) ? t.arrayExpression([t.spreadElement(init)]) : init], t.isIdentifier(item.id) ? this.type(item.type) : null))];
       }
       case 'block': {
         const reactive = b(item.name)?.reactive;
@@ -800,7 +843,8 @@ class SvelteScript {
     if (!item.id) return [t.expressionStatement(call)];
     const names = patternNames(item.id);
     const reactive = names.filter((n) => this.ir.bindings.get(n)?.reactive);
-    if (!reactive.length) return [this.decl(item.id, call)];
+    // a list with a member that changes is an object with a getter for it, which cannot be taken apart as a list
+    if (!reactive.length && !item.liveList) return [this.decl(item.id, call)];
     const holder = this.alloc.alloc(item.hook.replace(/^use/, '').replace(/^./, (c) => c.toLowerCase()) || 'hook');
     const out: t.Statement[] = [this.decl(holder, call)];
     if (t.isIdentifier(item.id)) {
@@ -841,54 +885,11 @@ class SvelteScript {
         const binding = this.ir.bindings.get(name);
         if (binding && (binding.kind === 'prop' || binding.kind === 'state' || binding.kind === 'reducer' || binding.kind === 'propsObject' || (binding.kind === 'derived' && binding.reactive))) return true;
       }
-      return false;
+      return readsLiveMember(e, this.ir);
     };
     if (call.arguments.some((a) => reactiveIn(a))) {
       this.warn('hook-args-once', `${hook}() is called with reactive values; it reads its arguments once at setup, so later prop or state changes do not reach it.`);
     }
-  }
-
-  /**
-   * The layout effect after which the passive effects written before it are registered (see items()), or null when no
-   * useEffect comes before a useLayoutEffect. A custom hook called between them keeps its place, so its own effects
-   * would change order against the moved ones: that shape is said (effect-order), located at the hook's call.
-   */
-  private effectReorder(): { before: ScriptItem; hoisted: ScriptItem[] } | null {
-    const items = this.ir.items;
-    // the first place passive effects may start: a useEffect, or a custom hook (whose effects run where it is called)
-    const first = items.findIndex((i) => (i.kind === 'effect' && i.phase === 'effect') || (i.kind === 'hook' && i.source === 'local'));
-    if (first < 0) return null;
-    const hoisted = items.slice(first + 1).filter((i) => i.kind === 'effect' && i.phase === 'layout');
-    const before = items[first];
-    if (!hoisted.length || !before) return null;
-    if (!EFFECT_ORDER_CHECKED.has(this.ir)) {
-      EFFECT_ORDER_CHECKED.add(this.ir);
-      // a custom hook passed over keeps its own layout effects in place: React runs them in source order among this
-      // component's, which the hoisted ones now precede; said when the hook has one (or cannot be looked into)
-      const last = items.indexOf(hoisted[hoisted.length - 1] as ScriptItem);
-      for (const hook of items.slice(first, last)) {
-        if (hook.kind !== 'hook' || hook.source !== 'local') continue;
-        const ir = this.hookIr(hook.hook);
-        if (ir && !ir.items.some((i) => i.kind === 'effect' && i.phase === 'layout')) continue;
-        this.warn('effect-order', `${hook.hook} is called before a useLayoutEffect of this component and ${ir ? 'has a layout effect of its own' : 'cannot be looked into'}. React runs the layout effects in source order before any useEffect; the Svelte output registers this component's layout effects ahead of its useEffects and custom hooks to match, so a layout effect inside ${hook.hook} now runs after this component's later ones.`, 'warning', hook.call.loc?.start.line);
-      }
-    }
-    return { before, hoisted };
-  }
-
-  /** A custom hook of the conversion by its local name: declared in this file or imported from one of the conversion. */
-  private hookIr(local: string): HookIR | null {
-    const mod = this.ctx.moduleOf?.(this.ctx.sourceFile) ?? null;
-    const own = mod?.hooks.find((h) => h.name === local);
-    if (own) return own;
-    for (const d of mod?.imports ?? []) {
-      const spec = d.specifiers.find((x) => x.local.name === local);
-      if (!spec) continue;
-      const file = resolveLocal(this.ctx.sourceFile, d.source.value, this.ctx.project);
-      const name = t.isImportSpecifier(spec) ? (t.isIdentifier(spec.imported) ? spec.imported.name : spec.imported.value) : null;
-      return file && name ? (this.ctx.moduleOf?.(file)?.hooks.find((h) => h.name === name) ?? null) : null;
-    }
-    return null;
   }
 
   private effect(item: Extract<ScriptItem, { kind: 'effect' }>): t.Statement[] {
@@ -920,9 +921,21 @@ class SvelteScript {
     const sources = reactiveDeps(item.deps, this.ir).map((d) => this.r(d));
     if (!sources.length) return [t.expressionStatement(t.callExpression(t.identifier(this.api('onMount')), [callback()]))];
     // re-run only when the listed dependencies change, as useEffect does: read them, run the body untracked
-    const reads = sources.map((s) => t.expressionStatement(s));
+    // `[user.id]`: `user` says that it is another object, React asks whether the id is another one. A derived value passes
+    // on only what is another one. `[id]` is the same when a parent writes `<Card id={user.id} />`: a prop is what the parent reads
+    const values: t.Statement[] = [];
+    const reads = sources.map((source) => {
+      const prop = t.isIdentifier(source) ? source.name : null;
+      if (prop && this.ir.bindings.get(prop)?.kind !== 'prop') return t.expressionStatement(source);
+      // one for all effects that list the prop. (`$effect.pre` runs where it stands, so it has its own above it)
+      const shared = prop && effectRune === '$effect' ? this.given.get(prop) : undefined;
+      const name = shared ?? this.alloc.alloc(prop ? `${prop}Given` : dependencyName(source));
+      if (!shared) values.push(this.decl(name, this.rune('$derived', [source])));
+      if (prop && effectRune === '$effect') this.given.set(prop, name);
+      return t.expressionStatement(t.identifier(name));
+    });
     const untracked = t.returnStatement(t.callExpression(t.identifier(this.api('untrack')), [callback()]));
-    return [t.expressionStatement(t.callExpression(t.identifier(effectRune), [t.arrowFunctionExpression([], t.blockStatement([...reads, untracked]))]))];
+    return [...values, t.expressionStatement(t.callExpression(t.identifier(effectRune), [t.arrowFunctionExpression([], t.blockStatement([...reads, untracked]))]))];
   }
 
   private boxFor(name: string): t.Expression {
@@ -939,6 +952,9 @@ class SvelteScript {
   }
 
   /** The helpers the script declares, and the imports of those written once per conversion (`outPath`: the file's path). */
+  /** what callback refs on components keep their elements in */
+  readonly refHolders: t.Statement[] = [];
+
   helperStatements(outPath: string): t.Statement[] {
     const out: t.Statement[] = [];
     if (this.helpers.has('toStyleString')) {
@@ -968,6 +984,7 @@ class SvelteScript {
       if (this.helpers.has('motionExit')) this.imports.named(source, MOTION_EXIT);
       useMotionHelper(this.ctx.diagnostics, this.motion);
     }
+    for (const { file, name, local } of this.fieldImports) this.imports.named(importPath(outPath, this.ctx.helperPath?.(file) ?? file), name, local);
     // M2: the layout and drag actions, from the conversion's motion-layout.ts
     const layoutNames = layoutActions(this);
     if (layoutNames.size) {
@@ -1005,6 +1022,8 @@ interface Scope {
   facts?: ReadonlySet<string>;
   /** names the enclosing {#if} branches tested as text (`typeof n === 'number'`, as ir/falsy writes for `{n && …}`) */
   text?: readonly t.Expression[];
+  /** directly between the tags of a component, where a snippet is a prop of that component */
+  inComponent?: boolean;
 }
 
 /**
@@ -1081,7 +1100,7 @@ class SvelteTemplate {
   private inlined(n: ElementNode, comp: ComponentIR, indent: string, scope: Scope): void {
     for (const name of comp.moduleNames) this.inline.used.add(name);
     if (passesMarkup(n) || takesRef(comp)) {
-      this.nodes(expandUse(n, comp, this.comp.refs), indent, scope);
+      this.nodes(expandUse(n, comp, this.comp.refs, (e) => this.script.ctx.oracle?.typeOfExpression(this.script.ctx.sourceFile, e.loc) ?? null), indent, scope);
       return;
     }
     this.inline.snippets.add(comp.name);
@@ -1133,8 +1152,6 @@ class SvelteTemplate {
 
   /** the component's render helpers its markup calls (printed as snippets after it) */
   readonly fragmentsUsed = new Set<string>();
-  /** the bindings rendered as `<svelte:element this={…}>`: tag names, never components (see narrowTagProps) */
-  readonly tagNames = new Set<string>();
   /** row locals whose object of React DOM props domSpreadLocal wrote with the DOM's names (spread as they are) */
   private readonly domLocals = new Set<string>();
   /** the markup holds TypeScript (typed snippet parameters, a cast): the file needs a `lang="ts"` script to parse */
@@ -1278,7 +1295,7 @@ class SvelteTemplate {
         n.typeAnnotation = type ? t.tsTypeAnnotation(type) : null;
         return null;
       }
-      if ((t.isIdentifier(n) || t.isObjectPattern(n) || t.isArrayPattern(n) || t.isAssignmentPattern(n) || t.isRestElement(n)) && n.typeAnnotation && !kept.has(n)) n.typeAnnotation = null;
+      if ((t.isIdentifier(n) || t.isObjectPattern(n) || t.isArrayPattern(n) || t.isAssignmentPattern(n) || t.isRestElement(n)) && n.typeAnnotation && !kept.has(n) && !isAny(n.typeAnnotation)) n.typeAnnotation = null;
       if (t.isArrowFunctionExpression(n) || t.isFunctionExpression(n)) {
         n.returnType = null;
         n.typeParameters = null;
@@ -1319,35 +1336,6 @@ class SvelteTemplate {
     if (testedAsText(e, scope) || this.script.markup?.readsWritten(e)) return false;
     const kind = this.script.ctx.oracle?.elementKind(this.script.ctx.sourceFile, e.loc);
     return !!kind && kind.element && !kind.unknown;
-  }
-
-  /**
-   * A value printed as text whose React type, as the checker prints it, holds a boolean beside text (`flag`, `string |
-   * boolean`) or is a list of text (`string[]`, `(string | number)[]`): read once more in the output, so only a name or
-   * a chain of member reads (reading it again computes nothing). Null: text only, or a type not known that exactly.
-   */
-  private textForm(e: t.Expression): 'boolean' | 'list' | 'maybe-list' | null {
-    let base: t.Expression = e;
-    while (t.isMemberExpression(base) || t.isOptionalMemberExpression(base)) {
-      if (base.computed && !t.isStringLiteral(base.property) && !t.isNumericLiteral(base.property) && !t.isIdentifier(base.property)) return null;
-      base = base.object;
-    }
-    if (!t.isIdentifier(base) || !e.loc) return null;
-    const type = this.script.ctx.oracle?.typeOfExpression(this.script.ctx.sourceFile, e.loc);
-    if (!type) return null;
-    const bare = (x: t.TSType): t.TSType => (t.isTSParenthesizedType(x) ? bare(x.typeAnnotation) : x);
-    const members = (x: t.TSType): t.TSType[] => {
-      const b = bare(x);
-      return t.isTSUnionType(b) ? b.types.flatMap(members) : [b];
-    };
-    const nothing = (m: t.TSType): boolean => t.isTSNullKeyword(m) || t.isTSUndefinedKeyword(m);
-    const text = (m: t.TSType): boolean => t.isTSStringKeyword(m) || t.isTSNumberKeyword(m) || (t.isTSLiteralType(m) && (t.isStringLiteral(m.literal) || t.isNumericLiteral(m.literal) || t.isTemplateLiteral(m.literal)));
-    const bool = (m: t.TSType): boolean => t.isTSBooleanKeyword(m) || (t.isTSLiteralType(m) && t.isBooleanLiteral(m.literal));
-    const list = (m: t.TSType): boolean => t.isTSArrayType(m) && members(m.elementType).every((x) => text(x) || nothing(x));
-    const all = members(type);
-    if (all.some(bool) && all.every((m) => bool(m) || text(m) || nothing(m))) return 'boolean';
-    if (all.some(list) && all.every((m) => list(m) || nothing(m))) return all.some(nothing) ? 'maybe-list' : 'list';
-    return null;
   }
 
   /** A handler may call preventDefault: its code says so, or it is a value whose code is not the component's. */
@@ -1454,9 +1442,10 @@ class SvelteTemplate {
         }
         {
           // React draws no boolean and draws a list's items one after another; Svelte prints `true` and `a,b`
-          const form = testedAsText(n.expr, scope) ? null : this.textForm(n.expr);
+          const form = testedAsText(n.expr, scope) ? null : textForm(n.expr, this.script.ctx);
           const value = this.expr(n.expr);
           if (form === 'boolean') this.m.write(`{#if typeof ${value} !== 'boolean'}{${value}}{/if}`);
+          else if (form === 'mixed-list') this.m.write(`{${this.expr(n.expr, true)}?.filter((x) => typeof x !== 'boolean').join('')}`);
           else if (form === 'list' || form === 'maybe-list') this.m.write(`{${this.expr(n.expr, true)}${form === 'maybe-list' ? '?.' : '.'}join('')}`);
           else this.m.write(`{${value}}`);
         }
@@ -1493,6 +1482,7 @@ class SvelteTemplate {
           children = only.children;
         }
         const item = n.item ? printInline(stripTypes(t.cloneNode(n.item, true))) : '_item';
+
         const loopNames = new Set([...scope.loopNames, ...(n.item ? patternNames(n.item) : []), ...(n.index ? [n.index] : [])]);
         this.m.breakLine(indent);
         // Svelte reads a loop's key before the row's {@const} values exist: a key built from them uses their expressions
@@ -1503,7 +1493,8 @@ class SvelteTemplate {
           keyExpr = renameFree(t.cloneNode(keyExpr, true), locals);
         }
         // a cast the value keeps (`as const`) is parenthesised, so its `as` is not read as the block's own
-        const iterable = this.expr(n.iterable, false, (e) => (t.isTSAsExpression(e) ? t.parenthesizedExpression(e) : e));
+        const rows = this.expr(n.iterable, false, (e) => (t.isTSAsExpression(e) ? t.parenthesizedExpression(e) : e));
+        const iterable = n.item && this.script.mayBeText(n.item) ? `${rows}.map((row) => [...row])` : rows;
         this.m.write(`{#each ${iterable} as ${item}${n.index ? `, ${n.index}` : ''}${keyExpr ? ` (${this.expr(keyExpr)})` : ''}}`);
         for (const local of n.locals) {
           for (const d of local.declarations) {
@@ -1566,38 +1557,6 @@ class SvelteTemplate {
         return;
       }
     }
-  }
-
-  /** Whether a variable used as a tag holds a tag name (`'div'`) rather than a component, from its type or its value. */
-  private holdsTagName(name: string): boolean {
-    const stringish = (type: t.TSType): boolean => {
-      if (t.isTSStringKeyword(type) || (t.isTSLiteralType(type) && t.isStringLiteral(type.literal)) || t.isTSTypeOperator(type)) return true;
-      if (t.isTSUnionType(type)) return type.types.some((x) => !t.isTSUndefinedKeyword(x) && !t.isTSNullKeyword(x) && stringish(x));
-      // React.ElementType / ElementType<P> is usually an `as` prop: a tag name by default
-      if (t.isTSTypeReference(type)) {
-        const id = type.typeName;
-        const last = t.isIdentifier(id) ? id.name : id.right.name;
-        return last === 'ElementType';
-      }
-      return false;
-    };
-    const kind = this.script.ctx.oracle?.tagKind(this.script.ctx.sourceFile, this.comp.name, name) ?? null;
-    if (kind) return kind === 'tag';
-    const type = this.script.ctx.oracle?.typeOf(this.script.ctx.sourceFile, this.comp.name, name) ?? null;
-    if (type) return stringish(type);
-    const prop = this.comp.props.find((p) => p.local === name);
-    if (prop?.type) return stringish(prop.type);
-    if (prop?.defaultValue) return t.isStringLiteral(prop.defaultValue);
-    // a value built from components (`icons[kind]`, `open ? ChevronUp : ChevronDown`) is a component
-    for (const item of this.comp.items) {
-      if (item.kind !== 'derived' || !item.names.includes(name)) continue;
-      let component = false;
-      t.traverseFast(item.init, (x) => {
-        if (t.isIdentifier(x) && /^[A-Z]/.test(x.name)) component = true;
-      });
-      if (component) return false;
-    }
-    return true;
   }
 
   /**
@@ -1694,6 +1653,22 @@ class SvelteTemplate {
       .join(', ');
   }
 
+  /** Elements whose tag may be a component or the name of an element, while one of the two is written. */
+  private readonly drawnAs = new Map<ElementNode, 'tag' | 'component'>();
+
+  /** `<Tag>` where Tag is an ElementType: `<svelte:element>` draws the names, and a component is one by itself. */
+  private eitherWay(n: ElementNode, indent: string, scope: Scope, extra: string[]): void {
+    this.m.breakLine(indent);
+    this.m.write(`{#if typeof ${n.tag} === 'string'}`);
+    this.drawnAs.set(n, 'tag');
+    this.element(n, `${indent}  `, scope, extra);
+    this.m.write('{:else}');
+    this.drawnAs.set(n, 'component');
+    this.element(n, `${indent}  `, scope, extra);
+    this.drawnAs.delete(n);
+    this.m.write('{/if}');
+  }
+
   private element(n: ElementNode, indent: string, scope: Scope, extra: string[] = []): void {
     if (n.portal) {
       this.portal(n, n.portal, indent, scope);
@@ -1714,7 +1689,7 @@ class SvelteTemplate {
     if (component && tag === this.facts.nextImage) {
       tag = 'img';
       component = false;
-      n.attrs = n.attrs.filter((a) => !('name' in a) || !/^(priority|quality|placeholder|blurDataURL|loader|unoptimized|fill|sizes)$/.test(a.name));
+      n.attrs = n.attrs.filter((a) => !('name' in a) || !NEXT_IMAGE_ONLY.test(a.name));
     } else if (component && tag === this.facts.nextLink) {
       tag = 'a';
       component = false;
@@ -1723,14 +1698,18 @@ class SvelteTemplate {
     const attrs: string[] = [];
     // a tag held in a variable: a component there renders as `<Icon />` (Svelte 5 components are values), a tag name
     // (`as = 'div'`) needs <svelte:element>
-    const dynamic = holdsMotionTag(n) || (component && !!this.comp.bindings.get(tag) && this.comp.bindings.get(tag)?.kind !== 'function' && this.holdsTagName(tag));
+    const kind = holdsMotionTag(n) ? 'tag' : component && isValueTag(this.comp, tag) ? (this.drawnAs.get(n) ?? tagKindOf(this.comp, this.script.ctx, tag)) : 'component';
+    if (kind === 'either') {
+      this.eitherWay(n, indent, scope, extra);
+      return;
+    }
+    const dynamic = kind === 'tag';
     if (!component && (tag === 'style' || tag === 'script')) {
       // a <style> in the markup would be parsed as the component's own CSS
       attrs.push(`this="${tag}"`);
       tag = 'svelte:element';
     }
     if (dynamic) {
-      this.tagNames.add(tag);
       attrs.push(`this={${tag}}`);
       tag = 'svelte:element';
       this.script.warn('dynamic-tag', 'A tag held in a variable becomes <svelte:element>, which expects a tag name (a component would need {@const} and <Component>).', 'info');
@@ -1757,7 +1736,12 @@ class SvelteTemplate {
       }
       styleValues = this.motionStyleValues(n);
     }
-    attrs.push(...this.attrs(n.attrs, tag, component || dynamic, scope.facts), ...extra);
+    attrs.push(...this.attrs(n.attrs, tag, component || dynamic, scope.facts, scope.loopNames.size > 0), ...extra);
+    const held = heldOf(n);
+    if (held) {
+      const value = this.expr(held.expr);
+      attrs.push(`{@attach ${this.fieldAttachment(CONTROLLED_FILE, SVELTE_CONTROLLED)}(() => ({ ${value === held.name ? value : `${held.name}: ${value}`} }))}`);
+    }
     if (n.motion) {
       // the exit is played by the action (motion's own animation, as React plays it) and kept in the page by `out:`
       const exit: ExitPlacement | null = n.motion.exit ? (this.inline.exits?.get(n) ?? { kind: 'differs', why: 'it is markup held in data, rendered wherever that is read' }) : null;
@@ -1801,10 +1785,22 @@ class SvelteTemplate {
       if (exit?.kind === 'never' && exit.why) this.script.warn('motion-exit', `The exit of <motion.${n.tag}> is not played: ${exit.why}.`);
     }
     // markup passed only while a test holds: a snippet of the file passed under that test (`art={ink ? art : undefined}`)
-    const conditional = component ? n.attrs.filter((a): a is Extract<AttrNode, { kind: 'slotProp' }> => a.kind === 'slotProp' && !!a.when && this.hoistable(a, scope)) : [];
+    // (one that reads names of a loop row stands in the row, right before the component)
+    // the children a use gives only while a test holds, to a component that asks whether it was given some
+    const given = component ? childrenWhile(n, this.comp, this.script.childOf(n.tag), this.script.childOfAny) : null;
+    const bothWays = component && !given ? givenBothWays(n, this.comp, this.script.childOf(n.tag), this.script.childOfAny) : null;
+    if (bothWays) this.script.warn('children-both-ways', bothWays, 'warning', n.children.flatMap((c) => (c.type === 'if' ? [c.branches[0]?.test?.loc?.start.line] : []))[0]);
+    const attrNodes = given && !this.forwarded.has(n) ? [...n.attrs, given] : n.attrs;
+    const conditional = component ? attrNodes.filter((a): a is Extract<AttrNode, { kind: 'slotProp' }> => a.kind === 'slotProp' && !!a.when && (this.hoistable(a, scope) || (!scope.inComponent && !a.render))) : [];
     for (const s of conditional) {
       const name = this.script.alloc.alloc(`${s.name}Snippet`);
-      this.hoisted.push(this.snippetText(name, '', s.children, scope));
+      if (this.hoistable(s, scope)) this.hoisted.push(this.snippetText(name, '', s.children, scope));
+      else {
+        this.m.breakLine(indent);
+        this.m.write(`{#snippet ${name}()}`);
+        this.nodes(s.children, indent, { ...scope, inComponent: false });
+        this.m.write('{/snippet}');
+      }
       attrs.push(`${s.name}={${this.expr(t.conditionalExpression(s.when ?? t.booleanLiteral(true), t.identifier(name), t.identifier('undefined')), true)}}`);
     }
     // markup for a prop the receiving component never renders as markup would be lost
@@ -1815,7 +1811,7 @@ class SvelteTemplate {
       if (s.when) this.script.warn('slot-presence', `"${s.name}" on <${n.tag}> is markup React passes only while a test holds; it reads names of a loop or a snippet, so Svelte passes the snippet always and <${n.tag}> sees it as there.`);
     }
     const html = n.attrs.find((a): a is Extract<AttrNode, { kind: 'html' }> => a.kind === 'html');
-    let children = this.forwarded.has(n) ? [] : n.children;
+    let children = this.forwarded.has(n) || (given && conditional.includes(given)) ? [] : n.children;
     // a component whose children React types as text takes them as its `children` prop
     if (receiver && textChildren(receiver) && children.length) {
       const passed = this.textChildrenAttr(n.tag, children);
@@ -1846,10 +1842,10 @@ class SvelteTemplate {
           this.script.typeImports.push({ source: 'svelte', name: 'Snippet' });
           this.typedMarkup = true;
           this.m.write(`{#if typeof ${value} === 'function'}{@render (${value} as Snippet<[Record<string, any>]>)(${s.uiSdkScope})}{/if}`);
-        } else this.nodes(s.children, inner, { ...scope, loopNames });
+        } else this.nodes(s.children, inner, { ...scope, loopNames, inComponent: false });
       } else {
         this.m.write(`{#snippet ${s.name}()}`);
-        this.nodes(s.children, inner, scope);
+        this.nodes(s.children, inner, { ...scope, inComponent: false });
       }
       this.m.write('{/snippet}');
     }
@@ -1857,7 +1853,7 @@ class SvelteTemplate {
       this.script.warn('inner-html', innerHtmlWarning(tag, html.expr, '{@html}'), 'warning', html.expr.loc?.start.line);
       this.m.write(`{@html ${this.expr(html.expr)}}`);
     }
-    else this.nodes(children, inner, scope);
+    else this.nodes(children, inner, { ...scope, inComponent: component });
     this.m.breakLine(indent);
     this.m.write(`</${tag}`);
     this.m.bracket('>', '>');
@@ -1872,7 +1868,7 @@ class SvelteTemplate {
    */
   private asChildElement(n: ElementNode, test: t.Expression, indent: string, scope: Scope, extra: string[]): void {
     this.slotted.add(n);
-    const props = extra.length ? null : attrsObject(n.attrs);
+    const props = extra.length ? null : attrsObject(n.attrs.flatMap((a) => (a.kind === 'ref' ? (this.slotRef(a.expr) ?? a) : a)));
     const child = !slotChildProp(this.comp) ? null : this.comp.propsStyle === 'object' && this.comp.propsObject ? `${this.comp.propsObject}.${SLOT_CHILD}` : SLOT_CHILD;
     if (!props || !child) {
       this.script.warn('as-child', `<${n.tag}> becomes a Radix Slot when ${printInline(test)} holds; its attributes ${props ? 'have no `child` snippet prop to go to (the component takes a prop of that name, or no props object)' : 'include a style, a ref or markup, which the `child` snippet is not given'}: not converted, the component renders its own <${n.tag}> either way.`, 'error');
@@ -1891,6 +1887,18 @@ class SvelteTemplate {
     this.m.write('{/if}');
   }
 
+  /** The ref a caller gives the component, as a prop of the element its `child` snippet draws: an attachment that fills it. */
+  private slotRef(ref: t.Expression): AttrNode | null {
+    const forward = this.script.forward;
+    if (!forward || !t.isIdentifier(unwrap(ref), { name: forward.local })) return null;
+    const holder = this.script.alloc.alloc('slotRef');
+    const key = this.script.alloc.alloc('createAttachmentKey');
+    this.script.imports.named('svelte/attachments', 'createAttachmentKey', key);
+    const type = printExpr(this.script.type(forward.type) ?? forward.type);
+    this.script.refHolders.push(...parseStatements(`const ${holder} = { [${key}()]: (node: Element) => { ${forward.local} = node as ${type}; return () => { ${forward.local} = null; }; } };`));
+    return { kind: 'spread', expr: t.identifier(holder) };
+  }
+
   /**
    * `<Button asChild><a href="/docs" className="link">Docs</a></Button>` where Button renders a Radix Slot: the element
    * becomes Button's `child` snippet, spreading the attributes it is given first so its own win, its class joined after
@@ -1904,7 +1912,7 @@ class SvelteTemplate {
     const flag = n.attrs.find((a) => (a.kind === 'bool' || a.kind === 'expr') && a.name === key);
     const always = flag?.kind === 'bool' || (flag?.kind === 'expr' && t.isBooleanLiteral(unwrap(flag.expr), { value: true }));
     if (!flag || (flag.kind === 'expr' && t.isBooleanLiteral(unwrap(flag.expr), { value: false }))) return;
-    const content = n.children.filter((c) => !(c.type === 'text' && !c.value.trim()));
+    const content = n.children.filter((c) => !(c.type === 'text' && isBlankText(c.value)));
     const only = content[0];
     // M3: a component as the one child: no `child` snippet is written for it, so the Slot (while asChild holds) would
     // render nothing; refused, located, where its props cannot be merged onto the component's element
@@ -2030,7 +2038,7 @@ class SvelteTemplate {
     return null;
   }
 
-  private attrs(attrs: AttrNode[], tag: string, component: boolean, facts?: ReadonlySet<string>): string[] {
+  private attrs(attrs: AttrNode[], tag: string, component: boolean, facts?: ReadonlySet<string>, isListed = false): string[] {
     const out: string[] = [];
     // an attribute passed to a component whose props are an element's attributes takes the attribute's name (dom-spread)
     const receiver = component ? this.script.childOf(tag) : null;
@@ -2043,8 +2051,20 @@ class SvelteTemplate {
       return name === a.name ? a : { ...a, name };
     };
     for (const a of attrs.map(named)) {
+      if (isGiven(a) && startsOn(a, attrs)) {
+        const e = this.expr(givenValue(a));
+        const name = a.name === 'checked' ? 'defaultChecked' : 'defaultValue';
+        out.push(e === name ? `{${e}}` : `${name}={${e}}`);
+        // the server writes a textarea's text from `value` only; read once, it is no more than the start
+        if (tag === 'textarea' && !attrs.some((x) => x !== a && 'name' in x && x.name === 'value')) out.push(`value={${this.script.api('untrack')}(() => ${e})}`);
+        // (a select keeps what was chosen when its default changes, in Svelte as in React)
+        if (tag !== 'select') out.push(`{@attach ${this.fieldAttachment(DEFAULT_VALUE_FILE, SVELTE_TOUCHED)}}`);
+        continue;
+      }
       switch (a.kind) {
         case 'static':
+          // (a form that is reset goes back to a textarea's own text, which `value` does not write)
+          if (tag === 'textarea' && a.starts) out.push(`defaultValue="${this.quote(a.value)}"`);
           out.push(`${a.name}="${this.quote(a.value)}"`);
           break;
         case 'bool':
@@ -2069,13 +2089,18 @@ class SvelteTemplate {
           // React's onFocus and onBlur bubble (React listens to focusin and focusout); the DOM's focus and blur do not
           const bubbling = !component && (a.react === 'onFocus' || a.react === 'onBlur');
           const dom = bubbling ? (a.name === 'focus' ? 'focusin' : 'focusout') : a.name;
-          const name = component ? (isDomEventProp(a.name) ? a.name.toLowerCase() : a.name) : `on${dom}${a.capture ? 'capture' : ''}`;
+          // (an onChange that reaches a text field with the rest of a component's props is told of each letter)
+          const passed = component && a.react === 'onChange' ? passedChange(receiver, attrs, this.script.childOfAny) : null;
+          const name = passed ? `on${passed}${a.capture ? 'capture' : ''}` : component ? (isDomEventProp(a.name) ? a.name.toLowerCase() : a.name) : `on${dom}${a.capture ? 'capture' : ''}`;
+          if (passed === 'input' && attrs.some((x) => x.kind === 'event' && x.react === 'onInput')) {
+            this.script.warn('field-change', `<${tag}> is given onChange and onInput, which on its text field are the same event in Svelte. Call both from one handler.`, 'error', a.handler.loc?.start.line);
+          }
           // React's wheel listener is passive (preventDefault there does nothing and the page scrolls); Svelte's
           // onwheel is not (touchstart and touchmove are passive in both): the same only for a handler that never stops it
           if (!component && a.name === 'wheel' && this.mayPreventDefault(a.handler)) {
             this.script.warn('wheel-passive', `<${tag}> onWheel: React listens to wheel passively, so its preventDefault() does nothing and the page still scrolls; Svelte's onwheel is not passive, so here preventDefault() stops the scroll.`);
           }
-          const typed = component ? undefined : a.react === 'onChange' && FIELD_TAGS.has(tag) ? changeTargetIsField : UNTYPED_ELEMENT_EVENTS.has(a.name) && tag !== 'svelte:element' ? currentTargetIs(tag) : undefined;
+          const typed = passed ? changeTargetIsField : component ? undefined : a.react === 'onChange' && FIELD_TAGS.has(tag) ? changeTargetIsField : UNTYPED_ELEMENT_EVENTS.has(a.name) && tag !== 'svelte:element' ? currentTargetIs(tag, this.comp) : undefined;
           // React's `e.nativeEvent` is the DOM event itself, which a Svelte element handler is given
           // React's onChange listens to other DOM events (click on a checkbox, input on a text field): its nativeEvent is
           // that event (a click's shiftKey), where Svelte's onchange is given the change event
@@ -2091,12 +2116,13 @@ class SvelteTemplate {
             assertPaths(copy.body, facts);
             handler = copy;
           }
+          if (component) handler = this.settingOnly(handler, this.script.childOf(tag), a.react);
           const h = this.expr(handler, false, post);
           out.push(h === name ? `{${h}}` : `${name}={${h}}`);
           break;
         }
         case 'ref':
-          out.push(this.ref(a.expr, tag, component));
+          out.push(this.ref(a.expr, tag, component, isListed));
           break;
         case 'style':
           // style: directives are for elements; a component receives its style as a string prop
@@ -2113,7 +2139,39 @@ class SvelteTemplate {
     return out.filter(Boolean);
   }
 
-  private ref(e: t.Expression, tag: string, component = false): string {
+  /**
+   * `onSend={() => setNote('sent')}` gives its component nothing; as an assignment it would give the text. Where the
+   * component's type says it uses a result (or does not show), the assignment is a statement: `() => { note = 'sent'; }`.
+   */
+  private settingOnly(handler: t.Expression, child: ComponentIR | null, key: string): t.Expression {
+    const fn = unwrap(handler);
+    if (!t.isArrowFunctionExpression(fn) || !t.isExpression(fn.body) || !givesNothing(fn.body, this.comp)) return handler;
+    const type = child ? (child.declared.get(key)?.type ?? child.props.find((p) => p.key === key)?.type ?? null) : null;
+    const shown = t.isTSUnionType(type) ? type.types.map((x) => (t.isTSParenthesizedType(x) ? x.typeAnnotation : x)) : [type];
+    const result = shown.find((x) => t.isTSFunctionType(x))?.typeAnnotation;
+    if (!type || (t.isTSTypeAnnotation(result) && (t.isTSVoidKeyword(result.typeAnnotation) || t.isTSUndefinedKeyword(result.typeAnnotation)))) return handler;
+    const copy = cloneWithRefs(fn, this.comp);
+    if (!t.isArrowFunctionExpression(copy) || !t.isExpression(copy.body)) return handler;
+    copy.body = t.blockStatement([t.expressionStatement(copy.body)]);
+    copy.expression = false;
+    return copy;
+  }
+
+  /** The local name of an attachment of a field, from the conversion's file of its own (targets/svelte/fields). */
+  private fieldAttachment(file: FieldFile, name: string): string {
+    const { ctx, alloc, fieldImports } = this.script;
+    const known = fieldImports.find((x) => x.name === name);
+    if (known) return known.local;
+    // one name for the whole file, so none of the components written in it may call something else by it
+    for (const comp of this.inline.comps.values()) for (const own of comp.bindings.keys()) if (own.startsWith(name)) alloc.reserve(own);
+    const local = alloc.has(name) ? alloc.alloc(`${name}Field`) : name;
+    alloc.reserve(local);
+    fieldImports.push({ file, name, local });
+    useFieldFile(ctx.diagnostics, file);
+    return local;
+  }
+
+  private ref(e: t.Expression, tag: string, component = false, isListed = false): string {
     const inner = unwrap(e);
     // `ref={undefined}` (a component written in place whose caller passes no ref prop): React attaches no ref, and
     // neither does Svelte without one
@@ -2121,8 +2179,8 @@ class SvelteTemplate {
     if (t.isIdentifier(inner)) {
       const b = this.comp.bindings.get(inner.name);
       // a ref on a component that hands it one of its elements: the child's `ref` prop (see forwardOf)
-      const child = component && b?.kind === 'ref' ? this.script.childOf(tag) : null;
-      if (child && forwardsElement(child) && !b?.escapes) return `bind:ref={${inner.name}}`;
+      const child = component && (b?.kind === 'ref' || (b?.kind === 'hook' && !b.hookFunction)) ? this.script.childOf(tag) : null;
+      if (child && forwardsElement(child)) return b?.kind === 'ref' && !b.escapes ? `bind:ref={${inner.name}}` : `bind:ref={() => ${inner.name}.current, (el) => (${inner.name}.current = el ?? null)}`;
       if (this.comp.forwardRef === inner.name) {
         if (this.script.forward?.local === inner.name) return `bind:this={${inner.name}}`;
         const passed = component ? this.script.passedHandle(this.comp, tag) : null;
@@ -2148,12 +2206,19 @@ class SvelteTemplate {
         this.script.warn('component-callback-ref', `The callback ref on <${tag}> receives its imperative handle in React, called again with null and the handle after every render when the function is written inline; a Svelte component has no per-render call and its attachments reach elements only, so the callback is not converted.`);
         return '';
       }
+      if (handleChild && forwardsElement(handleChild)) return this.elementCallback(e, tag, handleChild, isListed);
       // written inline, React calls it again (null, then the element) after every render; the attachment re-runs only
       // when a value the call read changes (see ref-callback.ts)
       if (!t.isIdentifier(inner) && !hookMember && !settlesLikeReact(inner as t.ArrowFunctionExpression | t.FunctionExpression)) {
         this.script.warn('ref-callback', `The callback ref on <${tag}> is written inline, so React calls it again after every render of this component (with null, then the element); the Svelte attachment runs it when the element mounts, again only when a reactive value it read changes, and with null when the element goes. Its body does more than store the element, so those extra calls change what it does: keep the callback to storing the element (\`x = el\`, \`map.set(key, el)\` / \`map.delete(key)\`).`);
       }
       const fn = this.expr(e);
+      // `useCallback(take, [loading])`: React calls it again for what it lists, and for nothing else that it reads
+      const deps = callbackRefDeps(inner, this.comp);
+      if (deps) {
+        const untrack = this.script.api('untrack');
+        return `{@attach (${attachParam(tag)}) => { const set: (el: ${printInline(domElementType(tag))} | null) => void = ${fn}; ${deps.map((dep) => `void ${this.expr(dep)}; `).join('')}${untrack}(() => set(node)); return () => set(null); }}`;
+      }
       // typed as React types a callback ref: the element, or null when it goes
       return `{@attach (${attachParam(tag)}) => { const set: (el: ${printInline(domElementType(tag))} | null) => void = ${fn}; set(node); return () => set(null); }}`;
     }
@@ -2177,6 +2242,20 @@ class SvelteTemplate {
     }
     this.script.warn('ref-expression', `An unusual ref on <${tag}> is not converted.`, 'error');
     return '';
+  }
+
+  /** `<Field ref={take} />` on a component that hands its ref an element: that arrives through its bindable `ref`, and goes on to the callback. */
+  private elementCallback(callback: t.Expression, tag: string, child: ComponentIR, isListed: boolean): string {
+    if (isListed || this.asSnippet) {
+      this.script.warn('component-callback-ref', `The callback ref on <${tag}>, which a list draws, is not converted: put <${tag}> and its ref in a component of their own.`, 'error');
+      return '';
+    }
+    const element = forwardedElement(child)?.node.tag;
+    const holder = this.script.alloc.alloc(`${tag.charAt(0).toLowerCase()}${tag.slice(1).replace(/\W/g, '')}Element`);
+    const type = printInline(element ? domElementType(element) : t.tsTypeReference(t.identifier('HTMLElement')));
+    this.script.refHolders.push(...parseStatements(`let ${holder} = $state.raw<${type} | null>(null);`));
+    this.script.warn('svelte-version', `The callback ref on <${tag}> is a function binding, which needs Svelte 5.9.0 or later.`, 'info');
+    return `bind:ref={() => ${holder}, (element) => { ${holder} = element ?? null; (${this.expr(callback)})(${holder}); }}`;
   }
 
   /** React adds px to numeric style values; Svelte style directives do not. */
@@ -2236,18 +2315,20 @@ class SvelteTemplate {
  * the slots are dropped (the child then gets exactly what React's rest gave it, typed by its own props). Returns those
  * component elements, or null.
  */
-function restForwardedChildren(comp: ComponentIR): Set<ElementNode> | null {
+function restForwardedChildren(comp: ComponentIR, ctx: WebContext): Set<ElementNode> | null {
   const prop = comp.props.find((p) => p.key === 'children' && p.kind === 'children' && p.inherited);
   if (!prop || !comp.rest || comp.propsStyle !== 'destructured') return null;
   const rest = comp.rest;
   const forwarded = new Set<ElementNode>();
   let other = false;
+  // (an element whose tag is a value draws its children itself)
+  const isComponent = (n: ElementNode): boolean => n.component && !(isValueTag(comp, n.tag) && tagKindOf(comp, ctx, n.tag) !== 'component');
   const spreadsRest = (n: ElementNode): boolean => n.attrs.some((a) => a.kind === 'spread' && t.isIdentifier(unwrap(a.expr), { name: rest }));
   const visit = (n: TNode, parent: ElementNode | null, siblings: number): void => {
     switch (n.type) {
       case 'slot':
         if (n.prop === prop.local) {
-          if (parent?.component && siblings === 1 && spreadsRest(parent)) forwarded.add(parent);
+          if (parent && isComponent(parent) && siblings === 1 && spreadsRest(parent)) forwarded.add(parent);
           else other = true;
         }
         n.fallback.forEach((c) => visit(c, null, 0));
@@ -2500,8 +2581,10 @@ function propsDeclaration(comp: ComponentIR, script: SvelteScript, restChildren 
   }
   const forward = script.forward;
   if (forward) add('ref', orNull(forward.type), true);
+  // (`ComponentProps<T>`: whatever the tag that is given takes)
+  const ofAnyTag = comp.extendsHtml?.anyTag ? [t.tsTypeReference(t.identifier('Record'), t.tsTypeParameterInstantiation([t.tsStringKeyword(), t.tsAnyKeyword()]))] : [];
   const heritage = comp.propsHeritage.map((h) => script.type(h) ?? t.tsUnknownKeyword());
-  const parts = [...(htmlType ? [htmlType] : []), ...heritage, t.tsTypeLiteral(members)];
+  const parts = [...(htmlType ? [htmlType] : []), ...ofAnyTag, ...heritage, t.tsTypeLiteral(members)];
   const statements: t.Statement[] = [t.tsTypeAliasDeclaration(t.identifier('Props'), null, parts.length > 1 ? t.tsIntersectionType(parts) : (parts[0] ?? t.tsTypeLiteral([])))];
   const propsCall = t.callExpression(t.identifier('$props'), []);
   if (comp.propsStyle === 'object' && comp.propsObject) {
@@ -2542,44 +2625,6 @@ function propsDeclaration(comp: ComponentIR, script: SvelteScript, restChildren 
   pattern.typeAnnotation = t.tsTypeAnnotation(t.tsTypeReference(t.identifier('Props')));
   statements.push(t.variableDeclaration('let', [t.variableDeclarator(pattern, propsCall)]));
   return statements;
-}
-
-/**
- * A prop typed `ElementType` (mapped to `Component`) that the markup renders as `<svelte:element this={…}>`, directly
- * or through a value built from it (`const Tag = as || 'div'`), takes a tag name: `<svelte:element>` renders no
- * component. Its type says so (`keyof SvelteHTMLElements`), as the `dynamic-tag` note does.
- */
-function narrowTagProps(statements: t.Statement[], comp: ComponentIR, tagNames: ReadonlySet<string>, script: SvelteScript): void {
-  if (!tagNames.size) return;
-  const locals = new Set<string>();
-  for (const name of tagNames) {
-    if (comp.props.some((p) => p.local === name)) locals.add(name);
-    for (const item of comp.items) {
-      if (item.kind !== 'derived' || !item.names.includes(name)) continue;
-      t.traverseFast(item.init, (n) => {
-        if (t.isIdentifier(n) && comp.props.some((p) => p.local === n.name)) locals.add(n.name);
-      });
-    }
-  }
-  const keys = new Set(comp.props.filter((p) => locals.has(p.local)).map((p) => p.key));
-  const alias = statements.find((s): s is t.TSTypeAliasDeclaration => t.isTSTypeAliasDeclaration(s) && s.id.name === 'Props');
-  const literals = !alias ? [] : t.isTSIntersectionType(alias.typeAnnotation) ? alias.typeAnnotation.types : [alias.typeAnnotation];
-  const tagType = (): t.TSType => {
-    script.typeImports.push({ source: 'svelte/elements', name: 'SvelteHTMLElements' });
-    const op = t.tsTypeOperator(t.tsTypeReference(t.identifier('SvelteHTMLElements')));
-    op.operator = 'keyof';
-    return op;
-  };
-  const isComponent = (type: t.TSType): boolean => t.isTSTypeReference(type) && t.isIdentifier(type.typeName, { name: 'Component' });
-  for (const lit of literals) {
-    if (!t.isTSTypeLiteral(lit)) continue;
-    for (const m of lit.members) {
-      if (!t.isTSPropertySignature(m) || !t.isIdentifier(m.key) || !keys.has(m.key.name) || !m.typeAnnotation) continue;
-      const type = m.typeAnnotation.typeAnnotation;
-      if (isComponent(type)) m.typeAnnotation.typeAnnotation = tagType();
-      else if (t.isTSUnionType(type) && type.types.some(isComponent)) type.types = type.types.map((x) => (isComponent(x) ? tagType() : x));
-    }
-  }
 }
 
 /**
@@ -2635,11 +2680,17 @@ const UNTYPED_ELEMENT_EVENTS = new Set(['load', 'error']);
 /**
  * React types an `onLoad` / `onError` handler's `currentTarget` as its element (`ReactEventHandler<HTMLImageElement>`);
  * svelte/elements says only `Element`. An inline handler's `e.currentTarget` is cast to the element it is on: a narrow
- * cast that states what React's types knew.
+ * cast that states what React's types knew. A handler under a name is given the event so.
  */
-function currentTargetIs(tag: string): (handler: t.Expression) => t.Expression {
+function currentTargetIs(tag: string, comp: ComponentIR): (handler: t.Expression) => t.Expression {
   return (handler) => {
     const fn = unwrap(handler);
+    if (t.isIdentifier(fn)) {
+      const made = comp.items.find((item) => item.kind === 'function' && item.name === fn.name);
+      if (made?.kind === 'function' && !made.node.params.length) return handler;
+      const event = t.tsAsExpression(t.identifier('event'), t.tsIntersectionType([t.tsTypeReference(t.identifier('Event')), t.tsTypeLiteral([t.tsPropertySignature(t.identifier('currentTarget'), t.tsTypeAnnotation(domElementType(tag)))])]));
+      return t.arrowFunctionExpression([t.identifier('event')], made ? t.callExpression(fn, [event]) : t.optionalCallExpression(fn, [event], true));
+    }
     if (!(t.isArrowFunctionExpression(fn) || t.isFunctionExpression(fn)) || !t.isIdentifier(fn.params[0])) return handler;
     const name = fn.params[0].name;
     return transform(t.cloneNode(fn, true), (n, parent) => {
@@ -2666,7 +2717,7 @@ function emitHook(hook: HookIR, script: SvelteScript): t.Statement {
   if (hook.returns) body.push(t.returnStatement(runeReturn(hook, script, hook.returns)));
   if (cutLeftoverJsx(body) + cut) script.warn('jsx-in-script', `${hook.name} returns or builds elements, which have no form outside a template.`, 'error');
   const fn = t.functionDeclaration(t.identifier(hook.name), params, t.blockStatement(body));
-  if (hook.typeParams) fn.typeParameters = t.cloneNode(hook.typeParams, true);
+  if (hook.typeParams) fn.typeParameters = mapReactTypes(t.cloneNode(hook.typeParams, true), 'svelte', script.facts.reactNames, script.typeImports);
   return hook.exported ? t.exportNamedDeclaration(fn) : fn;
 }
 
@@ -2714,7 +2765,7 @@ function runeReturn(hook: HookIR, script: SvelteScript, ret: t.Expression): t.Ex
     return r;
   }
   if (t.isArrayExpression(r)) {
-    if (!members.some((m) => m.reactive)) return script.r(r);
+    if (!members.some((m) => m.reactive)) return asTuple(script.r(r));
     // an array cannot carry getters: return an indexed object, read as result[0], result[1]
     return t.objectExpression(r.elements.map((el, i) => (el && t.isExpression(el) ? (members[i]?.reactive ? getter(i, script.r(el)) : t.objectProperty(t.numericLiteral(i), script.r(el))) : t.objectProperty(t.numericLiteral(i), t.identifier('undefined')))));
   }
@@ -2739,8 +2790,6 @@ function runeReturn(hook: HookIR, script: SvelteScript, ret: t.Expression): t.Ex
 
 const NL = String.fromCharCode(10);
 
-/** Components and hooks whose effect order was checked (SvelteScript.effectReorder warns once per function). */
-const EFFECT_ORDER_CHECKED = new WeakSet<object>();
 
 /**
  * Emits one lowered module as Svelte files. A file with components becomes one main component holding the file's own
@@ -2797,6 +2846,7 @@ export function emitSvelte(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext)
     const decl = t.isExportNamedDeclaration(s) ? s.declaration : s;
     return t.isTSInterfaceDeclaration(decl) || t.isTSTypeAliasDeclaration(decl) || t.isTSEnumDeclaration(decl) ? [decl.id.name] : Object.keys(t.getOuterBindingIdentifiers(s));
   }));
+  const importedLocals = mod.imports.flatMap((d) => d.specifiers.map((s) => s.local.name));
   const mutableModuleNames = moduleLets(mod.moduleBody);
   // interfaces and type aliases of the file: imported with `import type`
   const moduleTypes = new Set<string>();
@@ -2830,7 +2880,7 @@ export function emitSvelte(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext)
     const idCounter = moduleLocal.has('nextId') ? 'morphNextId' : 'nextId';
     let countsIds = false;
     for (const hook of mod.hooks) {
-      const alloc = new NameAllocator([...hook.bindings.keys(), ...moduleLocal, ...mod.hooks.map((h) => h.name)]);
+      const alloc = new NameAllocator([...hook.bindings.keys(), ...moduleLocal, ...importedLocals, ...mod.hooks.map((h) => h.name)]);
       const script = new SvelteScript(hook, alloc, ctx, facts);
       const stmt = rewriteImportTypes(emitHook(hook, script), ctx);
       if (script.idCounter) {
@@ -2879,11 +2929,17 @@ export function emitSvelte(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext)
   /** names the other component files read from the main file, which it therefore exports */
   const fromMain = new Set<string>(layout.defaultValue ? [layout.defaultValue] : []);
 
+  /** the components whose own markup has their tag in it: Svelte knows a file's component by an import alone */
+  const drawsItself = new Set<string>();
+  for (const comp of mod.components) forEachElement(comp, (el) => void (el.tag === comp.name && drawsItself.add(comp.name)));
   const importsFor = (outPath: string, used: Set<string>, self: string, isMain: boolean): ImportSet => {
     const set = new ImportSet();
     for (const decl of mod.imports) addOriginalImport(decl, set, outPath, ctx);
-    for (const [name, file] of layout.components) if (name !== self && used.has(name)) set.defaultImport(importPath(outPath, file), name);
-    if (isMain) return set;
+    for (const [name, file] of layout.components) if (used.has(name) && (name !== self || drawsItself.has(name))) set.defaultImport(importPath(outPath, file), name);
+    if (isMain) {
+      if (used.has(self) && !layout.components.has(self)) set.defaultImport(importPath(outPath, outPath), self);
+      return set;
+    }
     const main = importPath(outPath, layout.modulePath);
     for (const name of moduleLocal) {
       if (!used.has(name)) continue;
@@ -2938,7 +2994,7 @@ export function emitSvelte(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext)
    */
   const markupValuesFile = (comp: ComponentIR): EmittedFile | null => {
     const path = layout.modulePath.replace(/\.svelte$/, 'Markup.svelte');
-    const alloc = new NameAllocator([...moduleLocal, ...mod.components.map((c) => c.name)]);
+    const alloc = new NameAllocator([...moduleLocal, ...importedLocals, ...mod.components.map((c) => c.name)]);
     const script = new SvelteScript(comp, alloc, ctx, facts);
     const template = new SvelteTemplate(comp, script, facts, null, { comps: new Map(), snippets: new Set(), used: new Set() });
     const values = mod.markupValues ?? [];
@@ -2963,9 +3019,9 @@ export function emitSvelte(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext)
 
   const emitComponent = (source: ComponentIR, outPath: string, isMain: boolean): EmittedFile => {
     const comp = waitsWhileRendering(source) ? asyncShell(source) : source;
-    const alloc =new NameAllocator([...comp.bindings.keys(), ...moduleLocal, ...mod.components.map((c) => c.name), ...mod.hooks.map((h) => h.name), 'motionAction', 'motionEnter', 'motionExit', 'toPx', 'toStyleString', 'toStyleObject', 'UNITLESS']);
+    const alloc = new NameAllocator([...comp.bindings.keys(), ...moduleLocal, ...importedLocals, ...mod.components.map((c) => c.name), ...mod.hooks.map((h) => h.name), 'motionAction', 'motionEnter', 'motionExit', 'toPx', 'toStyleString', 'toStyleObject', 'UNITLESS']);
     const script = new SvelteScript(comp, alloc, ctx, facts);
-    const forwarded = restForwardedChildren(comp);
+    const forwarded = restForwardedChildren(comp, ctx);
     const styleProp = styleObjectProp(comp);
     const styleAttr = styleProp ? alloc.alloc('styleAttribute') : null;
     script.forward = forwardOf(comp, script);
@@ -3006,7 +3062,6 @@ export function emitSvelte(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext)
       template.fragment(def);
       markup += `${NL}${NL}${template.m.done()}`;
     }
-    narrowTagProps(props, comp, template.tagNames, script);
     for (const text of template.hoisted) markup += `${NL}${NL}${text}`;
     // markup a prop's data holds (ComponentIR.markupValues): snippets of the markup, values in the component's scope
     for (const v of comp.markupValues ?? []) markup += `${NL}${NL}${template.markupValue(v.name, v.template)}`;
@@ -3017,6 +3072,8 @@ export function emitSvelte(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext)
       const holder: ComponentIR = { ...comp, bindings: new Map(), refs: new WeakMap(), items: [], props: [], propsObject: null, fragments: [], markupValues: [] };
       const helperScript = new SvelteScript(holder, alloc, ctx, facts);
       helperScript.portalName = script.portalName;
+      helperScript.fieldImports = script.fieldImports;
+      helperScript.svelte = script.svelte;
       const helperTemplate = new SvelteTemplate(holder, helperScript, facts, null, inline);
       for (const def of helperDefs) {
         helperTemplate.fragment(def);
@@ -3034,8 +3091,10 @@ export function emitSvelte(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext)
       const snippetComp = inlineComps.get(name);
       if (!snippetComp) continue;
       const snippetScript = new SvelteScript(snippetComp, alloc, ctx, facts);
-      // one portal attachment per file, whichever markup asks for it first
+      // one portal attachment per file, whichever markup asks for it first; so for a field's attachments and Svelte's names
       snippetScript.portalName = script.portalName;
+      snippetScript.fieldImports = script.fieldImports;
+      snippetScript.svelte = script.svelte;
       const snippetTemplate = new SvelteTemplate(snippetComp, snippetScript, facts, moduleWrites, inline);
       snippetTemplate.snippet(snippetComp);
       script.portalName = snippetScript.portalName;
@@ -3057,7 +3116,7 @@ export function emitSvelte(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext)
     }
     const helpers = script.helperStatements(outPath);
     // types the checker wrote inline (`import('@/x/types').Point`) point at the output files
-    let body =[...props, ...helpers, ...script.passStatements(), ...items, ...script.provides(comp)].map((st) => rewriteImportTypes(st, ctx));
+    let body =[...props, ...helpers, ...script.passStatements(), ...items, ...script.provides(comp), ...script.refHolders].map((st) => rewriteImportTypes(st, ctx));
     if (!isMain) for (const name of routeModuleWrites(body, mutableModuleNames, new Set(comp.bindings.keys()))) writtenModuleNames.add(name);
     const moduleScript: t.Statement[] = [];
     const moduleTypes: TypeImport[] = [];
@@ -3091,7 +3150,7 @@ export function emitSvelte(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext)
     }
     // canvas and animation loops, framework-free, at the top of the file that runs them
     for (const core of script.cores) moduleScript.push(...core.module.statements.map((st) => rewriteImportTypes(mapReactTypes(st, 'svelte', facts.reactNames, moduleTypes), ctx)));
-    const generics = comp.typeParams ? ` generics="${genericsAttr(comp.typeParams)}"` : '';
+    const generics = comp.typeParams ? ` generics="${genericsAttr(comp.typeParams, (type) => mapReactTypes(type, 'svelte', facts.reactNames, script.typeImports))}"` : '';
     // nothing the file declares stays unless the script or the markup reads it
     const templateNames = wordsIn(generics, markupNames(markup, 'svelte'));
     const [prunedModule = [], prunedBody = []] = pruneUnused([moduleScript, body], templateNames, { calls: PURE_RUNES, lazy: new Set(['$derived']), props: { calls: new Set(['$props']), whenUnread: 'empty', declares: new Set(['$bindable']) } });
@@ -3158,7 +3217,7 @@ export function emitSvelte(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext)
     const path = comp === main ? layout.modulePath : layout.components.get(comp.name);
     const out = files.find((f) => f.path === path);
     for (const name of comp.bindings.keys()) {
-      if (!RUNE_NAMES.has(name) || !out?.contents.includes(`$${name}`)) continue;
+      if (!RUNE_NAMES.has(name) || isPropsRune(comp, name) || !out?.contents.includes(`$${name}`)) continue;
       ctx.diagnostics.push({ code: 'svelte-rune-name', severity: 'error', message: `${comp.name} declares "${name}", so Svelte reads its $${name} rune as a store subscription to it: rename it to convert this component.`, file: ctx.sourceRel, target: 'svelte' });
     }
   }

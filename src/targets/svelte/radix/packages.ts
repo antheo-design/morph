@@ -66,8 +66,6 @@ export const SVELTE_PACKAGES: Readonly<Record<string, { ns: string; parts: Reado
  * measured, until its proof passes.
  */
 export const BITS_GATED: Readonly<Record<string, string>> = {
-  'hover-card':
-    "mapped, browser proof not passed: the open card matched React at 50.55% after a hover and 59.64% after a focus (re-measured 3 December, afternoon: every glyph of bits-ui's open LinkPreview content differs while the page around it matches, with no whole-pixel shift between the two cards, so the text is rasterised differently (cause not found), and bits-ui's trigger is a button with aria-expanded where Radix's is a plain link)",
   menubar:
     'mapped, browser proof not passed: an open menu differs from the first click (76.01%), and after ArrowRight bits-ui focuses the first item of the next menu where Radix focuses the menu itself (93.50%), with focus left on another trigger after picks (44.18% to 69.82% on the later steps)',
   'navigation-menu':

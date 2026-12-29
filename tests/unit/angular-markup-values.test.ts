@@ -161,7 +161,7 @@ export default function Demo({ ink = true }: { ink?: boolean }) {
   await assertCompiles(ng);
 });
 
-test('Angular: a node prop whose value the child prints beside another (`{art || icon}`) still refuses the template', async () => {
+test('Angular: a node prop whose value the child prints beside another (`{art || icon}`) draws the one there is, a template or not', async () => {
   const { ng } = await angular({
     'Card.tsx': `
 import type { ReactNode } from 'react';
@@ -176,7 +176,11 @@ export default function Demo({ ink }: { ink: boolean }) {
 }
 `,
   });
-  assert.ok(loud(ng).some((m) => m.startsWith('render-prop: "art" on <Card> passes markup only while a test holds')), loud(ng).join('\n'));
+  assert.deepEqual(loud(ng), []);
+  const [card, entry] = [/card\.ts$/, /entry\.ts$/].map((name) => ng.files.find((f) => name.test(f.path))?.contents ?? '');
+  assert.match(card!, /@if \(art\(\)\) \{\s*@if \(artTemplate\(\); as template\)[\s\S]*@else \{\s*@if \(iconTemplate\(\); as template\)/);
+  assert.match(entry!, /\[art\]="ink\(\) \? artTemplate : undefined"/);
+  await assertCompiles(ng);
 });
 
 const GATE = `
@@ -218,7 +222,7 @@ export default function Demo({ ink }: { ink: boolean }) {
   await assertCompiles(ng);
 });
 
-test('Angular: a node prop whose `??` result the child prints (`{preview ?? icon}`) still refuses the template', async () => {
+test('Angular: a node prop whose `??` result the child prints (`{preview ?? icon}`) draws the one there is, a template or not', async () => {
   const { ng } = await angular({
     'Card.tsx': `
 import type { ReactNode } from 'react';
@@ -233,5 +237,9 @@ export default function Demo({ ink }: { ink: boolean }) {
 }
 `,
   });
-  assert.ok(loud(ng).some((m) => m.startsWith('render-prop: "preview" on <Card> passes markup only while a test holds')), loud(ng).join('\n'));
+  assert.deepEqual(loud(ng), []);
+  const [card, entry] = [/card\.ts$/, /entry\.ts$/].map((name) => ng.files.find((f) => name.test(f.path))?.contents ?? '');
+  assert.match(card!, /@if \(previewTemplate\(\); as template\)[\s\S]*@if \(iconTemplate\(\); as template\)/);
+  assert.match(entry!, /\[preview\]="ink\(\) \? previewTemplate : undefined"/);
+  await assertCompiles(ng);
 });

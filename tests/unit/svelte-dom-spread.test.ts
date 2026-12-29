@@ -86,7 +86,7 @@ export function Box() {
 
 test("svelte dom spread: onChange in a spread listens to the field's event, React's own keys are left out with a warning", async () => {
   const tr = await svelteOf(`import { useRef, useState } from 'react';
-export function Box({ field }: { field: { onChange: (e: React.ChangeEvent<HTMLInputElement>) => void } }) {
+export function Box({ field }: { field: { onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => void } }) {
   const [v, setV] = useState('');
   const ref = useRef<HTMLTextAreaElement>(null);
   return (
@@ -100,8 +100,9 @@ export function Box({ field }: { field: { onChange: (e: React.ChangeEvent<HTMLIn
 }
 `);
   const out = main(tr);
-  assert.match(out, /<input \{\.\.\.domProps\(field, 'input'\)\}/);
-  assert.match(out, /<select \{\.\.\.domProps\(field\)\}/);
+  // (the type says what is in the object, so each part is written as the attribute it is)
+  assert.match(out, /<input oninput=\{field\.onChange\}/);
+  assert.match(out, /<select onchange=\{field\.onChange\}/);
   // the handler reads the field as an onChange written on it does (typed through currentTarget)
   assert.match(out, /oninput: \(?e\)? => v = e\.currentTarget\.value/);
   assert.ok(!tr.diagnostics.some((d) => d.code === 'type-error'), said(tr));

@@ -8,8 +8,9 @@
  *        script (morph-types.<hash>.js) that extract-UI needs; it is loaded into the worker once, the first time
  *   out: { type: 'ready' } once loaded, then { type: 'result', id, outcome } for each request
  */
-import { convertSource } from '../browser.js';
+import { convertSource, type ConvertOutcome } from '../browser.js';
 import type { Target } from '../types.js';
+import { errorMessage } from '../utils/errors.js';
 
 interface ConvertRequest {
   type: 'convert';
@@ -74,8 +75,16 @@ scope.addEventListener('message', (event) => {
   queue = queue.then(async () => {
     if (data.extractUi && data.typesUrl) loadTypes(data.typesUrl);
     const outcome = await convertSource(data.files, data.entry, data.targets, { extractUi: data.extractUi === true });
-    scope.postMessage({ type: 'result', id: data.id, outcome });
+    try {
+      scope.postMessage({ type: 'result', id: data.id, outcome });
+    } catch (error) {
+      // a result that cannot be sent is this request's failure, never the end of the ones after it
+      const failed: ConvertOutcome = { ok: false, error: { code: 'result-not-sent', message: `The result could not be sent to the page: ${errorMessage(error)}` }, ms: outcome.ms };
+      scope.postMessage({ type: 'result', id: data.id, outcome: failed });
+    }
   });
+  // whatever still went wrong, the next request starts from a queue that works
+  queue = queue.catch((error: unknown) => console.error('morph: a request was not answered', error));
 });
 
 scope.postMessage({ type: 'ready' });

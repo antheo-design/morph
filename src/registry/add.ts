@@ -1,11 +1,12 @@
 import { existsSync, readFileSync, mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { basename, dirname, join, resolve } from 'node:path';
 import type { Diagnostic, EmittedFile, Status, TargetResult, WebTarget } from '../types.js';
 import { compileFile, worst } from '../pipeline.js';
 import { applyAlias, makeProject, packageName } from '../analyzer/deps.js';
 import { makeTempDir } from '../utils/cleanup.js';
 import { MorphError } from '../utils/errors.js';
-import { isInside, resolveInside, toPosix, writeInside } from '../utils/fs-safe.js';
+import { bytesOf, isInside, resolveInside, toPosix, writeInside } from '../utils/fs-safe.js';
 import { runRepair } from '../ai/repair.js';
 import type { ProviderName } from '../ai/provider.js';
 import { loadRegistryItems, type LoadOptions, type LoadedItem } from './load.js';
@@ -20,6 +21,18 @@ import { safeRelativePath } from './paths.js';
  * under the output folder through `writeInside`. Nothing is written when a file would be overwritten without
  * `overwrite`, or when a file stays unsupported. The `npm install` line is printed, never run.
  */
+
+/**
+ * The folder of React's types that come with morph. The item is laid out in a temp folder, and a Vue, Svelte or Angular
+ * project has no such types: without them a class component has no props to bridge, and an inherited prop has no type.
+ */
+function reactTypes(): string[] {
+  try {
+    return [toPosix(dirname(dirname(createRequire(import.meta.url).resolve('@types/react/package.json'))))];
+  } catch {
+    return [];
+  }
+}
 
 export interface AddOptions extends LoadOptions {
   /** the target; default: the one framework the project's package.json depends on (vue, svelte, @angular/core) */
@@ -233,7 +246,7 @@ export async function addFromRegistry(input: string, options: AddOptions = {}): 
         placed.set(at, { from: loaded, file: f });
       }
     }
-    writeInside(work.dir, 'tsconfig.json', `${JSON.stringify({ compilerOptions: { jsx: 'react-jsx', strict: true, target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', baseUrl: '.', paths: { '@/*': ['./*'] } } }, null, 2)}\n`);
+    writeInside(work.dir, 'tsconfig.json', `${JSON.stringify({ compilerOptions: { jsx: 'react-jsx', strict: true, target: 'ES2022', module: 'ESNext', moduleResolution: 'Bundler', baseUrl: '.', paths: { '@/*': ['./*'] }, typeRoots: reactTypes(), types: [] } }, null, 2)}\n`);
     let wantsUtils = false;
     for (const [at, { file }] of placed) {
       const contents = CODE.test(at) ? rewriteImports(file.content) : file.content;
@@ -310,7 +323,7 @@ export async function addFromRegistry(input: string, options: AddOptions = {}): 
     const written: string[] = [];
     for (const { f, dest } of plan) {
       if (unchanged.includes(dest)) continue;
-      written.push(writeInside(out, f.path, f.contents));
+      written.push(writeInside(out, f.path, bytesOf(f)));
     }
     return { ...base, written, unchanged, refused: null };
   } finally {

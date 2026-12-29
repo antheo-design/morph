@@ -155,7 +155,7 @@ test('a piece inside a render helper written in place (it names the helper param
   assert.ok(!r.files.some((f) => f.contents.includes('renderBlock')));
 });
 
-test('a piece that reads names a .map callback declares (its item, its locals) keeps its error', async () => {
+test('a piece that reads names a .map callback declares (its item, its locals) is written in the template', async () => {
   const r = await vue({
     'Entry.tsx': `export function Feed({ events }: { events: { id: string; day: string | null; text: string }[] }) {
   return (
@@ -169,9 +169,11 @@ test('a piece that reads names a .map callback declares (its item, its locals) k
 }
 `,
   });
-  assert.equal(r.status, 'unsupported');
-  assert.ok(r.diagnostics.some((d) => d.code === 'jsx-in-expression' && d.severity === 'error'), problems(r).join('\n'));
-  assert.ok(!r.files.some((f) => f.contents.includes('renderBlock')));
+  // the loop's names are only there in the template, so the pieces are written there
+  assert.deepEqual([r.status, problems(r)], ['clean', []]);
+  const code = r.files.map((f) => f.contents).join('\n');
+  assert.match(code, /<h3 v-if="row\.day" :key="'d' \+ row\.ev\.id">\{\{ row\.day \}\}<\/h3>[\s\S]*<p :key="row\.ev\.id">\{\{ row\.ev\.text \}\}<\/p>/);
+  assert.doesNotMatch(code, /renderBlock/);
 });
 
 test('a render helper read as a value in a loop becomes a setup function returning a VNode, called where the loop names exist', async () => {

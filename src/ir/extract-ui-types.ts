@@ -1,7 +1,7 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import ts from 'typescript';
 import type { Project } from '../analyzer/deps.js';
+import { reactSourceHost } from '../typecheck/react-host.js';
+import { reactSourceOptions } from '../utils/tsconfig.js';
 
 /**
  * M6 (--extract-ui): TypeScript's checker over the React source as written (the project's tsconfig and its installed
@@ -23,13 +23,9 @@ export class SliceChecker {
 
   private setup(): ts.Program {
     if (this.program) return this.program;
-    const configPath = join(this.project.root, 'tsconfig.json');
-    let options: ts.CompilerOptions = { jsx: ts.JsxEmit.ReactJSX, strict: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler };
-    if (existsSync(configPath)) {
-      const config = ts.readConfigFile(configPath, ts.sys.readFile);
-      if (!config.error) options = ts.parseJsonConfigFileContent(config.config, ts.sys, this.project.root).options;
-    }
-    this.program = ts.createProgram(this.files.filter((f) => /\.(tsx?|jsx?)$/.test(f)), { ...options, noEmit: true, skipLibCheck: true, incremental: false });
+    const options: ts.CompilerOptions = { ...reactSourceOptions(ts, this.project.root), noEmit: true, skipLibCheck: true, incremental: false };
+    // (the browser build's TypeScript has no file system: its createProgram brings a host of its own)
+    this.program = ts.createProgram(this.files.filter((f) => /\.(tsx?|jsx?)$/.test(f)), options, ts.sys ? reactSourceHost(options, this.project.root, this.project.rewritten) : undefined);
     return this.program;
   }
 

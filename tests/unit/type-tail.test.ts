@@ -218,9 +218,9 @@ export function Secret() {
 }
 `;
   const [vue, svelte] = await both({ 'Secret.tsx': src }, 'Secret.tsx');
-  assert.match(text(vue, 'Secret.vue'), /const secretValue = secret\.value;\s*if \(!secretValue \|\| typed\.value >= secretValue\.length\) return;/);
+  assert.match(text(vue, 'Secret.vue'), /const (\w+) = secret\.value;\s*if \(!\1 \|\| typed\.value >= \1\.length\) return;\s*const frame = [^;]*\1\.length/);
   const s = text(svelte, 'Secret.svelte');
-  assert.match(s, /const secretValue = secret;/);
+  assert.match(s, /const (\w+) = secret;\s*if \(!\1 \|\| typed >= \1\.length\) return;/);
   assert.match(s, /writeText\(secret!\)/);
 });
 

@@ -64,6 +64,9 @@ export function writeInside(outRoot: string, rel: string, contents: string | Buf
   return full;
 }
 
+/** What a file of an output holds, as it goes to the disk: text, or the bytes of a picture. */
+export const bytesOf = ({ contents, encoding }: { contents: string; encoding?: 'base64' }): string | Buffer => (encoding ? Buffer.from(contents, encoding) : contents);
+
 /** Forward-slash form of a path, for output paths and reports. */
 export function toPosix(p: string): string {
   return p.split(sep).join('/').replace(/\\/g, '/');

@@ -61,3 +61,15 @@ test('a batch that names its targets reports no skipped target, and only the nam
     proj.remove();
   }
 });
+
+test('a batch that was told not to validate counts no file as failing its compiler', async () => {
+  // refused when it is looked at: a phone has no document to look in
+  const proj = tempProject({ 'Title.tsx': "export function Title() {\n  return <span>{document.querySelector('h1')?.textContent}</span>;\n}\n" });
+  try {
+    const failures = async (validate: boolean): Promise<number> => (await runBatch(proj.dir, { targets: ['react-native'], root: proj.dir, validate, webViews: false })).totals.validationFailures['react-native'];
+    assert.equal(await failures(true), 1);
+    assert.equal(await failures(false), 0);
+  } finally {
+    proj.remove();
+  }
+});

@@ -86,6 +86,8 @@ export interface BitsPartMap extends RadixPartMap {
    * their own names, so no state is bound and nothing renamed, and the namespace is imported from the cores' barrel.
    */
   core?: true;
+  /** the namespace the part is read from, where it is not its package's (a part of a helper core: cores HELPER_CORES) */
+  ns?: string;
 }
 
 /** A Radix part bits-ui renders through its parent's `children` snippet (see BitsPartMap.synth). */

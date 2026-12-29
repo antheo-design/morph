@@ -1,6 +1,7 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { delimiter, dirname, join, win32 } from 'node:path';
+import { onAbort } from '../utils/abort.js';
 import { MorphError } from '../utils/errors.js';
 import { cleanup, makeTempDir } from '../utils/cleanup.js';
 
@@ -152,9 +153,15 @@ function fromShim(found: string, env: ResolveEnv): ResolvedExecutable {
   return { file: isFile(localNode) ? localNode : env.nodePath, args: [script], found };
 }
 
-/** Ends the child and every process it started (Windows: taskkill /T; elsewhere: its process group). */
+/** Whether the child itself has ended (what it started may still run). */
+const ended = (child: ChildProcess): boolean => child.exitCode !== null || child.signalCode !== null;
+
+/**
+ * Ends the child and every process it started (Windows: taskkill /T; elsewhere: its process group). Once the child has
+ * ended itself, Windows no longer says what it started: only a process group can still be ended then.
+ */
 function killTree(child: ChildProcess): void {
-  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  if (child.pid === undefined || (ended(child) && process.platform === 'win32')) return;
   if (process.platform === 'win32') {
     const taskkill = win32.join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'taskkill.exe');
     const r = spawnSync(taskkill, ['/pid', String(child.pid), '/T', '/F'], { shell: false, windowsHide: true, stdio: 'ignore', timeout: 10_000 });
@@ -173,11 +180,18 @@ export interface CliCallOptions {
   provider: CliProviderName;
   model?: string;
   timeoutMs?: number;
+  /** ends the CLI and rejects with the signal's reason */
+  signal?: AbortSignal;
   /** tests only: the program to run in place of the vendor CLI */
   executable?: CliExecutable;
   /** for error messages: values to redact */
   redact: (text: string) => string;
 }
+
+/** How long a stopped CLI may take to be gone before the call answers without it. */
+const STOP_GRACE_MS = 2000;
+/** How long a CLI's output may stay open, with nothing more said, once the CLI itself has ended. */
+const QUIET_MS = 2000;
 
 /** Keeps the last `max` bytes of a growing text. */
 function tail(text: string, max: number): string {
@@ -190,6 +204,7 @@ function tail(text: string, max: number): string {
  * cap on what is kept. Errors name the CLI; what it printed is redacted and cut short before it is shown.
  */
 export async function completeCli(opts: CliCallOptions, system: string, user: string): Promise<string> {
+  opts.signal?.throwIfAborted();
   const spec = SPECS[opts.provider];
   if (opts.model !== undefined && !MODEL_ID.test(opts.model)) throw new MorphError('ai-no-model', `"${opts.model}" is not a model id ${spec.label} can be given (letters, digits and . _ : / @ ~ -, not starting with -).`);
   const prompt = `${system}\n\n${user}\n`;
@@ -209,7 +224,9 @@ export async function completeCli(opts: CliCallOptions, system: string, user: st
   try {
     return await runChild(spec, file, args, work.dir, prompt, opts);
   } finally {
-    await work.dispose();
+    // (Windows keeps a folder a program still runs in, such as a helper the CLI left behind: that costs no answer, and
+    // the folder stays registered, so it is tried again when this process ends)
+    await work.dispose().catch(() => undefined);
   }
 }
 
@@ -222,57 +239,83 @@ function runChild(spec: CliSpec, file: string, args: string[], cwd: string, prom
       reject(new MorphError('ai-cli-missing', `${spec.label} could not be started (${opts.redact(error instanceof Error ? error.message : String(error))}). Install it: ${spec.install}.`));
       return;
     }
-    const release = cleanup.add(`${spec.bin} child`, () => killTree(child), () => killTree(child));
+    const unregister = cleanup.add(`${spec.bin} child`, () => (ended(child) ? undefined : killTree(child)), () => killTree(child));
     let stdout = '';
     let stdoutBytes = 0;
     let stderr = '';
     let settled = false;
-    let stop: MorphError | null = null;
-    const finish = (error: MorphError | null, value: string): void => {
+    let release = (): void => undefined;
+    let stop: { reason: unknown } | null = null;
+    let late: ReturnType<typeof setTimeout> | undefined;
+    const finish = (failed: { reason: unknown } | null, value: string): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      void release().catch(() => undefined);
-      if (error) reject(error);
+      clearTimeout(late);
+      release();
+      // (a pipe a helper still holds would keep this process from ending)
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      void unregister().catch(() => undefined);
+      if (failed) reject(failed.reason);
       else resolvePromise(value);
     };
-    const timeoutMs = opts.timeoutMs ?? DEFAULT_CLI_TIMEOUT_MS;
-    const timer = setTimeout(() => {
-      stop = new MorphError('ai-cli-timeout', `${spec.label} did not answer within ${Math.round(timeoutMs / 1000)} s; it was stopped.`);
+    // Ends the CLI and answers with why. The answer waits for the CLI to be gone (its folder is removed next), never for
+    // its output to close: a helper the CLI started and left running holds that open for as long as it lives.
+    const stopWith = (reason: unknown): void => {
+      if (stop || settled) return;
+      stop = { reason };
       killTree(child);
-    }, timeoutMs);
+      if (ended(child)) return finish(stop, '');
+      child.once('exit', () => finish(stop, ''));
+      clearTimeout(late);
+      late = setTimeout(() => finish(stop, ''), STOP_GRACE_MS);
+    };
+    const timeoutMs = opts.timeoutMs ?? DEFAULT_CLI_TIMEOUT_MS;
+    const timer = setTimeout(() => stopWith(new MorphError('ai-cli-timeout', `${spec.label} did not answer within ${Math.round(timeoutMs / 1000)} s; it was stopped.`)), timeoutMs);
+    // the CLI ended and its output is still open: what it printed is read until nothing more comes for a while. One that
+    // ended well and has said nothing yet left the answer to a program it started: that has the whole time limit
+    const awaitQuiet = (): void => {
+      if (stop || settled || !ended(child) || (child.exitCode === 0 && !stdout.trim())) return;
+      clearTimeout(late);
+      late = setTimeout(() => settle(child.exitCode, child.signalCode), QUIET_MS);
+    };
     child.stdout?.setEncoding('utf8');
     child.stderr?.setEncoding('utf8');
     child.stdout?.on('data', (chunk: string) => {
       stdoutBytes += Buffer.byteLength(chunk, 'utf8');
       if (stdoutBytes > MAX_CLI_STDOUT_BYTES) {
-        if (!stop) stop = new MorphError('ai-cli-output', `${spec.label} printed more than ${MAX_CLI_STDOUT_BYTES / 1024 / 1024} MB; it was stopped.`);
-        killTree(child);
+        stopWith(new MorphError('ai-cli-output', `${spec.label} printed more than ${MAX_CLI_STDOUT_BYTES / 1024 / 1024} MB; it was stopped.`));
         return;
       }
       stdout += chunk;
+      awaitQuiet();
     });
     child.stderr?.on('data', (chunk: string) => {
       stderr = tail(stderr + chunk, MAX_STDERR_BYTES);
     });
     // a child that exits before reading all of stdin closes the pipe: its exit code says what happened
     child.stdin?.on('error', (error: Error) => {
-      if (!stop && !/EPIPE|EOF/.test(error.message)) stop = new MorphError('ai-cli-exit', `${spec.label}: the prompt could not be written to its input: ${opts.redact(error.message)}`);
+      if (!/EPIPE|EOF/.test(error.message)) stopWith(new MorphError('ai-cli-exit', `${spec.label}: the prompt could not be written to its input: ${opts.redact(error.message)}`));
     });
+    const fail = (code: string, message: string): void => finish({ reason: new MorphError(code, message) }, '');
     child.on('error', (error: NodeJS.ErrnoException) => {
-      if (error.code === 'ENOENT') finish(new MorphError('ai-cli-missing', `${spec.label} ("${spec.bin}") could not be started: the program was not found. Install it: ${spec.install}.`), '');
-      else finish(new MorphError('ai-cli-exit', `${spec.label} could not be started: ${opts.redact(error.message)}`), '');
+      if (error.code === 'ENOENT') fail('ai-cli-missing', `${spec.label} ("${spec.bin}") could not be started: the program was not found. Install it: ${spec.install}.`);
+      else fail('ai-cli-exit', `${spec.label} could not be started: ${opts.redact(error.message)}`);
     });
-    child.on('close', (code, signal) => {
+    const settle = (code: number | null, signal: NodeJS.Signals | null): void => {
       if (stop) return finish(stop, '');
       if (code !== 0) {
         const said = (stderr.trim() || stdout.trim()).split(/\r?\n/).slice(-4).join(' ');
         const meaning = code === null ? ` (stopped by ${signal ?? 'a signal'})` : (spec.exitMeaning[code] ?? '');
-        return finish(new MorphError('ai-cli-exit', `${spec.label} exited with code ${code ?? 'none'}${meaning}${said ? `: ${opts.redact(said).slice(0, 400)}` : ''}. If it is not signed in, run "${spec.bin}" once yourself to sign in.`), '');
+        return fail('ai-cli-exit', `${spec.label} exited with code ${code ?? 'none'}${meaning}${said ? `: ${opts.redact(said).slice(0, 400)}` : ''}. If it is not signed in, run "${spec.bin}" once yourself to sign in.`);
       }
-      if (!stdout.trim()) return finish(new MorphError('ai-response', `${spec.label} printed no answer.`), '');
+      if (!stdout.trim()) return fail('ai-response', `${spec.label} printed no answer.`);
       finish(null, stdout);
-    });
+    };
+    release = onAbort(opts.signal, stopWith);
+    child.on('exit', awaitQuiet);
+    child.on('close', settle);
     child.stdin?.end(prompt, 'utf8');
   });
 }

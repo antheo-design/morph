@@ -31,7 +31,7 @@ async function threeWays(file: string, options: CompileOptions): Promise<[string
 
 test('extract-ui off: the refused app components stay refused, byte for byte the same with the option absent or false', { timeout: 600_000 }, async () => {
   const expected: Record<string, string[]> = {
-    'ProductFilters.tsx': ['next-app-api', 'unknown-hook', 'unsupported-dependency'],
+    'ProductFilters.tsx': ['next-app-api', 'unknown-hook'],
     'ArchiveButton.tsx': ['server-action'],
     'OrdersList.tsx': ['async-component'],
   };
@@ -161,15 +161,17 @@ test('extract-ui on: a store hook is recognised by its declaration (zustand crea
 });
 
 test('extract-ui on: a shape it does not slice converts exactly as without the option, with one located ui-extract-skipped note', { timeout: 600_000 }, async () => {
-  const cases: [string, number, RegExp][] = [
-    ['RouterPassed.tsx', 7, /router \(useRouter\(\)\) is used other than by calling one of its methods/],
-    ['StoreWhole.tsx', 4, /useAuthStore\(\) is read whole into auth/],
+  // (a store of zustand converts, so the file that reads one whole is not refused)
+  const cases: [string, number, RegExp, string][] = [
+    ['RouterPassed.tsx', 7, /router \(useRouter\(\)\) is used other than by calling one of its methods/, 'unsupported'],
+    ['StoreWhole.tsx', 4, /useAuthStore\(\) is read whole into auth/, 'partial'],
   ];
-  for (const [name, line, why] of cases) {
+  for (const [name, line, why, status] of cases) {
     const off = await compile(fixture(name), { targets: ['vue'] });
     const on = await compile(fixture(name), { targets: ['vue'], extractUi: true });
     const [a, b] = [off.targets[0], on.targets[0]];
-    assert.equal(b?.status, 'unsupported');
+    assert.equal(b?.status, status, name);
+    assert.equal(a?.status, status, name);
     assert.deepEqual(b?.files, a?.files, name);
     const notes = b?.diagnostics.filter((d) => d.code === 'ui-extract-skipped') ?? [];
     assert.equal(notes.length, 1, name);
@@ -184,8 +186,8 @@ test('extract-ui on: a shape it does not slice converts exactly as without the o
 const CLI = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src', 'cli.js');
 
 test('extract-ui CLI: --extract-ui on convert slices the file; it is refused for verify; --help documents it', { timeout: 300_000 }, () => {
-  const help = spawnSync(process.execPath, [CLI, '--help'], { encoding: 'utf8' });
-  assert.match(help.stdout, /--extract-ui {8}convert, batch: slice the component from its app first/);
+  const help = spawnSync(process.execPath, [CLI, 'convert', '--help'], { encoding: 'utf8' });
+  assert.match(help.stdout, /--extract-ui\s+slice the component from its app first/);
   const on = spawnSync(process.execPath, [CLI, 'convert', fixture('ArchiveButton.tsx'), '--target', 'vue', '--extract-ui', '--json', '--no-typecheck'], { encoding: 'utf8', timeout: 240_000 });
   assert.equal(on.error, undefined);
   const result = JSON.parse(on.stdout) as CompileResult;
@@ -204,8 +206,9 @@ test('extract-ui in a batch: the option reaches every file; off, the totals are 
   const off = await runBatch(DIR, options);
   const on = await runBatch(DIR, { ...options, extractUi: true });
   assert.equal(off.totals.files, 8);
-  assert.deepEqual(off.totals.byTarget.vue, { clean: 1, partial: 0, unsupported: 7 });
-  // ProductFilters, ArchiveButton, OrdersList, CartBadge and TeamHeader slice; RouterPassed and StoreWhole stay refused
-  assert.deepEqual(on.totals.byTarget.vue, { clean: 1, partial: 5, unsupported: 2 });
+  // (Greeting, and the two that read a store of zustand, which converts)
+  assert.deepEqual(off.totals.byTarget.vue, { clean: 3, partial: 0, unsupported: 5 });
+  // ProductFilters, ArchiveButton, OrdersList, CartBadge and TeamHeader slice; RouterPassed stays refused
+  assert.deepEqual(on.totals.byTarget.vue, { clean: 2, partial: 5, unsupported: 1 });
   assert.equal(on.entries.filter((e) => e.diagnostics.some((d) => d.code === 'ui-extracted')).length, 5);
 });

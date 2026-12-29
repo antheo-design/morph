@@ -96,11 +96,14 @@ export function pureModuleFunctions(mod: ModuleIR, imported: Set<string>): Set<s
  * prop holding markup is a slot or snippet already, a hook's members are getters).
  */
 function dataRead(e: t.Expression, comp: Reader): boolean {
-  if (!(t.isMemberExpression(e) || t.isOptionalMemberExpression(e))) return false;
-  let cur: t.Expression = e;
+  // `steps[i]!.body`, `(step as Step).body`: a read with something said of its type
+  const bare = (x: t.Expression): t.Expression => (t.isTSNonNullExpression(x) || t.isTSAsExpression(x) || t.isTSSatisfiesExpression(x) || t.isParenthesizedExpression(x) ? bare(x.expression) : x);
+  const key = (x: t.Node): boolean => t.isIdentifier(x) || t.isStringLiteral(x) || t.isNumericLiteral(x) || (t.isBinaryExpression(x) && key(x.left) && key(x.right)) || (t.isMemberExpression(x) && !x.computed && key(x.object)) || (t.isExpression(x) && bare(x) !== x && key(bare(x)));
+  let cur: t.Expression = bare(e);
+  if (!(t.isMemberExpression(cur) || t.isOptionalMemberExpression(cur))) return false;
   while (t.isMemberExpression(cur) || t.isOptionalMemberExpression(cur)) {
-    if (cur.computed && !(t.isIdentifier(cur.property) || t.isStringLiteral(cur.property) || t.isNumericLiteral(cur.property))) return false;
-    cur = cur.object;
+    if (cur.computed && !key(cur.property)) return false;
+    cur = bare(cur.object);
   }
   if (!t.isIdentifier(cur)) return false;
   const b = comp.bindings.get(cur.name);

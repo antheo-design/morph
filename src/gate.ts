@@ -6,6 +6,7 @@ import { makeProject } from './analyzer/deps.js';
 import { runVerify } from './verify/runner.js';
 import type { DiffCluster } from './verify/diff.js';
 import { checkSteps } from './verify/steps.js';
+import { checkpoint } from './utils/abort.js';
 import { MAX_INPUT_BYTES } from './utils/fs-safe.js';
 import { MorphError, errorMessage } from './utils/errors.js';
 import { ASSIST_GATES, ASSIST_MATCH, browserVerdict, staticGates, type AssistGate, type GateFailure } from './ai/gate.js';
@@ -31,6 +32,7 @@ export interface GateOptions extends ProjectOptions {
   autoSteps?: boolean | { maxSteps?: number };
   /** Chrome or Chromium executable; default: the installed Chrome channel */
   executablePath?: string;
+  /** stops the run wherever it is: it rejects with the signal's reason */
   signal?: AbortSignal;
 }
 
@@ -147,6 +149,7 @@ export async function runGate(sourceFile: string, candidateFiles: readonly strin
   const compiled = await compileFile(entry, { ...compileOptions, targets: [target], typecheck: false });
   const own = compiled.targets[0];
   if (!own) throw new MorphError('gate-target', `The compiler returned no result for ${target}.`);
+  await checkpoint(options.signal);
   const { files, placed } = placeCandidates(own.files, candidates);
   const states = options.states ?? ['idle', 'hover', 'active'];
   const gates: GateCheck[] = ASSIST_GATES.map((gate) => ({ gate, status: 'not-run', reason: null, details: [] }));
@@ -170,6 +173,7 @@ export async function runGate(sourceFile: string, candidateFiles: readonly strin
   } catch (error) {
     failure = { gate: 'compiler', reason: `the check could not run: ${errorMessage(error)}` };
   }
+  await checkpoint(options.signal);
   if (failure) return result(failure, noScore, null, options.steps ?? [], null);
   const auto = options.steps === undefined && options.autoSteps ? { autoSteps: options.autoSteps } : {};
   const verifyResult = await runVerify(entry, {

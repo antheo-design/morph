@@ -35,6 +35,7 @@ test('analyze detects Framer Motion, canvas and Tailwind', async () => {
 
 test('app-level patterns fail fast with structured diagnostics', async () => {
   const p = tempProject({
+    'Guard.tsx': "import React from 'react';\nexport class Guard extends React.Component<{ children?: React.ReactNode }, { bad: boolean }> { state = { bad: false }; componentDidCatch() { this.setState({ bad: true }); } render() { return this.state.bad ? <i /> : <div>{this.props.children}</div>; } }\n",
     'Klass.tsx': "import React from 'react';\nexport class Klass extends React.Component { render() { return <div />; } }\n",
     'Store.tsx': "import { useSelector } from 'react-redux';\nexport function Store() { const n = useSelector((s: { n: number }) => s.n); return <b>{n}</b>; }\n",
     'Styled.tsx': "import styled from 'styled-components';\nconst Box = styled.div`color: red;`;\nexport function Styled() { return <Box />; }\n",
@@ -46,14 +47,14 @@ test('app-level patterns fail fast with structured diagnostics', async () => {
       const r = await compile(p.file(name), { targets: ['vue'] });
       return r.targets.flatMap((t) => t.diagnostics.filter((d) => d.severity === 'error').map((d) => d.code));
     };
-    assert.ok((await codes('Klass.tsx')).includes('class-component'));
-    assert.ok((await codes('Store.tsx')).includes('unsupported-dependency'));
-    assert.ok((await codes('Styled.tsx')).includes('unsupported-dependency'));
+    assert.ok((await codes('Guard.tsx')).includes('class-component'));
     assert.ok((await codes('action.tsx')).includes('server-action'));
     assert.ok((await codes('Nav.tsx')).includes('next-app-api'));
-    for (const name of ['Klass.tsx', 'Store.tsx', 'Styled.tsx', 'action.tsx', 'Nav.tsx']) {
+    for (const name of ['Guard.tsx', 'action.tsx', 'Nav.tsx']) {
       assert.equal((await compile(p.file(name), { targets: ['vue'] })).status, 'unsupported', name);
     }
+    // a class that can be written as a function, a store of a library that is mapped and styled-components convert
+    for (const name of ['Klass.tsx', 'Store.tsx', 'Styled.tsx']) assert.deepEqual(await codes(name), [], name);
   } finally {
     p.remove();
   }

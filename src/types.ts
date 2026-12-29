@@ -1,4 +1,5 @@
 /** Public types shared by the analyzer, the emitters, verify and the CLI. */
+import type { Rule } from './learns/rule.js';
 
 export type Target = 'vue' | 'svelte' | 'angular' | 'react-native';
 export const TARGETS: readonly Target[] = ['vue', 'svelte', 'angular', 'react-native'];
@@ -10,6 +11,7 @@ export const TIER_ONE: readonly Target[] = ['vue', 'svelte'];
  */
 export const EXPERIMENTAL: readonly Target[] = ['react-native'];
 export type WebTarget = Exclude<Target, 'react-native'>;
+export const WEB_TARGETS: readonly WebTarget[] = ['vue', 'svelte', 'angular'];
 /** Targets whose output is single-file components (.vue, .svelte). */
 export type SfcTarget = 'vue' | 'svelte';
 
@@ -94,7 +96,10 @@ export interface EmittedFile {
   /** path relative to the output root, with forward slashes */
   path: string;
   contents: string;
-  kind: 'component' | 'module' | 'style' | 'core' | 'report';
+  /** `web`: part of the page of a web view, in React Native output; it runs in a browser, not among the native files */
+  kind: 'component' | 'module' | 'style' | 'core' | 'report' | 'web' | 'asset';
+  /** how `contents` holds a file that is no text: a picture the code imports (`kind: 'asset'`). `bytesOf` gives it as it is */
+  encoding?: 'base64';
 }
 
 export interface FidelityItem {
@@ -139,11 +144,31 @@ export interface CompileOptions extends ProjectOptions {
   validate?: boolean;
   /**
    * type-check validated Vue and Svelte output, strict, as vue-tsc and svelte-check would (default true; it needs
-   * `validate`). Errors come back as `type-error` warnings.
+   * `validate`). Errors come back as `type-error` warnings. React Native output is checked against the project's own
+   * React Native, or the one in the folder MORPH_NATIVE_KIT names; not checked, for want of both or with `false`, it
+   * carries `rn-not-type-checked` and is never `clean`.
    */
   typecheck?: boolean;
   /** stops the compile between steps (it rejects with the signal's reason) */
   signal?: AbortSignal;
+  /** told what the source is before anything is converted, and each target's result as it is ready; the next step waits for the answer */
+  progress?: { analysed?: (analysis: AnalyzeResult) => void | Promise<void>; ready?: (result: TargetResult) => void | Promise<void> };
+  /**
+   * React Native: a component no native writing exists for runs in a labelled web view (default true; warning `web-view`
+   * with the reason). `false`: it is refused instead, with every error the native writer found.
+   */
+  webViews?: boolean;
+  /**
+   * React Native: the app turns on React Native's newer filters, with which iOS draws blur(), grayscale(), saturate(),
+   * contrast(), hue-rotate() and drop-shadow() on any box from iOS 16.4 on (default: what the app.json at the root says). That is
+   * `"ios": { "infoPlist": { "ReactNativeReleaseLevel": "canary" } }` in app.json, which turns on all of that level.
+   */
+  iosFilters?: boolean;
+  /**
+   * React Native: the app is built by itself (`npx expo run:ios`, EAS Build) and does not run in Expo Go (default false),
+   * so what needs a native module Expo Go lacks, as Web Audio does, counts as there.
+   */
+  ownBuild?: boolean;
   /**
    * bridge mode (default off): for a web target the compiler refuses, emit a wrapper that mounts the React original with
    * react-dom (status `bridged`, diagnostic `bridged`), when every prop it needs can cross. Off: nothing changes.
@@ -164,6 +189,12 @@ export interface CompileOptions extends ProjectOptions {
    * source's. A shape it does not slice converts as without the option (note `ui-extract-skipped`). Off: nothing changes.
    */
   extractUi?: boolean;
+  /**
+   * learned rules (default none; src/learns): React Morph cannot convert, rewritten to React that does the same and that it
+   * can. They are tried only for a target that refused the file, and only when the result is better; each use is an info
+   * `rule` on the line it stands. `loadRules` reads a project's own and proves each before it is used.
+   */
+  rules?: readonly Rule[];
 }
 
 /** Where the fonts option keeps what it downloaded, and whether it may download at all. */
@@ -259,6 +290,8 @@ export interface VerifyOptions extends ProjectOptions {
    * the shapes it draws in SVG) compared with React's, in `contentStart` and each step's `content`
    */
   content?: boolean;
+  /** stops the run wherever it is: it rejects with the signal's reason and closes what it opened (browser, server, temporary folder) */
+  signal?: AbortSignal;
   /** the named export to render; default: the file's default export, else its first exported component */
   exportName?: string;
   props?: Record<string, unknown>;

@@ -47,7 +47,7 @@ export default function Tabs({ tabs }: { tabs: string[] }) {
   assert.match(src, /imports: \[BindRef\]/);
   assert.doesNotMatch(src, /class BindRef/);
   // null when the element leaves, the callback's cleanup when it returns one
-  assert.match(directive, /onCleanup\(\(\) => \(typeof cleanup === 'function' \? cleanup\(\) : target\(null\)\)\)/);
+  assert.match(directive, /return \(\) => \(typeof cleanup === 'function' \? cleanup\(\) : target\(null\)\);/);
 });
 
 test('Angular refs: a ref callback from a function and a ref box from a prop both go through bindRef', async () => {
@@ -61,6 +61,7 @@ export default function Field({ inputRef, onMount }: { inputRef?: RefObject<HTML
 }
 `);
   assert.ok(ng.validated, loud(ng).join(' | '));
+  // (an output never is another one, so nothing asks for the callback again)
   assert.match(src, /<div \[bindRef\]="measure">/);
   assert.match(src, /<input \[bindRef\]="inputRef\(\)">/);
   assert.doesNotMatch(src, /angular-ref/);

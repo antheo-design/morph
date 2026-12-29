@@ -411,7 +411,7 @@ test('dialog: the root (no element in Radix) a host directive of the wrapper\'s 
   assert.ok(loud(r).some((m) => m.startsWith('radix-behaviour') && m.includes('role="presentation"')), loud(r).join('\n'));
 });
 
-test('popover is gated with its measured reason; a sheet built on dialog converts with its overlay difference said', async () => {
+test('popover converts, its content in the directives of radix-ng and nothing left to say', async () => {
   const r = await compileOne(`import * as React from 'react';
 import { Popover } from 'radix-ui';
 export function Demo() {
@@ -425,8 +425,9 @@ export function Demo() {
   );
 }
 `);
-  assert.ok(r.diagnostics.some((d) => d.code === 'react-library' && d.severity === 'error' && d.message.includes('71.22%')), loud(r).join('\n'));
-  assert.notEqual(r.status, 'clean');
+  assert.deepEqual(loud(r), []);
+  assert.equal(r.status, 'clean');
+  assert.match(r.files.map((f) => f.contents).join('\n'), /<div rdxPopoverPositioner[^>]*>\s*<div[^>]*rdxPopoverPopup/);
 });
 
 test('host form: a kept @let is joined to content that starts with text without a line break (no leading space)', () => {

@@ -17,7 +17,7 @@ export function sourceTypes(ctx: WebContext, write: (type: t.TSType) => t.TSType
   return (id) => {
     if (!ctx.oracle) return null;
     try {
-      source ??= readFileSync(ctx.sourceFile, 'utf8');
+      source ??= ctx.project.rewritten?.get(ctx.sourceFile) ?? ctx.project.answers?.text(ctx.sourceFile) ?? readFileSync(ctx.sourceFile, 'utf8');
     } catch {
       return null;
     }

@@ -1,0 +1,14 @@
+[
+  {"name": "open the menu", "action": "click", "target": {"role": "button", "name": "Open menu"}},
+  {"name": "ArrowDown 1 of 2", "action": "press", "key": "ArrowDown"},
+  {"name": "ArrowDown 2 of 2", "action": "press", "key": "ArrowDown"},
+  {"name": "Enter hides the bookmarks", "action": "press", "key": "Enter"},
+  {"name": "open it again", "action": "click", "target": {"role": "button", "name": "Open menu"}},
+  {"name": "ArrowDown 1 of 4", "action": "press", "key": "ArrowDown"},
+  {"name": "ArrowDown 2 of 4", "action": "press", "key": "ArrowDown"},
+  {"name": "ArrowDown 3 of 4", "action": "press", "key": "ArrowDown"},
+  {"name": "ArrowDown 4 of 4", "action": "press", "key": "ArrowDown"},
+  {"name": "Enter picks Colm", "action": "press", "key": "Enter"},
+  {"name": "open it with Enter", "action": "press", "key": "Enter"},
+  {"name": "Escape closes it", "action": "press", "key": "Escape"}
+]

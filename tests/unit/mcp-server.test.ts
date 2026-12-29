@@ -1,13 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PassThrough } from 'node:stream';
 import { runMcpServer } from '../../src/mcp/server.js';
 import { PACKAGE_ROOT } from '../helpers.js';
+import { WRAPPED } from '../learns/rules.js';
+import { saveMorph } from '../../src/morph-file/index.js';
 
 // `antheo-morph mcp` driven as a child process over stdio, as an MCP client drives it: both openings (the 2025-11-25
 // initialize handshake and the 2026-07-28 per-request _meta), tools/list, a successful call, a path outside the root
@@ -99,20 +101,24 @@ test('mcp (2025-11-25 opening): initialize, tools/list, a call that converts, a 
     s.send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
     const list = await s.reply(2);
     const tools = list.result?.['tools'] as { name: string; inputSchema: { type: string; additionalProperties: boolean; required: string[] } }[];
-    assert.deepEqual(tools.map((t) => t.name), ['morph_convert', 'morph_verify', 'morph_gate']);
+    assert.deepEqual(tools.map((t) => t.name), ['morph_convert', 'morph_prove', 'morph_verify', 'morph_gate', 'morph_learn']);
     for (const t of tools) {
       assert.equal(t.inputSchema.type, 'object');
       assert.equal(t.inputSchema.additionalProperties, false);
     }
-    assert.deepEqual(tools[2]?.inputSchema.required, ['file', 'candidates', 'target']);
+    assert.deepEqual(tools[1]?.inputSchema.required, ['file', 'candidates']);
+    assert.deepEqual(tools[3]?.inputSchema.required, ['file', 'candidates', 'target']);
 
     s.send({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'morph_convert', arguments: { file: 'Button.tsx', targets: ['vue'], typecheck: false } } });
     const ok = await s.reply(3);
     assert.equal(ok.result?.['isError'], false, text(ok));
-    const structured = ok.result?.['structuredContent'] as { status: string; targets: { target: string; files: { path: string; contents?: string }[] }[] };
+    const structured = ok.result?.['structuredContent'] as { status: string; targets: { target: string; proof: { verdict: string; proved: number; of: number; unproved: unknown[] }; files: { path: string; contents?: string }[] }[] };
     assert.equal(structured.status, 'clean');
     assert.ok(structured.targets[0]?.files.some((f) => f.path.endsWith('.vue') && (f.contents ?? '').includes('<button')));
     assert.match(text(ok), /Button\.tsx: clean/);
+    const { proof } = structured.targets[0]!;
+    assert.ok(proof.of > 0 && proof.proved === proof.of && proof.verdict === 'proved', JSON.stringify(proof));
+    assert.match(text(ok), new RegExp(`${proof.of} of ${proof.of} parts proved the same as the React file`));
 
     for (const [id, file] of [[4, '../Outside.tsx'], [5, join(p.root, '..', 'Outside.tsx')]] as const) {
       s.send({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'morph_convert', arguments: { file } } });
@@ -167,6 +173,130 @@ test('mcp (2025-11-25 opening): initialize, tools/list, a call that converts, a 
   }
 });
 
+test('mcp: a file an agent wrote by hand is proved, or its wrong line is named', { timeout: 300_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'morph-mcp-prove-'));
+  const root = join(dir, 'app');
+  mkdirSync(root);
+  writeFileSync(join(root, 'package.json'), '{}');
+  writeFileSync(join(root, 'Counter.tsx'), "import { useState } from 'react';\nexport function Counter({ step = 1 }: { step?: number }) {\n  const [count, setCount] = useState(0);\n  return <button type=\"button\" onClick={() => setCount(count + step)}>{count}</button>;\n}\n");
+  const vue = (sign: string): string => `<script setup lang="ts">\nimport { ref } from 'vue';\nconst { step = 1 } = defineProps<{ step?: number }>();\nconst count = ref(0);\n</script>\n\n<template>\n  <button type="button" @click="count = count ${sign} step">{{ count }}</button>\n</template>\n`;
+  writeFileSync(join(root, 'Right.vue'), vue('+'));
+  writeFileSync(join(root, 'Wrong.vue'), vue('-'));
+  writeFileSync(join(dir, 'Secret.vue'), vue('+'));
+  const s = startServer(root);
+  try {
+    s.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' } } });
+    await s.reply(1);
+    s.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    const prove = async (id: number, candidate: string): Promise<Msg> => {
+      s.send({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'morph_prove', arguments: { file: 'Counter.tsx', candidates: [candidate] } } });
+      return s.reply(id);
+    };
+    type Proof = { proof: { verdict: string; unproved: { verdict: string; original: { line: number } | null; output: { file: string; line: number } | null }[] } };
+    const right = await prove(2, 'Right.vue');
+    assert.equal((right.result?.['structuredContent'] as Proof).proof.verdict, 'proved', text(right));
+    const wrong = await prove(3, 'Wrong.vue');
+    const { proof } = wrong.result?.['structuredContent'] as Proof;
+    assert.equal(proof.verdict, 'differs', text(wrong));
+    const part = proof.unproved.find((p) => p.verdict === 'differs');
+    assert.equal(part?.original?.line, 4);
+    assert.deepEqual([part?.output?.file, part?.output?.line], ['Wrong.vue', 8]);
+    assert.match(text(await prove(4, '../Secret.vue')), /path-traversal/);
+  } finally {
+    await s.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('mcp: a Vue file and a .morph file convert too, and a file name that is nearly right is named', { timeout: 300_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'morph-mcp-any-'));
+  const root = join(dir, 'app');
+  mkdirSync(root);
+  writeFileSync(join(root, 'package.json'), '{}');
+  writeFileSync(join(root, 'Step.vue'), `<script setup lang="ts">\nimport { ref } from 'vue';\nconst { step = 1 } = defineProps<{ step?: number }>();\nconst count = ref(0);\n</script>\n\n<template>\n  <button type="button" @click="count += step">{{ count }}</button>\n</template>\n`);
+  writeFileSync(join(root, 'Button.tsx'), 'export function Button() { return <button type="button">Go</button>; }\n');
+  const saved = await saveMorph(join(root, 'Button.tsx'));
+  assert.ok(saved.text);
+  writeFileSync(join(root, 'Kept.morph'), saved.text);
+  const s = startServer(root);
+  try {
+    s.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' } } });
+    await s.reply(1);
+    s.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    const convert = async (id: number, args: Record<string, unknown>): Promise<Msg> => {
+      s.send({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'morph_convert', arguments: { typecheck: false, ...args } } });
+      return s.reply(id);
+    };
+    type Out = { framework: string; status: string; targets: { target: string; proof: { verdict: string } | null; files: { path: string; contents?: string }[] }[] };
+    const out = (m: Msg): Out => m.result?.['structuredContent'] as Out;
+
+    const vue = await convert(2, { file: 'Step.vue', targets: ['react', 'svelte'] });
+    assert.equal(vue.result?.['isError'], false, text(vue));
+    assert.deepEqual([out(vue).framework, out(vue).status, out(vue).targets.map((t) => t.target)], ['vue', 'clean', ['react', 'svelte']]);
+    for (const t of out(vue).targets) assert.equal(t.proof?.verdict, 'proved', text(vue));
+    assert.ok(out(vue).targets[0]?.files.some((f) => /useState/.test(f.contents ?? '')));
+    assert.match(text(vue), /parts proved the same as the Vue file/);
+
+    const kept = await convert(3, { file: 'Kept.morph', targets: ['vue'] });
+    assert.equal(kept.result?.['isError'], false, text(kept));
+    assert.deepEqual([out(kept).status, out(kept).targets[0]?.proof?.verdict], ['clean', 'proved']);
+
+    assert.match(text(await convert(4, { file: 'Button.tsx', targets: ['react'] })), /This component is React already/);
+    assert.match(text(await convert(5, { file: 'Buton.tsx' })), /not found: Buton\.tsx\. Did you mean Button\.tsx\?/);
+  } finally {
+    await s.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('mcp: the agent that calls writes the rule, a wrong one is refused with its reason, and convert uses the one that is kept', { timeout: 300_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'morph-mcp-learn-'));
+  const root = join(dir, 'app');
+  mkdirSync(root);
+  writeFileSync(join(root, 'package.json'), '{}');
+  writeFileSync(join(root, 'Rows.tsx'), 'export function Rows({ list }: { list: string[] }) { let row = <li>{list[0]}</li>; if (list.length > 1) row = <b title="secret">{row}</b>; return <ul>{row}</ul>; }\n');
+  writeFileSync(join(root, 'Fine.tsx'), 'export const Fine = () => <p>fine</p>;\n');
+  writeFileSync(join(dir, 'Outside.tsx'), 'export const Outside = () => <p>no</p>;\n');
+  const s = startServer(root);
+  let id = 1;
+  const call = async (name: string, args: Record<string, unknown>): Promise<Msg> => {
+    s.send({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } });
+    return s.reply(id);
+  };
+  const data = (m: Msg): Record<string, unknown> => m.result?.['structuredContent'] as Record<string, unknown>;
+  const status = async (): Promise<unknown> => data(await call('morph_convert', { file: 'Rows.tsx', targets: ['vue'], typecheck: false }))['status'];
+  try {
+    s.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test', version: '1' } } });
+    await s.reply(1);
+    s.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    assert.equal(await status(), 'unsupported');
+    const asked = await call('morph_learn', { file: 'Rows.tsx' });
+    assert.equal(data(asked)['refused'], true, text(asked));
+    assert.match(text(asked), /A rule is one JSON object[\s\S]*if \(name\d\.length > 1\) name\d = <b[\s\S]*call morph_learn again/);
+    assert.doesNotMatch(text(asked), /secret/);
+    // the same rule with the two branches the other way round: it has the shape of a rule, and is not the same
+    const wrong = { ...WRAPPED, name: 'wrapped-other-way', to: 'const inside = $inner; const $x = $test ? inside : $wrapped(inside);' };
+    const no = await call('morph_learn', { file: 'Rows.tsx', rule: wrong });
+    assert.equal(data(no)['kept'], false, text(no));
+    assert.match(text(no), /^Not kept: ./);
+    assert.equal(existsSync(join(root, '.morph')), false);
+    const yes = await call('morph_learn', { file: 'Rows.tsx', rule: WRAPPED });
+    assert.deepEqual([data(yes)['kept'], data(yes)['path']], [true, '.morph/rules/wrapped-if.json'], text(yes));
+    assert.equal(await status(), 'clean');
+    assert.deepEqual(data(await call('morph_learn', { file: 'Fine.tsx' })), { refused: false });
+    assert.match(text(await call('morph_learn', { file: '../Outside.tsx', rule: WRAPPED })), /path-traversal/);
+    assert.equal((await call('morph_learn', { file: 'Rows.tsx', rule: 'x' })).error?.code, -32602);
+    // a rule somebody made wrong by hand is not used, and the answer says so
+    writeFileSync(join(root, '.morph/rules/wrapped-if.json'), JSON.stringify(wrong));
+    const after = await call('morph_convert', { file: 'Rows.tsx', targets: ['vue'], typecheck: false });
+    assert.equal(data(after)['status'], 'unsupported');
+    assert.match(text(after), /rule-not-used \.morph\/rules\/wrapped-if\.json/);
+  } finally {
+    await s.close();
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
 test('mcp (2026-07-28 opening): server/discover and tools/list with _meta, resultType and caching hints; version and capability checks', { timeout: 300_000 }, async () => {
   const p = project();
   const s = startServer(p.root);
@@ -184,7 +314,7 @@ test('mcp (2026-07-28 opening): server/discover and tools/list with _meta, resul
     const list = await s.reply(1);
     assert.equal(list.result?.['resultType'], 'complete');
     assert.equal(list.result?.['cacheScope'], 'public');
-    assert.equal((list.result?.['tools'] as unknown[]).length, 3);
+    assert.equal((list.result?.['tools'] as unknown[]).length, 5);
 
     s.send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { _meta: MODERN, name: 'morph_convert', arguments: { file: 'Button.tsx', targets: ['svelte'], typecheck: false } } });
     const call = await s.reply(2);
@@ -246,7 +376,7 @@ test('mcp refuses a --root that is not a folder, and flags that are not its own'
   let terr = '';
   t.stderr.on('data', (c: Buffer) => (terr += c.toString()));
   assert.equal(await new Promise<number | null>((done) => t.once('exit', done)), 1);
-  assert.match(terr, /--target does not apply to mcp/);
+  assert.match(terr, /--target applies to [\w, ]*, not mcp/);
 });
 
 test('mcp caps the calls that run at once: one over the cap is answered at once with a tool error', { timeout: 120_000 }, async () => {

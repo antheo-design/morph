@@ -1,0 +1,61 @@
+.timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.item {
+  position: relative;
+  padding: 0 0 24px 32px;
+}
+
+.item::before {
+  content: '';
+  position: absolute;
+  left: 9px;
+  top: 20px;
+  bottom: 0;
+  width: 2px;
+  background-color: #e5e7eb;
+}
+
+.item:last-child::before {
+  display: none;
+}
+
+.marker {
+  position: absolute;
+  left: 0;
+  top: 2px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 2px solid #d1d5db;
+  background: white;
+  font-size: 11px;
+}
+
+.done .marker {
+  border-color: #16a34a;
+  background: #16a34a;
+  color: white;
+}
+
+.title {
+  font-weight: 600;
+}
+
+.meta {
+  color: #6b7280;
+  font-size: 0.8125rem;
+}
+
+.more {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #2563eb;
+  font: inherit;
+}

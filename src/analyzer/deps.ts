@@ -1,7 +1,11 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import type { ModuleImport, ProjectOptions } from '../types.js';
+import { CompileCache } from '../utils/freshness.js';
 import { isInside } from '../utils/fs-safe.js';
+import type { ProjectAnswers } from './answers.js';
+import { isSheet } from './sheets.js';
 
 export interface Project {
   root: string;
@@ -9,9 +13,22 @@ export interface Project {
   aliases: Record<string, string>;
   /** exact aliases: { '@/lib/utils': '<root>/lib/utils' } (a tsconfig `paths` key with no `*`) */
   exact: Record<string, string>;
+  /** files whose text is not the one on disk, by absolute path: a learned rule rewrote them for this conversion (src/learns) */
+  rewritten?: ReadonlyMap<string, string>;
+  /** set when something other than the folder on disk answers what a conversion asks about the project (a .morph file) */
+  answers?: ProjectAnswers;
+  /** React Native: what cannot be native is refused, and not put in a web view (`webViews: false`) */
+  nativeOnly?: boolean;
+  /** React Native: the app turns on the newer filters of iOS (`iosFilters`) */
+  iosFilters?: boolean;
+  /** React Native: the app has a build of its own, not Expo Go (`ownBuild`) */
+  ownBuild?: boolean;
 }
 
-/** The nearest folder above `file` holding a tsconfig.json, else a package.json, else the file's own folder. */
+/**
+ * The nearest folder above `file` holding a tsconfig.json, else a package.json. Where there is neither, it is the folder
+ * Morph runs in when the file is inside it, so that files beside each other's folders find one another, else the file's own.
+ */
 export function findProjectRoot(file: string): string {
   let dir = dirname(resolve(file));
   let pkg: string | null = null;
@@ -19,9 +36,15 @@ export function findProjectRoot(file: string): string {
     if (existsSync(join(dir, 'tsconfig.json'))) return dir;
     if (!pkg && existsSync(join(dir, 'package.json'))) pkg = dir;
     const parent = dirname(dir);
-    if (parent === dir) return pkg ?? dirname(resolve(file));
+    if (parent === dir) return pkg ?? withoutProject(resolve(file));
     dir = parent;
   }
+}
+
+function withoutProject(file: string): string {
+  const here = resolve();
+  // someone's home or a whole drive is no project
+  return isInside(here, file) && dirname(here) !== here && here !== resolve(homedir()) ? here : dirname(file);
 }
 
 /** JSON with comments and trailing commas (tsconfig) to plain JSON, leaving strings untouched. */
@@ -107,10 +130,18 @@ function readPathsConfig(file: string, seen: Set<string> = new Set()): PathsConf
   return out;
 }
 
+/** The configs a tsconfig lists under `references`. */
+function referenced(file: string): string[] {
+  const config = readJsonc(file);
+  const list = config && typeof config === 'object' && 'references' in config && Array.isArray(config.references) ? (config.references as unknown[]) : [];
+  return list.flatMap((r) => (r && typeof r === 'object' && 'path' in r && typeof r.path === 'string' ? (extendedFile(dirname(file), `./${r.path}`) ?? []) : []));
+}
+
 /**
  * `compilerOptions.paths` of the root tsconfig (through `extends`), relative to `baseUrl` or else to the file that sets
  * them: a key ending in `*` is a prefix alias ({ "@/*": ["./src/*"] } becomes { "@/": "<root>/src/" }), a key with
- * no `*` an exact one ({ "@/lib/utils": ["./lib/utils"] }). A `*` elsewhere in a key has no prefix form and is left
+ * no `*` an exact one ({ "@/lib/utils": ["./lib/utils"] }). Where the root one has none, the configs it references are
+ * looked at. A `*` elsewhere in a key has no prefix form and is left
  * to TypeScript (the import then stays a package import).
  */
 function readAliases(root: string): Pick<Project, 'aliases' | 'exact'> {
@@ -118,7 +149,8 @@ function readAliases(root: string): Pick<Project, 'aliases' | 'exact'> {
   const aliases: Record<string, string> = {};
   const exact: Record<string, string> = {};
   if (!existsSync(file)) return { aliases, exact };
-  const config = readPathsConfig(file);
+  // Vite's and Nuxt's root config only lists the project's others: the first that has `paths` says them for the app
+  const config = [readPathsConfig(file), ...referenced(file).map((f) => readPathsConfig(f))].find((c) => c.paths) ?? {};
   const base = config.baseUrl ?? config.pathsDir ?? root;
   for (const [key, targets] of Object.entries(config.paths ?? {})) {
     const first = targets[0];
@@ -145,33 +177,29 @@ export function isAliased(source: string, project: Project): boolean {
   return Object.hasOwn(project.exact, source) || Object.keys(project.aliases).some((a) => source.startsWith(a));
 }
 
-const typesMajor = new Map<string, number | null>();
+const typesMajor = new CompileCache<number | null>();
 
 /**
  * The major version of React's type declarations (`@types/react`) the project compiles with, found in the nearest
- * node_modules at or above its root; null when there are none.
+ * node_modules at or above its root; null when there are none. Looked up once per conversion.
  */
 export function reactTypesMajor(root: string): number | null {
-  const hit = typesMajor.get(root);
-  if (hit !== undefined) return hit;
-  let found: number | null = null;
-  for (let dir = resolve(root); ; dir = dirname(dir)) {
-    const file = join(dir, 'node_modules', '@types', 'react', 'package.json');
-    if (existsSync(file)) {
-      try {
-        const pkg: unknown = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-        const version = pkg && typeof pkg === 'object' && 'version' in pkg ? pkg.version : undefined;
-        const major = typeof version === 'string' ? Number.parseInt(version, 10) : Number.NaN;
-        found = Number.isFinite(major) ? major : null;
-      } catch {
-        found = null;
+  return typesMajor.get(root, () => {
+    for (let dir = resolve(root); ; dir = dirname(dir)) {
+      const file = join(dir, 'node_modules', '@types', 'react', 'package.json');
+      if (existsSync(file)) {
+        try {
+          const pkg: unknown = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
+          const version = pkg && typeof pkg === 'object' && 'version' in pkg ? pkg.version : undefined;
+          const major = typeof version === 'string' ? Number.parseInt(version, 10) : Number.NaN;
+          return Number.isFinite(major) ? major : null;
+        } catch {
+          return null;
+        }
       }
-      break;
+      if (dirname(dir) === dir) return null;
     }
-    if (dirname(dir) === dir) break;
-  }
-  typesMajor.set(root, found);
-  return found;
+  });
 }
 
 const REACT = new Set(['react', 'react/jsx-runtime', 'react-dom', 'react-dom/client']);
@@ -185,6 +213,8 @@ const AGNOSTIC = new Set([
   'clsx', 'classnames', 'tailwind-merge', 'class-variance-authority', 'motion', 'gsap', 'three', 'ogl', 'culori', 'colord',
   'chroma-js', 'simplex-noise', 'nanoid', 'zod', 'date-fns', 'd3', 'swiper', 'popmotion', 'bezier-easing', 'tinycolor2',
 ]);
+/** The parts of state libraries that know no framework. */
+const NEUTRAL = /^(?:redux|@reduxjs\/toolkit|@reduxjs\/toolkit\/query|(?:zustand|jotai)\/vanilla(?:\/\w+)?|zustand\/middleware(?:\/\w+)?)$/;
 /** App-level state, styling runtimes and React-only UI libraries: out of scope for a component compiler. */
 const UNSUPPORTED: Record<string, string> = {
   'redux': 'Redux store (app-level state)',
@@ -208,7 +238,7 @@ export function packageName(source: string): string {
 }
 
 export function classifyImport(source: string): ModuleImport['kind'] {
-  if (source.endsWith('.css')) return 'css';
+  if (isSheet(source)) return 'css';
   if (source.startsWith('.') || source.startsWith('/')) return 'local';
   if (REACT.has(source)) return 'react';
   if (MOTION_PACKAGES.has(source)) return 'motion';
@@ -216,6 +246,7 @@ export function classifyImport(source: string): ModuleImport['kind'] {
   if (NEXT_WEB.has(source)) return 'next-web';
   if (NEXT_APP.has(source) || source === 'next' || source.startsWith('next/')) return 'next-app';
   if (ICONS.has(source)) return 'icons';
+  if (NEUTRAL.test(source)) return 'agnostic';
   const pkg = packageName(source);
   if (UNSUPPORTED[pkg]) return 'unsupported';
   // `swiper/react`, `@lottiefiles/player/react-lottie`: a package's React binding, whatever the package is
@@ -252,12 +283,27 @@ export function applyAlias(source: string, project: Project): string | null {
  * Returns null when nothing matches or when the file would be outside the project root.
  */
 export function resolveLocal(fromFile: string, source: string, project: Project): string | null {
-  const aliased = applyAlias(source, project);
-  if (!aliased && !source.startsWith('.')) return null;
-  const base = aliased ?? resolve(dirname(fromFile), source);
-  const candidates = [base, ...EXTENSIONS.map((e) => base + e), ...EXTENSIONS.map((e) => join(base, 'index' + e))];
-  for (const candidate of candidates) {
-    if (isFile(candidate)) return isInside(project.root, candidate) ? resolve(candidate) : null;
+  let known = resolved.get(project);
+  if (!known) resolved.set(project, (known = new Map()));
+  const asked = `${dirname(fromFile)}\n${source}`;
+  const before = known.get(asked);
+  if (before !== undefined) return before;
+  for (const candidate of localCandidates(fromFile, source, project)) {
+    if (!project.rewritten?.has(resolve(candidate)) && !isFile(candidate)) continue;
+    const found = isInside(project.root, candidate) ? resolve(candidate) : null;
+    known.set(asked, found);
+    return found;
   }
   return null;
+}
+
+/** The files found so far. A conversion asks for the same few thousands of times, and each time the disk would answer. */
+const resolved = new WeakMap<Project, Map<string, string | null>>();
+
+/** Every path a relative or aliased import may stand for, in the order they are tried; none for a package. */
+export function localCandidates(fromFile: string, source: string, project: Project): string[] {
+  const aliased = applyAlias(source, project);
+  if (!aliased && !source.startsWith('.')) return [];
+  const base = aliased ?? resolve(dirname(fromFile), source);
+  return [base, ...EXTENSIONS.map((e) => base + e), ...EXTENSIONS.map((e) => join(base, 'index' + e))];
 }

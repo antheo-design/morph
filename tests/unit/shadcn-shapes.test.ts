@@ -77,9 +77,9 @@ export function FieldError({ children, errors }: { children?: React.ReactNode; e
   const vue = await convert({ 'Entry.tsx': src }, 'vue');
   assert.deepEqual(vue.loud, []);
   // computed only where React's block got to it, so `errors.map` never runs on undefined
-  assert.match(vue.all, /const unique = computed\(\(\) =>\s*slots\.default \|\| !errors\?\.length\s*\? undefined/);
-  assert.match(vue.all, /const slots = useSlots\(\);/);
-  assert.match(vue.all, /v-else-if="unique!\.length == 1"/);
+  assert.match(vue.all, /const unique = computed\(\(\) =>\s*!errors\?\.length\s*\? undefined/);
+  // (whether there are children is asked in the template: a computed value would not hear of it when they come or go)
+  assert.match(vue.all, /v-else-if="\(\$slots\.default \? undefined : unique\)!\.length == 1"/);
   const svelte = await convert({ 'Entry.tsx': src }, 'svelte');
   assert.deepEqual(svelte.loud, []);
   assert.match(svelte.all, /const unique = \$derived\(\s*children \|\| !errors\?\.length\s*\? undefined/);

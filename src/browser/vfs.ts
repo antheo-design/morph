@@ -7,6 +7,12 @@
 export const VFS_ROOT = '/project';
 
 const files = new Map<string, string>();
+/** Files of Morph's own, outside the project: they stay from one conversion to the next. */
+const carried = new Map<string, string>();
+
+export function carry(p: string, contents: string): void {
+  carried.set(normalizeAbsolute(p), contents);
+}
 
 /** POSIX-normalises an absolute path: collapses `//`, `.` and `..`, drops a trailing slash, and turns `\` into `/`. */
 export function normalizeAbsolute(p: string): string {
@@ -26,11 +32,13 @@ export function setFiles(sources: Record<string, string>): void {
 }
 
 export function readVfs(p: string): string | undefined {
-  return files.get(normalizeAbsolute(p));
+  const file = normalizeAbsolute(p);
+  return files.get(file) ?? carried.get(file);
 }
 
 export function isVfsFile(p: string): boolean {
-  return files.has(normalizeAbsolute(p));
+  const file = normalizeAbsolute(p);
+  return files.has(file) || carried.has(file);
 }
 
 export function isVfsDir(p: string): boolean {

@@ -1,0 +1,8 @@
+<div class="list" #box>
+  <input [value]="text()" [attr.placeholder]="current()" (input)="typed($event)" (focus)="menu.show()" />
+  @if (menu.open()) {
+    @for (name of names(); track name) {
+      <span uiChip [name]="name" [on]="name === current()" (pick)="choose($event)"></span>
+    }
+  }
+</div>

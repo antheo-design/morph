@@ -1,9 +1,14 @@
-import { test } from 'node:test';
+import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { compile } from '../../src/index.js';
 import { checkReactNative } from '../../src/validate.js';
 import { FIXTURES, assertReactNativeClean, tempProject } from '../helpers.js';
+
+// the writer of 0.3, which MORPH_NATIVE=old still gives; what stands now is tested in tests/native
+const chosen = process.env.MORPH_NATIVE;
+before(() => void (process.env.MORPH_NATIVE = 'old'));
+after(() => void (chosen === undefined ? delete process.env.MORPH_NATIVE : (process.env.MORPH_NATIVE = chosen)));
 
 test('bare text is wrapped in <Text>, text classes move onto it, web tags and props go', async () => {
   const p = tempProject({
@@ -61,11 +66,75 @@ test('the AST check catches bare text and web tags', () => {
   assert.deepEqual(checkReactNative("import { View, Text } from 'react-native';\nexport const B = () => <View><Text>ok</Text></View>;", 'B.tsx'), []);
 });
 
+test('output is not called validated while something in it cannot run on a phone, whichever file it is in', async () => {
+  const cases: { files: Record<string, string>; entry: string; stays: RegExp; code: string }[] = [
+    {
+      files: {
+        'tokens.ts': "export const colors = { brand: 'oklch(0.7 0.1 200)', ink: 'var(--ink)' };\n",
+        'Card.tsx': "import { colors } from './tokens';\nexport function Card() {\n  return <div style={{ backgroundColor: colors.brand }}><span style={{ color: colors.ink }}>Hello</span></div>;\n}\n",
+      },
+      entry: 'Card.tsx',
+      stays: /oklch\(|var\(--ink\)/,
+      code: 'rn-colour',
+    },
+    {
+      // the file comes out as size.ts, and Metro does not look for that when it is asked for size.js
+      files: { 'size.js': 'export const SIZE = 24;\n', 'Box.jsx': "import { SIZE } from './size.js';\nexport function Box() {\n  return <div style={{ width: SIZE }} />;\n}\n" },
+      entry: 'Box.jsx',
+      stays: /from '\.\/size\.js'/,
+      code: 'rn-missing-file',
+    },
+    {
+      files: { 'Poly.tsx': "import type { ReactNode } from 'react';\nexport function Poly({ as: Tag = 'div', children }: { as?: any; children?: ReactNode }) {\n  return <Tag><span>{children}</span></Tag>;\n}\n" },
+      entry: 'Poly.tsx',
+      stays: /Tag = 'div'/,
+      code: 'rn-web-tag',
+    },
+  ];
+  for (const { files, entry, stays, code } of cases) {
+    const p = tempProject(files);
+    try {
+      const [rn] = (await compile(p.file(entry), { targets: ['react-native'] })).targets;
+      assert.ok(rn?.files.length, entry);
+      const left = rn.files.some((f) => stays.test(f.contents));
+      assert.equal(rn.diagnostics.some((d) => d.code === code && d.severity === 'error'), left, `${entry}: ${left ? 'it is still there and nothing says so' : 'it is gone and still called an error'}`);
+      if (left) assert.deepEqual([rn.validated, rn.status], [false, 'unsupported'], entry);
+
+      // what MORPH_NATIVE does not hold back converts each of them, and gives no score: it says what is lost where it is lost
+      delete process.env.MORPH_NATIVE;
+      const [now] = (await compile(p.file(entry), { targets: ['react-native'] })).targets;
+      process.env.MORPH_NATIVE = 'old';
+      assert.deepEqual([now?.validated, now?.diagnostics.filter((d) => d.severity === 'error'), now?.fidelity], [true, [], undefined], entry);
+    } finally {
+      p.remove();
+    }
+  }
+});
+
+test('hooks in a default export without a name, and in Object.assign, are no reason to refuse', async () => {
+  const p = tempProject({
+    'Count.tsx': "import { useState } from 'react';\nexport default function () {\n  const [n, setN] = useState(0);\n  return <button onClick={() => setN(n + 1)}><span>{n}</span></button>;\n}\n",
+    'Panel.tsx': "import { useState } from 'react';\nconst Header = () => <span>Title</span>;\nexport const Panel = Object.assign(() => {\n  const [open, setOpen] = useState(false);\n  return <button onClick={() => setOpen(!open)}><span>{open ? 'open' : 'closed'}</span></button>;\n}, { Header });\n",
+  });
+  try {
+    for (const name of ['Count.tsx', 'Panel.tsx']) {
+      const [rn] = (await compile(p.file(name), { targets: ['react-native'] })).targets;
+      assert.deepEqual(rn?.diagnostics.filter((d) => d.severity === 'error').map((d) => d.message), [], name);
+      assert.equal(rn?.validated, true, name);
+    }
+  } finally {
+    p.remove();
+  }
+});
+
 test('fixtures convert to React Native with no web tags and a fidelity report', async () => {
   for (const name of ['PressButton.tsx', 'TodoList.tsx', 'SpringCard.tsx']) {
     const r = await compile(join(FIXTURES, name), { targets: ['react-native'] });
     const rn = r.targets[0];
-    assert.ok(rn?.validated, name);
+    assert.ok(rn);
+    // held to what a phone runs (tests/unit/native-check-*): output with an error is never called validated
+    assert.equal(rn.validated, !rn.diagnostics.some((d) => d.severity === 'error'), name);
+    if (name === 'PressButton.tsx') assert.ok(rn.validated, name);
     for (const f of rn.files) if (f.path.endsWith('.tsx')) assertReactNativeClean(f);
     assert.ok(rn.fidelity && rn.fidelity.score >= 0 && rn.fidelity.score <= 100);
   }

@@ -8,6 +8,8 @@
  * - node:fs, node:path, node:url, node:os: shims over an in-memory file system (src/browser/shims, src/browser/vfs.ts)
  * - node:crypto (sha256 only), node:https, node:zlib: the font modules import them; only sha256 is real (shims/crypto.ts, shims/net.ts)
  * - process, Buffer: the few pieces the dependencies read (src/browser/shims/globals.ts)
+ * - node:module: the React Native writer asks a project for Tailwind and tailwind-merge; it gets the ones Morph carries, and
+ *   nothing else is installed (src/browser/shims/module.ts). A configuration file is code, so it is not run and that is said
  * - prettier: its standalone build with the TypeScript, estree, HTML and PostCSS plugins
  * - typescript: a stub; the type oracle degrades to written types (src/browser/shims/typescript.ts). The one exception is
  *   --extract-ui, whose type checker is a second script, morph-types.<hash>.js (TypeScript itself with the standard library
@@ -15,10 +17,13 @@
  * - esbuild (transformSync, for .svelte.ts modules): a Babel type stripper (src/browser/shims/esbuild.ts)
  * - targets/angular/ngc.ts: a stub, with the file's own pure `libraryNeeds` carried over from the source at build time;
  *   Angular output is emitted but not compiled in the browser
+ * - native-check/index.ts: the few checks of React Native output Babel can answer; the rest is said to be unchecked
+ *   (src/browser/shims/native-check.ts)
  * - verify/, ai/, playwright, the CLI and batch: never imported by the browser entry
  *
  *   node packages/morph/scripts/build-browser.mjs            # minified worker into public/morph/
  *   node packages/morph/scripts/build-browser.mjs --esm out.mjs   # also an ESM build of convertSource, for Node tests
+ *   node packages/morph/scripts/build-browser.mjs --esm-only out.mjs   # that one alone, and nothing in public/morph/
  */
 import { build } from 'esbuild';
 import { readdirSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
@@ -46,15 +51,19 @@ const SHIMS = {
   typescript: join(shims, 'typescript.ts'),
   prettier: join(shims, 'prettier.ts'),
   esbuild: join(shims, 'esbuild.ts'),
+  module: join(shims, 'module.ts'),
 };
 
 /** Swaps Node built-ins, TypeScript, Prettier and the Angular compiler for the browser shims; refuses what must not ship. */
 const browserShims = {
   name: 'morph-browser-shims',
   setup(b) {
-    b.onResolve({ filter: /^(node:)?(fs|path|url|os|crypto|https|zlib)$/ }, (args) => ({ path: SHIMS[args.path.replace(/^node:/, '')] }));
+    b.onResolve({ filter: /^(node:)?(fs|path|url|os|crypto|https|zlib|module)$/ }, (args) => ({ path: SHIMS[args.path.replace(/^node:/, '')] }));
     // extract-UI's type checker gets the real TypeScript (a second script, see below); everything else the stub
     b.onResolve({ filter: /^(typescript|prettier|esbuild)$/ }, (args) => ({ path: args.path === 'typescript' && /extract-ui-types/.test(args.importer) ? join(shims, 'ts-slice.ts') : SHIMS[args.path] }));
+    // a package's file as text: morph-text:<package>/<file>
+    b.onResolve({ filter: /^morph-text:/ }, (args) => ({ path: join(morph, 'node_modules', args.path.slice('morph-text:'.length)), namespace: 'morph-text' }));
+    b.onLoad({ filter: /.*/, namespace: 'morph-text' }, (args) => ({ contents: readFileSync(args.path, 'utf8'), loader: 'text' }));
     // any import of the Angular compiler step (`./angular/ngc.js` from the pipeline, `./ngc.js` from the Angular emitter)
     b.onResolve({ filter: /(^|[\\/])ngc(\.js)?$/ }, (args) => (/angular/.test(args.resolveDir) || /angular[\\/]ngc/.test(args.path) ? { path: join(shims, 'ngc.ts') } : undefined));
     // the stub plus the one pure function of the real file the emitter calls, cut out of the source so it cannot drift
@@ -65,6 +74,8 @@ const browserShims = {
       return { contents: readFileSync(join(shims, 'ngc.ts'), 'utf8') + '\n' + real.slice(at), loader: 'ts', resolveDir: shims };
     });
     b.onResolve({ filter: /typecheck[\\/]index(\.js)?$/ }, () => ({ path: join(shims, 'typecheck.ts') }));
+    // the checks of React Native output need TypeScript and the native packages: the shim keeps the ones Babel can answer
+    b.onResolve({ filter: /(^|[\\/])index(\.js)?$/ }, (args) => (/native-check[\\/]index/.test(args.path) || /native-check$/.test(args.resolveDir) ? { path: join(shims, 'native-check.ts') } : undefined));
     b.onResolve({ filter: /^(playwright|playwright-core|@angular\/compiler-cli|pixelmatch|pngjs)($|\/)|[\\/](verify|ai)[\\/]/ }, (args) => ({
       errors: [{ text: `${args.path} must not be in the browser build (imported by ${args.importer})` }],
     }));
@@ -86,6 +97,19 @@ const common = {
 };
 
 const kb = (n) => `${(n / 1024).toFixed(0)} KB`;
+
+/** The same bundle as a module that exports convertSource, so a test can run it in Node. */
+async function buildEsm(to) {
+  const outfile = resolve(to);
+  await build({ ...common, minify: false, entryPoints: [join(morph, 'src', 'browser.ts')], format: 'esm', outfile, metafile: false });
+  console.log(`ESM build for tests: ${outfile} (${kb(readFileSync(outfile).length)})`);
+}
+
+const esmOnly = process.argv.indexOf('--esm-only');
+if (esmOnly > 0) {
+  await buildEsm(process.argv[esmOnly + 1]);
+  process.exit();
+}
 
 // a classic worker has no import.meta: the one module that reads it (typecheck/host.ts, for its package folder) gets a fixed URL
 const result = await build({ ...common, define: { ...common.define, 'import.meta.url': '"file:///morph/"' }, entryPoints: [join(morph, 'src', 'browser', 'worker.ts')], format: 'iife', write: false, outfile: 'morph-worker.js' });
@@ -189,8 +213,4 @@ console.log(`public/morph/${typesName}: ${kb(typesCode.length)} raw, ${kb(typesG
 for (const [pkg, bytes] of [...byPackage].sort((a, b) => b[1] - a[1]).slice(0, 12)) console.log(`  ${pkg.padEnd(28)} ${kb(bytes)}`);
 
 const esmAt = process.argv.indexOf('--esm');
-if (esmAt > 0 && process.argv[esmAt + 1]) {
-  const outfile = resolve(process.argv[esmAt + 1]);
-  await build({ ...common, minify: false, entryPoints: [join(morph, 'src', 'browser.ts')], format: 'esm', outfile, metafile: false });
-  console.log(`ESM build for tests: ${outfile} (${kb(readFileSync(outfile).length)})`);
-}
+if (esmAt > 0 && process.argv[esmAt + 1]) await buildEsm(process.argv[esmAt + 1]);

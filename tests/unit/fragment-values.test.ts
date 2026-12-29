@@ -64,7 +64,7 @@ test('an element value the markup tests reads as its presence (each element is t
   const vue = file(out.get('vue'), 'Notice.vue');
   // markup a parent passes arrives as the slot, a value as the prop: the test reads whichever was passed
   assert.match(vue, /v-if="custom \?\? \$slots\.custom \?\? \(kind === 'ok' \? true : null\)"/);
-  assert.match(vue, /:data-bare="!\(custom \?\? \(kind === 'ok' \? true : null\)\) \? '' : undefined"/);
+  assert.match(vue, /:data-bare="!\(custom \?\? \$slots\.custom \?\? \(kind === 'ok' \? true : null\)\) \? '' : undefined"/);
   // the name `icon` is gone: nothing reads an undeclared value
   assert.doesNotMatch(vue, /"icon|!icon|\{\{ icon/);
   const svelte = file(out.get('svelte'), 'Notice.svelte');

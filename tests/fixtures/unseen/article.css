@@ -1,0 +1,15 @@
+.post { max-width: 65ch; font-family: Georgia, serif; color: #222; }
+.post h1 { font-size: clamp(1.75rem, 5vw, 3rem); line-height: 1.1; margin-bottom: .5em; }
+.post h1 + .lead { color: #555; font-size: 1.125rem; }
+.post p { margin: 0 0 1em; }
+.post p > em { color: #b45309; }
+.post blockquote { margin: 1em 0; padding-left: 1em; border-left: 4px solid #ddd; color: #666; font-style: italic; }
+.post blockquote p:last-of-type { margin-bottom: 0; }
+.post blockquote cite { font-style: normal; font-size: .8em; }
+.post ul li::marker { color: #b45309; }
+.post code { background: #f3f4f6; border-radius: 4px; padding: 0 .25em; }
+.post a { color: #b45309; text-decoration: underline; text-underline-offset: 2px; }
+.post .tags { display: flex; flex-wrap: wrap; gap: .5rem; list-style: none; padding: 0; }
+.post .tags li { background: #fef3c7; border-radius: 4px; font-size: .75rem; padding: 2px 6px; }
+.post hr { border: 0; border-top: 1px solid #eee; margin: 2rem 0; }
+.post figure { margin: 0; } .post figcaption { font-size: .8rem; color: #777; text-align: center; }

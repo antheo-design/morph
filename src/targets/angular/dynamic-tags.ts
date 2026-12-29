@@ -6,12 +6,14 @@ import { MOTION_PROPS, MOTION_UNCONVERTED } from './motion.js';
 /**
  * A tag held in a variable whose values are a known set of elements. An Angular template names every tag it writes, so
  * the element is an `@switch` over the value with one branch per tag; each branch writes the same attributes, and the
- * children once, in an `<ng-template>` every branch renders. Exact for two sources:
+ * children once, in an `<ng-template>` every branch renders. Exact for these sources:
  * - a prop typed as a union of tag names (`as?: 'h1' | 'p'`, or a type alias of the file naming one), with a default
  *   or required: the value is always one of them;
  * - a lookup in a constant object of the file (`const els = { p: motion.p, span: 'span' }`, `els[as]`) whose values
  *   are intrinsic or motion elements, which React's checker accepted (an index outside its keys types the lookup as
- *   `any` in strict mode, and the lookup is then not converted): each key is a branch rendering its value's element.
+ *   `any` in strict mode, and the lookup is then not converted): each key is a branch rendering its value's element;
+ * - a choice between names (`href ? 'a' : 'button'`), a name with such a prop before it (`as || 'div'`), and a heading of
+ *   a level (`h${level}`).
  */
 export interface TagChoice {
   /** the value the branches test (the prop, the lookup's key) */
@@ -78,6 +80,24 @@ function tableElement(value: t.Node, mod: ModuleIR): { tag: string; motion: bool
   return null;
 }
 
+const HEADINGS = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
+
+/** Every tag a value may name; null when it may be anything else. */
+function namesOf(value: t.Expression, comp: ComponentIR, mod: ModuleIR): string[] | null {
+  const at = bare(value);
+  if (t.isStringLiteral(at)) return [at.value];
+  const both = (one: t.Expression, other: t.Expression): string[] | null => {
+    const [a, b] = [namesOf(one, comp, mod), namesOf(other, comp, mod)];
+    return a && b && [...a, ...b];
+  };
+  if (t.isConditionalExpression(at)) return both(at.consequent, at.alternate);
+  if (t.isLogicalExpression(at) && at.operator !== '&&') return both(at.left, at.right);
+  // a heading has a level from 1 to 6: there are no other elements of such a name
+  if (t.isTemplateLiteral(at) && at.expressions.length === 1 && at.quasis[0]?.value.raw === 'h' && !at.quasis[1]?.value.raw) return HEADINGS;
+  const prop = t.isIdentifier(at) ? comp.props.find((p) => p.local === at.name) : undefined;
+  return prop ? literalTags(comp.declared.get(prop.key)?.type ?? prop.type, mod) : null;
+}
+
 /** `typed`: whether React's checker gave a source expression a type (not `any`: a string type, or components). */
 export function tagChoice(comp: ComponentIR, mod: ModuleIR, name: string, typed: (e: t.Expression) => boolean): TagChoice | null {
   // a prop typed as a union of tag names
@@ -95,6 +115,8 @@ export function tagChoice(comp: ComponentIR, mod: ModuleIR, name: string, typed:
   for (const item of comp.items) {
     if (item.kind !== 'derived' || !t.isIdentifier(item.id, { name }) || !item.init) continue;
     const lookup = bare(item.init);
+    const names = namesOf(lookup, comp, mod);
+    if (names && !names.some((x) => !TAG.test(x) || FIELDS.has(x))) return { subject: Object.assign(t.identifier(name), { loc: null }), cases: [...new Set(names)].map((x) => ({ value: x, tag: x, motion: false })) };
     if (!t.isMemberExpression(lookup) || !lookup.computed || !t.isIdentifier(lookup.object) || !t.isExpression(lookup.property)) return null;
     const table = constTable(mod, lookup.object.name);
     if (!table || !table.properties.length || !typed(lookup)) return null;

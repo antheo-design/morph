@@ -29,6 +29,21 @@ function repeatable(e: t.Expression): boolean {
   return false;
 }
 
+const CHANGES = /^(random|now|push|pop|shift|unshift|splice|sort|reverse|set|add|delete|clear|next|randomUUID|getRandomValues)$/;
+/** Whether an expression changes nothing and says the same each time it is worked out. */
+function onlyReads(e: t.Expression): boolean {
+  let does = true;
+  t.traverseFast(e, (n) => {
+    if (t.isAssignmentExpression(n) || t.isUpdateExpression(n) || t.isNewExpression(n) || t.isAwaitExpression(n) || t.isYieldExpression(n) || t.isObjectExpression(n) || t.isUnaryExpression(n, { operator: 'delete' })) does = false;
+    else if (t.isCallExpression(n) || t.isOptionalCallExpression(n)) {
+      const { callee } = n;
+      const name = t.isIdentifier(callee) ? callee.name : (t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)) && t.isIdentifier(callee.property) ? callee.property.name : 'set';
+      if (CHANGES.test(name) || /^(set|use)[A-Z]/.test(name)) does = false;
+    }
+  });
+  return does;
+}
+
 /** How often a fragment reads a name: a read inside one of its loops counts as many. */
 function readsOf(def: FragmentDef, name: string): number {
   let count = 0;
@@ -111,7 +126,7 @@ export function fold(e: t.Expression): t.Expression {
   const out = transform(e, (n) => {
     if (t.isUnaryExpression(n) && n.operator === '!') {
       const arg = inner(n.argument);
-      return t.isBooleanLiteral(arg) ? t.booleanLiteral(!arg.value) : null;
+      return t.isBooleanLiteral(arg) ? t.booleanLiteral(!arg.value) : nothing(arg) ? t.booleanLiteral(true) : null;
     }
     if (t.isConditionalExpression(n)) {
       const test = inner(n.test);
@@ -130,9 +145,20 @@ export function fold(e: t.Expression): t.Expression {
   return t.isExpression(out) ? out : e;
 }
 
+/** What stands for markup a caller gives: `true`, or `test ? true : undefined` for markup it gives while a test holds. */
+const isGivenMarkup = (e: t.Node): boolean => t.isBooleanLiteral(e, { value: true }) || (t.isConditionalExpression(e) && t.isBooleanLiteral(e.consequent, { value: true }) && t.isIdentifier(e.alternate, { name: 'undefined' }));
+
 /** A test folded where only its truthiness counts (`x && false` is false there). */
 function foldTest(e: t.Expression): t.Expression {
   const f = fold(e);
+  if (t.isConditionalExpression(f) && isGivenMarkup(f)) return f.test;
+  if (t.isBinaryExpression(f) && t.isUnaryExpression(f.left, { operator: 'typeof' }) && isGivenMarkup(f.left.argument) && t.isStringLiteral(f.right)) return t.booleanLiteral(/^!/.test(f.operator));
+  if (t.isBinaryExpression(f) && /^[!=]==?$/.test(f.operator) && isGivenMarkup(f.left) && (t.isNullLiteral(f.right) || t.isIdentifier(f.right, { name: 'undefined' }))) {
+    const isThere = f.operator.startsWith('!');
+    if (t.isBooleanLiteral(f.left)) return t.booleanLiteral(isThere);
+    const { test } = f.left as t.ConditionalExpression;
+    return isThere ? test : t.unaryExpression('!', test);
+  }
   if (t.isLogicalExpression(f) && f.operator !== '??') {
     const left = foldTest(f.left);
     const right = foldTest(f.right);
@@ -154,7 +180,7 @@ function foldTest(e: t.Expression): t.Expression {
 }
 
 /** Drops the branches a literal test rules out, folding every test and value on the way. */
-function settle(n: TNode): TNode[] {
+export function settle(n: TNode): TNode[] {
   switch (n.type) {
     case 'if': {
       const branches: typeof n.branches = [];
@@ -202,9 +228,10 @@ interface Place {
 
 /**
  * Writes every call of the component's fragments in place, in its template. Returns the calls left as they were, with
- * the reason.
+ * the reason. `canRepeat`: a value a template has no place to hold may be worked out at each read (Angular, which has no
+ * other form for the call).
  */
-export function writeFragmentsInPlace(comp: ComponentIR): FragmentFailure[] {
+export function writeFragmentsInPlace(comp: ComponentIR, canRepeat = false): FragmentFailure[] {
   const failures: FragmentFailure[] = [];
   if (!comp.fragments.length) return failures;
   const defs = new Map(comp.fragments.map((f) => [f.name, f]));
@@ -233,7 +260,8 @@ export function writeFragmentsInPlace(comp: ComponentIR): FragmentFailure[] {
     const lets: t.VariableDeclaration[] = [];
     const bind = (name: string, value: t.Expression): void => {
       const reads = readsOf(def, name);
-      if (reads <= 1 || repeatable(value)) {
+      // (outside a loop row a template has no place for it: what only reads is worked out again where it is read)
+      if (reads <= 1 || repeatable(value) || (canRepeat && !(place.row && place.always) && onlyReads(value))) {
         map.set(name, value);
         return;
       }

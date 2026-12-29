@@ -26,13 +26,12 @@ test('Framer Motion → motion-v (Vue), the motion action (Svelte), Reanimated (
   // no exit in this conversion: the file has no exit transition either
   assert.doesNotMatch(action, /motionExit|presences|exit\?:/);
   const rn = byTarget['react-native']?.files.find((f) => f.path.endsWith('SpringCard.tsx'))?.contents ?? '';
-  assert.match(rn, /from 'react-native-reanimated'/);
-  assert.match(rn, /useSharedValue\(/);
-  assert.match(rn, /withSpring\(/);
-  assert.match(rn, /useAnimatedStyle\(/);
-  assert.match(rn, /onPressIn=/);
+  assert.match(rn, /import \{ MotionView \} from '\.\.\/morph-native\/motion-elements'/);
+  assert.match(rn, /<MotionView[^]*initial=\{[^]*whileTap=\{/);
+  assert.match(byTarget['react-native']?.files.find((f) => f.path.endsWith('morph-native/motion-element.tsx'))?.contents ?? '', /from 'react-native-reanimated'/);
   for (const t of r.targets) {
-    assert.ok(t.validated, t.target);
+    // React Native output is held to what a phone runs (tests/unit/native-check-*): with an error it is not validated
+    assert.equal(t.validated, t.target !== 'react-native' || !t.diagnostics.some((d) => d.severity === 'error'), t.target);
     assertAllCompile(t.target, t.files);
   }
 });
@@ -55,15 +54,14 @@ test('motion hooks map to motion-v in Vue and the motion package in Svelte', asy
   }
 });
 
-test('unconvertible motion features are reported, not silently dropped', async () => {
+test('a shared layout and a drag are played by Svelte and by React Native', async () => {
   const p = tempProject({ 'Shared.tsx': "import { motion } from 'framer-motion';\nexport function Shared({ id }: { id: string }) { return <motion.div layoutId={id} drag className=\"h-4 w-4\" />; }\n" });
   try {
     const r = await compile(p.file('Shared.tsx'), { targets: ['svelte', 'react-native'] });
-    // (v0.2 M2: React Native still reports them)
-    for (const t of r.targets.filter((x) => x.target === 'react-native')) {
-      assert.notEqual(t.status, 'clean', t.target);
-      assert.ok(t.diagnostics.some((d) => /motion/.test(d.code)), t.target);
-    }
+    const native = r.targets.find((x) => x.target === 'react-native');
+    // what the app has to bring for any drag
+    assert.deepEqual(native?.diagnostics.filter((d) => d.severity !== 'info').map((d) => d.code), ['native-root']);
+    assert.match(native?.files.find((f) => f.path === 'Shared.tsx')?.contents ?? '', /drag: DragSurface,[^]*layout: useLayoutMoves,[^]* layoutId=\{id\} drag/);
     // Svelte plays layoutId and drag since v0.2 M2 (motion-layout.ts)
     const svelte = r.targets.find((x) => x.target === 'svelte');
     assert.equal(svelte?.status, 'clean', JSON.stringify(svelte?.diagnostics));

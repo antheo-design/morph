@@ -105,7 +105,7 @@ test('Vue: React nativeEvent reads become the DOM event Vue hands the handler', 
   const out = file(r, 'Keys.vue');
   assert.doesNotMatch(out, /nativeEvent/);
   assert.match(out, /e\.isComposing/);
-  assert.match(out, /\(e as PointerEvent\)\.pointerType/);
+  assert.match(out, /\(e as (?:Event as )?PointerEvent\)\.pointerType/);
   assertAllCompile('vue', r.files);
 });
 
@@ -191,4 +191,21 @@ test('Vue: a props object spread after explicit props carries props-spread', asy
   ].join('\n');
   const r = await vue({ 'Outer.tsx': src }, 'Outer.tsx');
   assert.ok(warnings(r).some((w) => w.startsWith('props-spread:') && w.includes('"label"')), warnings(r).join(' | '));
+});
+
+test('Vue: a cast in two steps goes or stays as one', async () => {
+  const keys = [
+    "import { useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';",
+    'function Track({ keys }: { keys: (e: KeyboardEvent) => void }) {',
+    '  return <input aria-label="track" onKeyDown={(e) => keys(e.nativeEvent)} />;',
+    '}',
+    'export function Keys() {',
+    "  const [last, setLast] = useState('');",
+    '  const onKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => setLast(e.key);',
+    '  return <div><Track keys={(e) => onKeyDown(e as unknown as ReactKeyboardEvent<HTMLDivElement>)} /><p>{last}</p></div>;',
+    '}',
+  ].join('\n');
+  const r = await vue({ 'Keys.tsx': keys }, 'Keys.tsx');
+  assert.deepEqual(warnings(r), []);
+  assert.doesNotMatch(file(r, 'Keys.vue'), /as unknown\)/);
 });

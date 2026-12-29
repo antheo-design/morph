@@ -1,13 +1,12 @@
 /**
- * @antheo/morph: compile animated React UI components to Vue 3, Svelte 5 and React Native, and verify the web output
+ * @antheo/morph: compile React UI components to Vue 3, Svelte 5, Angular and React Native, and verify the web output
  * against the React original, pixel by pixel, in a sandboxed headless Chromium. Everything here works offline.
  */
-import { resolve } from 'node:path';
 import type { AnalyzeResult, BatchOptions, BatchReport, CompileOptions, CompileResult, ProjectOptions, VerifyOptions, VerifyResult } from './types.js';
-import { makeProject } from './analyzer/deps.js';
-import { buildAnalysis } from './analyzer/manifest.js';
-import { buildGraph, compileFile } from './pipeline.js';
+import { analyzeFile } from './analyze.js';
+import { compileFile } from './pipeline.js';
 import { runBatch } from './batch.js';
+import { proveFiles, type ProveOptions, type ProveResult } from './any/index.js';
 import { runVerify } from './verify/runner.js';
 import { runRepair, type AssistOptions, type RepairOptions, type RepairResult } from './ai/repair.js';
 import { runGate, type GateOptions, type GateResult } from './gate.js';
@@ -17,19 +16,28 @@ import { publishFolder, type PublishOptions, type PublishResult } from './regist
 export type * from './types.js';
 export type { AssistGate, AssistOptions, AssistRequest, AssistStop, AssistWriter, RepairAttempt, RepairOptions, RepairResult } from './ai/repair.js';
 export { TARGETS } from './types.js';
+export { accept, judge, keepRule, learn, loadRules, readRule, teach, type AcceptOptions, type Decision, type Hole, type Judged, type Learned, type Taught, type LearnOptions, type Loaded, type Rule, type RuleRequest, type RuleWriter } from './learns/index.js';
+export { convertAny, proveConversion, type AnyOptions, type AnyResult, type AnyTarget, type AnyTargetResult, type Compared, type ComparedPart, type ProveOptions, type ProveResult } from './any/index.js';
+export { compileMorph, convertMorph, openMorph, reactOf, saveMorph, type ConvertOptions, type MorphFile, type SavedMorph } from './morph-file/index.js';
 export { readFolderList } from './batch.js';
 export { glslToSksl } from './targets/react-native/skia.js';
 export { cleanup } from './utils/cleanup.js';
 
 /** What a component file is made of: components, props, hooks, imports, web features and every finding. */
 export async function analyze(file: string, options: ProjectOptions = {}): Promise<AnalyzeResult> {
-  const entry = resolve(file);
-  const project = makeProject(entry, options);
-  const { nodes, diagnostics } = buildGraph(entry, project);
-  return buildAnalysis(entry, nodes, project, diagnostics);
+  return analyzeFile(file, options);
 }
 
-/** Compiles a component file (and the local files it imports) to Vue 3, Svelte 5 and React Native. */
+/**
+ * Compares a component with files of another framework that are to do the same, whoever wrote them: Morph, a person or a
+ * model. State, handlers, effects and markup are matched part by part; no browser is opened and nothing is run. The verdict
+ * is `proved` only when every part is. See the README, "Proof".
+ */
+export async function prove(file: string, others: string | readonly string[], options: ProveOptions = {}): Promise<ProveResult> {
+  return proveFiles(file, typeof others === 'string' ? [others] : others, options);
+}
+
+/** Compiles a component file (and the local files it imports) to Vue 3, Svelte 5, Angular or React Native. */
 export async function compile(file: string, options: CompileOptions = {}): Promise<CompileResult> {
   return compileFile(file, options);
 }

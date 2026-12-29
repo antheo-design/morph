@@ -1,6 +1,6 @@
 {
   "name": "@antheo/morph",
-  "version": "0.3.10",
+  "version": "0.4.0",
   "description": "Compile animated React UI components to Vue 3, Svelte 5, Angular and React Native, and verify the web output pixel by pixel in a sandboxed browser.",
   "license": "FSL-1.1-MIT",
   "repository": {
@@ -69,6 +69,7 @@
     "@internationalized/date": "^3.12.4",
     "@lucide/svelte": "^1.84.0",
     "@lucide/vue": "^1.84.0",
+    "@types/react": "^19.3.3",
     "@ui-sdk/core": "0.1.0-beta.24",
     "@ui-sdk/svelte": "0.1.0-beta.24",
     "@ui-sdk/vue": "0.1.0-beta.24",
@@ -76,6 +77,7 @@
     "@vue/compiler-sfc": "^3.5.46",
     "@vue/language-core": "3.3.14",
     "bits-ui": "^2.22.0",
+    "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cn": "^0.5.2",
     "esbuild": "^0.28.2",
@@ -86,6 +88,7 @@
     "pixelmatch": "^8.0.0",
     "pngjs": "^7.0.0",
     "prettier": "^3.10.1",
+    "radix-ui": "^1.8.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "reka-ui": "^2.12.0",
@@ -117,11 +120,8 @@
     "@types/babel__traverse": "^7.28.0",
     "@types/node": "^26.6.11",
     "@types/pngjs": "^6.0.5",
-    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "class-variance-authority": "^0.7.1",
     "next": "16.3.3",
-    "radix-ui": "^1.8.1",
     "react-resizable-panels": "^4.27.0",
     "vaul": "^1.1.2"
   }

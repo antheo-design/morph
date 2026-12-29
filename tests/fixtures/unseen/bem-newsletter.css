@@ -1,0 +1,9 @@
+.newsletter { max-width: 420px; padding: 24px; border-radius: 16px; background: linear-gradient(135deg, #fdfbfb, #ebedee); }
+.newsletter--done { text-align: center; color: #065f46; }
+.newsletter__title { margin: 0 0 12px; font-size: 20px; }
+.newsletter__row { display: flex; border: 1px solid #ccc; border-radius: 10px; overflow: hidden; background: #fff; }
+.newsletter__row--error { border-color: #dc2626; }
+.newsletter__row:focus-within { border-color: #2563eb; }
+.newsletter__input { flex: 1; min-width: 0; border: 0; padding: 12px; font: inherit; outline: none; }
+.newsletter__button { border: 0; padding: 0 18px; background: #2563eb; color: #fff; font-weight: 600; }
+.newsletter__error { margin: 8px 0 0; font-size: 13px; color: #dc2626; }

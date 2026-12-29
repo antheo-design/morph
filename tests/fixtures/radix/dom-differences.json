@@ -766,7 +766,69 @@
       "differences": []
     },
     "svelte": {
-      "refused": "mapped, browser proof not passed: the open card matched React at 50.55% after a hover and 59.64% after a focus"
+      "why": "bits-ui gives the trigger role=\"button\" with aria-haspopup and aria-expanded, so the facts name the link as a button with an aria-expanded of its own. Its data-state and the focus are the same as React's.",
+      "differences": [
+        {
+          "step": "hover the link",
+          "fact": "link \"@nextjs\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "hover the link",
+          "fact": "button \"@nextjs\" aria-expanded",
+          "react": null,
+          "actual": "true"
+        },
+        {
+          "step": "hover the link",
+          "fact": "button \"@nextjs\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "Escape closes it",
+          "fact": "link \"@nextjs\" data-state",
+          "react": "closed",
+          "actual": null
+        },
+        {
+          "step": "Escape closes it",
+          "fact": "button \"@nextjs\" aria-expanded",
+          "react": null,
+          "actual": "false"
+        },
+        {
+          "step": "Escape closes it",
+          "fact": "button \"@nextjs\" data-state",
+          "react": null,
+          "actual": "closed"
+        },
+        {
+          "step": "focus the link",
+          "fact": "link \"@nextjs\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "focus the link",
+          "fact": "focus",
+          "react": "link \"@nextjs\"",
+          "actual": "button \"@nextjs\""
+        },
+        {
+          "step": "focus the link",
+          "fact": "button \"@nextjs\" aria-expanded",
+          "react": null,
+          "actual": "true"
+        },
+        {
+          "step": "focus the link",
+          "fact": "button \"@nextjs\" data-state",
+          "react": null,
+          "actual": "open"
+        }
+      ]
     }
   },
   "ScrollArea": {
@@ -1213,6 +1275,144 @@
       "refused": "a click on the open trigger the pointer is over closes the menu in Radix, while bits-ui keeps it open"
     }
   },
+  "DropdownMenuChecks": {
+    "vue": {
+      "why": "When the menu is opened with Enter, Radix moves focus to the first menuitem, while reka-ui focuses the menu content itself.",
+      "differences": [
+        {
+          "step": "open it with Enter",
+          "fact": "focus",
+          "react": "menuitem \"Reload ⌘R\"",
+          "actual": "menu \"Open menu\""
+        }
+      ]
+    },
+    "svelte": {
+      "why": "bits-ui's DropdownMenu.Content has no aria-labelledby pointing at the trigger, so the open menu (its data-state and, after a click, its focus) is named by its own text instead of \"Open menu\".",
+      "differences": [
+        {
+          "step": "open the menu",
+          "fact": "menu \"Open menu\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "open the menu",
+          "fact": "focus",
+          "react": "menu \"Open menu\"",
+          "actual": "menu \"Reload ⌘RShow bookmarksPeoplePedro DuarteColm Tuite\""
+        },
+        {
+          "step": "open the menu",
+          "fact": "menu \"Reload ⌘RShow bookmarksPeoplePedro DuarteColm Tuite\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "ArrowDown 1 of 2",
+          "fact": "menu \"Open menu\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "ArrowDown 1 of 2",
+          "fact": "menu \"Reload ⌘RShow bookmarksPeoplePedro DuarteColm Tuite\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "ArrowDown 2 of 2",
+          "fact": "menu \"Open menu\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "ArrowDown 2 of 2",
+          "fact": "menu \"Reload ⌘RShow bookmarksPeoplePedro DuarteColm Tuite\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "open it again",
+          "fact": "menu \"Open menu\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "open it again",
+          "fact": "focus",
+          "react": "menu \"Open menu\"",
+          "actual": "menu \"Reload ⌘RShow bookmarksPeoplePedro DuarteColm Tuite\""
+        },
+        {
+          "step": "open it again",
+          "fact": "menu \"Reload ⌘RShow bookmarksPeoplePedro DuarteColm Tuite\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "ArrowDown 1 of 4",
+          "fact": "menu \"Open menu\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "ArrowDown 1 of 4",
+          "fact": "menu \"Reload ⌘RShow bookmarksPeoplePedro DuarteColm Tuite\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "ArrowDown 2 of 4",
+          "fact": "menu \"Open menu\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "ArrowDown 2 of 4",
+          "fact": "menu \"Reload ⌘RShow bookmarksPeoplePedro DuarteColm Tuite\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "ArrowDown 3 of 4",
+          "fact": "menu \"Open menu\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "ArrowDown 3 of 4",
+          "fact": "menu \"Reload ⌘RShow bookmarksPeoplePedro DuarteColm Tuite\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "ArrowDown 4 of 4",
+          "fact": "menu \"Open menu\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "ArrowDown 4 of 4",
+          "fact": "menu \"Reload ⌘RShow bookmarksPeoplePedro DuarteColm Tuite\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "open it with Enter",
+          "fact": "menu \"Open menu\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "open it with Enter",
+          "fact": "menu \"Reload ⌘RShow bookmarksPeoplePedro DuarteColm Tuite\" data-state",
+          "react": null,
+          "actual": "open"
+        }
+      ]
+    }
+  },
   "ContextMenu": {
     "vue": {
       "differences": []
@@ -1329,6 +1529,92 @@
           "actual": "closed"
         }
       ]
+    }
+  },
+  "Popover": {
+    "vue": {
+      "why": "reka-ui names the open popover by its trigger (aria-labelledby), where Radix gives it no name of its own, so the facts call it by its words. When nothing in it takes the focus, reka-ui leaves the focus on the trigger, where Radix moves it to the popover.",
+      "differences": [
+        {
+          "step": "open the fields",
+          "fact": "dialog \"Width\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "open the fields",
+          "fact": "dialog \"Size\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "open the words",
+          "fact": "dialog \"Words only\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "open the words",
+          "fact": "focus",
+          "react": "dialog \"Words only\"",
+          "actual": "button \"About\""
+        },
+        {
+          "step": "open the words",
+          "fact": "dialog \"About\" data-state",
+          "react": null,
+          "actual": "open"
+        }
+      ]
+    },
+    "svelte": {
+      "differences": []
+    }
+  },
+  "PopoverAnchor": {
+    "vue": {
+      "why": "reka-ui names the open popover by its trigger (aria-labelledby), where Radix gives it no name of its own, so the facts call it by its words. When nothing in it takes the focus, reka-ui leaves the focus on the trigger, where Radix moves it to the popover.",
+      "differences": [
+        {
+          "step": "open it at the anchor",
+          "fact": "dialog \"Placed by the anchor\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "open it at the anchor",
+          "fact": "focus",
+          "react": "dialog \"Placed by the anchor\"",
+          "actual": "button \"Open\""
+        },
+        {
+          "step": "open it at the anchor",
+          "fact": "dialog \"Open\" data-state",
+          "react": null,
+          "actual": "open"
+        },
+        {
+          "step": "open it at the trigger",
+          "fact": "dialog \"Placed by the anchor\" data-state",
+          "react": "open",
+          "actual": null
+        },
+        {
+          "step": "open it at the trigger",
+          "fact": "focus",
+          "react": "dialog \"Placed by the anchor\"",
+          "actual": "button \"Open\""
+        },
+        {
+          "step": "open it at the trigger",
+          "fact": "dialog \"Open\" data-state",
+          "react": null,
+          "actual": "open"
+        }
+      ]
+    },
+    "svelte": {
+      "differences": []
     }
   }
 }

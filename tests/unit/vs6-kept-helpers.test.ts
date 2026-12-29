@@ -121,7 +121,7 @@ test('ref={undefined} on an element of a component written in place attaches not
   const s = fileOf(svelte, 'Table.svelte');
   assert.doesNotMatch(v, /undefined\(el/);
   assert.doesNotMatch(s, /= undefined; set\(node\)/);
-  assert.match(v, /<input\s+type="checkbox"/);
+  assert.match(v, /<input\s+v-controlled\s+type="checkbox"/);
 });
 
 test('a helper that reads the other helper as a value (not where it renders) keeps its error', async () => {
@@ -231,7 +231,7 @@ test('Svelte: a layout effect runs after the DOM update ($effect), as useLayoutE
   const { svelte } = await both({ 'Picker.tsx': CONTROLLED }, 'Picker.tsx');
   assert.equal(svelte.status, 'clean', problems(svelte));
   const s = fileOf(svelte, 'Picker.svelte');
-  assert.match(s, /\$effect\(\(\) => \{\s*if \(all\.current\) all\.current\.indeterminate = some && !every;/);
+  assert.match(s, /\$effect\(\(\) => \{\s*void \[items, pickedIn\];\s*if \(all\.current\) all\.current\.indeterminate = some && !every;/);
   assert.doesNotMatch(s, /\$effect\.pre/);
 });
 
@@ -239,8 +239,8 @@ test('Svelte: a hook that returns a tuple its code keeps in a derived value hand
   const { svelte } = await both({ 'Picker.tsx': CONTROLLED }, 'Picker.tsx');
   const s = fileOf(svelte, 'Picker.svelte');
   // the callers read value[0] and value[1]: both are there, never `{ value }`
-  assert.match(s, /get 0\(\) \{\s*return \w+\[0\];\s*\}/);
-  assert.match(s, /get 1\(\) \{\s*return \w+\[1\];\s*\}/);
+  assert.match(s, /get 0\(\) \{\s*return \w+;\s*\}/);
+  assert.match(s, /1: set,/);
   assert.match(s, /\$derived\(\w+\[0\]\)/);
 });
 
@@ -419,13 +419,12 @@ test('Vue: a ref on a child that forwards its root element holds that element (r
   assert.match(v, /\?\.el \?\? null/);
 });
 
-test("Vue: a forwarded element that is not the child's root keeps the located forward-ref warning", async () => {
+test("Vue: a ref on a child that forwards an element inside its root holds that element, not the root", async () => {
   const code = FWD.replace('return <div ref={ref}>{label}</div>;', 'return <section><div ref={ref}>{label}</div></section>;');
   const { vue } = await both({ 'Fwd.tsx': code }, 'Fwd.tsx');
-  const w = vue.diagnostics.filter((d) => d.code === 'forward-ref' && d.severity === 'warning');
-  assert.equal(w.length, 1, problems(vue));
-  assert.match(w[0]?.message ?? '', /getBoundingClientRect/);
-  assert.equal(w[0]?.line, 17);
+  assert.equal(vue.status, 'clean', problems(vue));
+  assert.match(fileOf(vue, 'Fwd.vue'), /\?\.el \?\? null/);
+  assert.match(fileOf(vue, 'FwdStage.vue'), /<section>\s*<div ref="el">/);
 });
 
 test('Svelte: a custom hook with only a useEffect called before a useLayoutEffect needs no warning: the layout effect is registered ahead of it', async () => {

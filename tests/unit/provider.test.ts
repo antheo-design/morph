@@ -158,6 +158,25 @@ test('https providers: a provider that does not answer in time is stopped (timeo
   await rejects(complete({ provider: 'openrouter', apiKey: OR_KEY, model: 'm/x', timeoutMs: 300, fetchImpl: hanging }, 's', 'u'), 'ai-network', /openrouter request failed/);
 });
 
+test('https providers: a stop ends the request with its own reason, and an answer that never ends is stopped in time', { timeout: 10_000 }, async () => {
+  // the headers arrive, the text never does
+  const endless = (async (_url: string | URL | Request, init: RequestInit = {}) =>
+    new Response(new ReadableStream({ start: (stream) => init.signal?.addEventListener('abort', () => stream.error(init.signal?.reason), { once: true }) }))) as typeof fetch;
+  const keepAlive = setTimeout(() => undefined, 30_000);
+  try {
+    const stop = new AbortController();
+    const reason = new Error('the user pressed stop');
+    setTimeout(() => stop.abort(reason), 20);
+    await assert.rejects(complete({ provider: 'gemini', apiKey: GEMINI_KEY, fetchImpl: endless, signal: stop.signal }, 's', 'u'), (error) => error === reason);
+    await rejects(complete({ provider: 'gemini', apiKey: GEMINI_KEY, timeoutMs: 100, fetchImpl: endless }, 's', 'u'), 'ai-network', /gemini request failed/);
+    const { fetch: unused, calls } = mockFetch('{}');
+    await assert.rejects(complete({ provider: 'gemini', apiKey: GEMINI_KEY, fetchImpl: unused, signal: stop.signal }, 's', 'u'), (error) => error === reason);
+    assert.equal(calls.length, 0, 'nothing is asked once the signal has aborted');
+  } finally {
+    clearTimeout(keepAlive);
+  }
+});
+
 test('every provider key from the environment is redacted from errors, for every HTTPS provider', async () => {
   const keys: Record<string, string> = {
     ANTHROPIC_API_KEY: 'sk-ant-api03-ENVKEY0123456789abcdefghij',
@@ -271,6 +290,57 @@ test('cli providers: the timeout ends the CLI and the processes it started', { t
   }
 });
 
+test('cli providers: a stop ends the CLI and the processes it started, and rejects with its own reason', { timeout: 60_000 }, async () => {
+  const s = scratch();
+  try {
+    const stop = new AbortController();
+    const reason = new Error('the user pressed stop');
+    const call = complete({ provider: 'gemini-cli', executable: standin('hang', s.record), signal: stop.signal }, 's', 'u');
+    // (left unhandled until it is looked at below)
+    call.catch(() => undefined);
+    const started = (): number | null => (existsSync(s.record) ? ((JSON.parse(readFileSync(s.record, 'utf8') || '{}') as { grandchild?: number | null }).grandchild ?? null) : null);
+    while (started() === null) await new Promise((r) => setTimeout(r, 50));
+    const grandchild = started() ?? 0;
+    const stoppedAt = Date.now();
+    stop.abort(reason);
+    await assert.rejects(call, (error) => error === reason);
+    assert.ok(Date.now() - stoppedAt < 5000, 'it did not wait for the CLI to answer');
+    while (alive(grandchild) && Date.now() - stoppedAt < 5000) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(alive(grandchild), false, 'the grandchild was ended with its parent');
+  } finally {
+    s.remove();
+  }
+});
+
+test('cli providers: a helper the CLI leaves running holds up neither the answer nor the time limit', { timeout: 60_000 }, async () => {
+  for (const [mode, timeoutMs, longest] of [['leftover', 30_000, 12_000], ['leftover-quiet', 1_500, 8_000]] as const) {
+    const s = scratch();
+    const started = Date.now();
+    let helper: number | null = null;
+    try {
+      const call = complete({ provider: 'claude-cli', timeoutMs, executable: standin(mode, s.record) }, 's', 'u');
+      if (mode === 'leftover') assert.match(await call, /<p>ok<\/p>/);
+      else await rejects(call, 'ai-cli-timeout', /did not answer within 2 s/);
+      const took = Date.now() - started;
+      helper = (JSON.parse(readFileSync(s.record, 'utf8')) as { grandchild: number | null }).grandchild;
+      assert.ok(helper !== null && alive(helper), `${mode}: the helper, which has the output open, still runs`);
+      assert.ok(took < longest, `${mode}: settled after ${took} ms`);
+    } finally {
+      if (helper !== null && alive(helper)) process.kill(helper);
+      s.remove();
+    }
+  }
+});
+
+test('cli providers: a CLI that ends before the program it left the answer to has printed it is waited for', { timeout: 60_000 }, async () => {
+  const s = scratch();
+  try {
+    assert.match(await complete({ provider: 'claude-cli', timeoutMs: 40_000, executable: standin('handover', s.record) }, 's', 'u'), /<p>late<\/p>/);
+  } finally {
+    s.remove();
+  }
+});
+
 test('cli providers: a CLI missing from PATH names what to install (nothing is started)', async () => {
   const empty = scratch();
   const saved = { PATH: process.env['PATH'], Path: process.env['Path'] };
@@ -322,7 +392,7 @@ test('resolveExecutable: PATH and PATHEXT order, .exe direct, an npm .cmd shim r
 test('the stand-in option is programmatic only: the CLI has no flag for it; the CLI providers spawn without a shell', () => {
   const r = spawnSync(process.execPath, [CLI, 'convert', 'x.tsx', '--ai', '--provider', 'claude-cli', '--executable', process.execPath], { encoding: 'utf8', timeout: 60_000 });
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /Unknown option '--executable'/);
+  assert.match(r.stderr, /Unknown option --executable/);
   const source = readFileSync(join(PACKAGE_ROOT, 'src', 'ai', 'cli-provider.ts'), 'utf8');
   assert.match(source, /shell: false/);
   // no file under src starts a program through a shell

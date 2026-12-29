@@ -1,5 +1,5 @@
 import * as t from '@babel/types';
-import type { ComponentIR, TNode } from '../../ir/model.js';
+import type { ComponentIR, ElementNode, TNode } from '../../ir/model.js';
 import { generate } from '../../analyzer/parse.js';
 import { childNodes, replaceChildren } from './walk.js';
 
@@ -11,8 +11,9 @@ import { childNodes, replaceChildren } from './walk.js';
  *
  * The bindings of a component that its template both tests (a branch test, a condition, the left of `&&` / `||` /
  * `??`, `typeof`, `!`, a comparison) and reads more than once: these are the ones a narrowing must survive.
+ * `written` gives the markup a child component is written in place as, which reads what it is handed.
  */
-export function narrowedBindings(comp: ComponentIR): Map<string, 'self' | 'member'> {
+export function narrowedBindings(comp: ComponentIR, written: (n: ElementNode) => TNode[] | null = () => null): Map<string, 'self' | 'member'> {
   const reads = new Map<string, number>();
   /** values (a binding, or a member path of one: `lead.breakdown`) a test looks at */
   const tested = new Set<string>();
@@ -69,7 +70,12 @@ export function narrowedBindings(comp: ComponentIR): Map<string, 'self' | 'membe
       case 'expr':
         visitExpr(n.expr);
         return;
-      case 'element':
+      case 'element': {
+        const inPlace = written(n);
+        if (inPlace) {
+          inPlace.forEach(visit);
+          return;
+        }
         for (const a of n.attrs) {
           if (a.kind === 'expr' || a.kind === 'style' || a.kind === 'html' || a.kind === 'spread') visitExpr(a.expr, a.kind === 'expr');
           // a handler written in the template reads the snapshot too
@@ -78,6 +84,7 @@ export function narrowedBindings(comp: ComponentIR): Map<string, 'self' | 'membe
         }
         n.children.forEach(visit);
         return;
+      }
       case 'if':
         for (const b of n.branches) {
           if (b.test) {

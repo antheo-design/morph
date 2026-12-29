@@ -1,21 +1,17 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { existsSync, statSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
-import type { InteractionState, Target, VerifyStep, WebTarget } from '../types.js';
+import { ANY_TARGETS } from '../cli/any.js';
 import { TARGETS } from '../types.js';
-import { compileFile, worst } from '../pipeline.js';
-import { runVerify } from '../verify/runner.js';
-import { checkSteps } from '../verify/steps.js';
-import { findProjectRoot } from '../analyzer/deps.js';
-import { runGate, gateLines } from '../gate.js';
-import { isInside, resolveInside, writeInside } from '../utils/fs-safe.js';
 import { MorphError, errorMessage } from '../utils/errors.js';
+import { packageVersion } from '../utils/version.js';
 import { envSecrets, redact } from '../ai/provider.js';
+import { STATES, WEB, isObject, type Json, type JsonObject, type ToolName } from './common.js';
+import { ToolThread } from './tool-thread.js';
 
 /**
- * `antheo-morph mcp` (v0.3 Milestone A): a small Model Context Protocol server on stdio with three tools, morph_convert,
- * morph_verify and morph_gate, which call morph's own functions and nothing else (no shell, no other program, no
+ * `antheo-morph mcp` (v0.3 Milestone A): a small Model Context Protocol server on stdio with five tools, morph_convert,
+ * morph_prove, morph_verify, morph_gate and morph_learn, which call morph's own functions and nothing else (no shell, no other program, no
  * network; verify and gate start the sandboxed headless Chrome morph always uses).
  *
  * Protocol facts (notes v03/web-facts.md, read 4 Dec 2026 from modelcontextprotocol.io):
@@ -37,42 +33,22 @@ const META_VERSION = 'io.modelcontextprotocol/protocolVersion';
 const META_CAPS = 'io.modelcontextprotocol/clientCapabilities';
 const META_SERVER = 'io.modelcontextprotocol/serverInfo';
 
-/** This package's version, from its own package.json (the first one up from this file named @antheo/morph). */
-function packageVersion(): string {
-  for (let dir = dirname(fileURLToPath(import.meta.url)); ; dir = dirname(dir)) {
-    const file = join(dir, 'package.json');
-    if (existsSync(file)) {
-      let pkg: unknown = null;
-      try {
-        pkg = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
-      } catch (error) {
-        process.stderr.write(`antheo-morph mcp: ${file} could not be read (${errorMessage(error)})\n`);
-      }
-      if (pkg && typeof pkg === 'object' && 'name' in pkg && pkg.name === '@antheo/morph' && 'version' in pkg && typeof pkg.version === 'string') return pkg.version;
-    }
-    if (dirname(dir) === dir) return '0.0.0';
-  }
-}
 let serverInfo: { name: string; version: string } | null = null;
 const SERVER_INFO = (): { name: string; version: string } => (serverInfo ??= { name: 'antheo-morph', version: packageVersion() });
 const INSTRUCTIONS =
-  'morph converts a React component file to Vue 3, Svelte 5 or Angular (morph_convert), compares the output with the React original in a headless browser (morph_verify), and runs the four gates on a candidate file you wrote (morph_gate: compiler, strict type check, browser match of 99% in every state and step, unmount check). Paths are relative to the server root. Never weaken or skip a gate: report the gate that fails.';
+  'morph converts a React component file to Vue 3, Svelte 5, Angular or React Native (morph_convert), compares a file you wrote with its original part by part, without a browser, and names the line of each part that is not the same (morph_prove), compares the output with the React original in a headless browser (morph_verify), and runs the four gates on a candidate file you wrote (morph_gate: compiler, strict type check, browser match of 99% in every state and step, unmount check). When morph_convert says unsupported, morph_learn gives you the smallest piece it refuses; you write a rule for it, and morph keeps the rule only when it is proved. Paths are relative to the server root. Never weaken or skip a gate: report the gate that fails. A part morph_prove calls open is not proved.';
 
 /** The largest message read (one line); a longer one is refused with a JSON-RPC error and discarded. */
 export const MAX_MESSAGE_BYTES = 256 * 1024;
 /** At most this many tool calls run at once; another is answered at once with a tool error. */
 export const MAX_CONCURRENT_CALLS = 2;
-/** At most this much file text goes back from morph_convert (bigger outputs: pass `out`). */
-const MAX_RETURNED_BYTES = 1024 * 1024;
-const MAX_STEPS_BYTES = 256 * 1024;
 const MAX_PROPS_BYTES = 64 * 1024;
+const MAX_RULE_BYTES = 32 * 1024;
 const MAX_PATH = 1024;
 
-type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
-type JsonObject = { [key: string]: Json };
 type Id = string | number;
 
-// ---------- the three tools: one field list per tool gives both its JSON schema and its own validation ----------
+// ---------- the five tools: one field list per tool gives both its JSON schema and its own validation ----------
 
 type Field =
   | { kind: 'path'; description: string; required?: boolean }
@@ -84,7 +60,7 @@ type Field =
   | { kind: 'object'; description: string; maxBytes: number };
 
 interface ToolSpec {
-  name: 'morph_convert' | 'morph_verify' | 'morph_gate';
+  name: ToolName;
   title: string;
   description: string;
   fields: Record<string, Field>;
@@ -92,8 +68,6 @@ interface ToolSpec {
 }
 
 const EXPORT_NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-const STATES = ['idle', 'hover', 'active'] as const;
-const WEB = ['vue', 'svelte', 'angular'] as const;
 const render = {
   exportName: { kind: 'string', description: 'The named export to render (default: the default export, else the first exported component).', max: 128, pattern: EXPORT_NAME },
   props: { kind: 'object', description: 'Props to render with (JSON object, at most 64 KB).', maxBytes: MAX_PROPS_BYTES },
@@ -105,15 +79,26 @@ const render = {
 export const TOOLS: readonly ToolSpec[] = [
   {
     name: 'morph_convert',
-    title: 'Convert a React component',
-    description: 'Compiles a React component file (and the local files it imports) to Vue 3, Svelte 5, Angular or React Native. Returns each target\'s status (clean, partial, unsupported), its diagnostics and its files. With `out`, also writes the files under out/<target>/ inside the root.',
+    title: 'Convert a component',
+    description: 'Compiles a component file (and the local files it imports) to Vue 3, Svelte 5, Angular, React Native or React. The file is React, Vue, Svelte, Angular or a saved .morph file; which one is read from the file itself. Returns each target\'s status (clean, partial, unsupported), its diagnostics, its files and how much of it is proved the same as the original. With `out`, also writes the files under out/<target>/ inside the root.',
     fields: {
-      file: { kind: 'path', description: 'The React component file, inside the root.', required: true },
-      targets: { kind: 'enumList', description: 'Targets (default: vue, svelte).', values: TARGETS },
+      file: { kind: 'path', description: 'The component file, inside the root.', required: true },
+      targets: { kind: 'enumList', description: 'Targets (default: react, vue and svelte, without the one the file is written in).', values: ANY_TARGETS },
       out: { kind: 'path', description: 'A folder inside the root to write the output to.' },
-      typecheck: { kind: 'boolean', description: 'Run the strict type check of Vue and Svelte output (default true).' },
+      typecheck: { kind: 'boolean', description: 'Run the strict type check of Vue, Svelte and React Native output (default true). React Native output is never clean without it.' },
     },
     readOnly: false,
+  },
+  {
+    name: 'morph_prove',
+    title: 'Prove a file does the same as its original',
+    description: 'Compares files you wrote with the component they stand for, part by part and with no browser: every state, handler, effect and piece of markup. Each part is proved the same, differs (with the case and both lines) or open (not decided, never counted as proved). Use it after every edit of a hand-written conversion; morph_verify then compares the pixels.',
+    fields: {
+      file: { kind: 'path', description: 'The original component (React, Vue or Svelte), inside the root.', required: true },
+      candidates: { kind: 'pathList', description: 'The files that stand for it in another framework, inside the root. The local files they import are read too.', min: 1, max: 16, required: true },
+      framework: { kind: 'enum', description: 'What the candidates are written in, when their names and imports do not tell.', values: ['react', ...TARGETS] },
+    },
+    readOnly: true,
   },
   {
     name: 'morph_verify',
@@ -139,6 +124,17 @@ export const TOOLS: readonly ToolSpec[] = [
     },
     readOnly: true,
   },
+  {
+    name: 'morph_learn',
+    title: 'Teach morph what it refuses',
+    description: 'For a React file morph_convert calls unsupported. Call it with the file alone: it returns the smallest piece that is refused and how a rule is written. Then write the rule yourself and call it again with `rule`. The rule is kept, in .morph/rules, only when both its sides are proved the same for any code it may stand for and the file converts with it; otherwise the answer says why, and you may correct it, at most three times. morph_convert uses kept rules from then on. No model is called.',
+    fields: {
+      file: { kind: 'path', description: 'The React file that is refused, inside the root.', required: true },
+      targets: { kind: 'enumList', description: 'The targets it has to convert to (default: vue, svelte).', values: TARGETS },
+      rule: { kind: 'object', description: 'The rule you wrote, as the first answer describes it (JSON object, at most 32 KB).', maxBytes: MAX_RULE_BYTES },
+    },
+    readOnly: false,
+  },
 ];
 
 function schemaOf(spec: ToolSpec): JsonObject {
@@ -156,8 +152,6 @@ function schemaOf(spec: ToolSpec): JsonObject {
   }
   return { $schema: 'https://json-schema.org/draft/2020-12/schema', type: 'object', properties, required, additionalProperties: false };
 }
-
-const isObject = (v: Json | undefined): v is JsonObject => typeof v === 'object' && v !== null && !Array.isArray(v);
 
 /** Checks every argument against the tool's fields (types, lengths, enums, no unknown key); throws a protocol error. */
 function validate(spec: ToolSpec, args: JsonObject): void {
@@ -198,118 +192,6 @@ class RpcError extends Error {
   }
 }
 
-// ---------- tool bodies: morph's own functions only ----------
-
-/** A path argument inside the root (refused outside it, through symlinks too); `mustExist` for inputs. */
-function inside(root: string, p: string, what: string, mustExist: boolean): string {
-  const full = resolveInside(root, p);
-  if (mustExist && !existsSync(full)) throw new MorphError('not-found', `${what} not found: ${p}`);
-  return full;
-}
-
-/**
- * The project root a tool compiles against: the file's own (its nearest folder with a tsconfig.json or package.json)
- * when that is inside the server root, else the server root itself. morph refuses imports that leave the project root,
- * so a file's imports can never reach outside the server root either.
- */
-function projectRoot(root: string, file: string): string {
-  const own = findProjectRoot(file);
-  return isInside(root, own) ? own : root;
-}
-
-function readStepsInside(root: string, p: string): VerifyStep[] {
-  const full = inside(root, p, 'steps file', true);
-  if (statSync(full).size > MAX_STEPS_BYTES) throw new MorphError('input-too-large', `steps: ${p} is over ${MAX_STEPS_BYTES / 1024} KB.`);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(full, 'utf8').replace(/^\uFEFF/, ''));
-  } catch (error) {
-    throw new MorphError('steps', `steps: ${p} is not valid JSON: ${errorMessage(error)}`);
-  }
-  if (!Array.isArray(parsed)) throw new MorphError('steps', `steps: ${p} must hold a JSON array of steps.`);
-  // untrusted until checkSteps has passed; it checks every field it relies on
-  const steps: VerifyStep[] = parsed;
-  checkSteps(steps);
-  return steps;
-}
-
-const str = (v: Json | undefined): string | undefined => (typeof v === 'string' ? v : undefined);
-const strList = (v: Json | undefined): string[] | undefined => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined);
-
-function renderOptions(root: string, a: JsonObject): { exportName?: string; props?: Record<string, unknown>; states?: InteractionState[]; steps?: VerifyStep[]; autoSteps?: boolean } {
-  const states = strList(a['states'])?.filter((s): s is InteractionState => (STATES as readonly string[]).includes(s));
-  const steps = str(a['steps']);
-  const props = a['props'];
-  return {
-    ...(str(a['exportName']) ? { exportName: str(a['exportName']) } : {}),
-    ...(isObject(props) ? { props } : {}),
-    ...(states ? { states } : {}),
-    ...(steps ? { steps: readStepsInside(root, steps) } : {}),
-    ...(a['autoSteps'] === true && !steps ? { autoSteps: true } : {}),
-  };
-}
-
-interface ToolOutput {
-  text: string;
-  structured: unknown;
-}
-
-async function convertTool(root: string, a: JsonObject): Promise<ToolOutput> {
-  const file = inside(root, str(a['file']) ?? '', 'file', true);
-  const out = str(a['out']);
-  const outDir = out ? inside(root, out, 'out', false) : null;
-  const targets = (strList(a['targets']) ?? ['vue', 'svelte']).filter((t): t is Target => (TARGETS as readonly string[]).includes(t));
-  const r = await compileFile(file, { root: projectRoot(root, file), targets, ...(a['typecheck'] === false ? { typecheck: false } : {}) });
-  let budget = MAX_RETURNED_BYTES;
-  const written: string[] = [];
-  const shown = r.targets.map((t) => ({
-    target: t.target,
-    status: t.status,
-    validated: t.validated,
-    diagnostics: t.diagnostics.filter((d) => d.severity !== 'info'),
-    files: t.files.map((f) => {
-      const bytes = Buffer.byteLength(f.contents, 'utf8');
-      if (outDir) written.push(writeInside(join(outDir, t.target), f.path, f.contents));
-      const fits = bytes <= budget;
-      if (fits) budget -= bytes;
-      return { path: f.path, kind: f.kind, bytes, ...(fits ? { contents: f.contents } : { truncated: true }) };
-    }),
-  }));
-  const status = worst(r.targets.map((t) => t.status));
-  const text = [`${r.file}: ${status}`, ...shown.map((t) => `  ${t.target}: ${t.status}, ${t.validated ? 'passes' : 'FAILS'} its compiler, ${t.files.length} files${t.diagnostics.length ? `\n${t.diagnostics.map((d) => `    [${d.severity}] ${d.code}${d.line ? ` line ${d.line}` : ''}: ${d.message}`).join('\n')}` : ''}`), ...(outDir ? [`written to ${outDir}`] : [])].join('\n');
-  return { text, structured: { file: r.file, status, targets: shown, ...(outDir ? { written } : {}) } };
-}
-
-async function verifyTool(root: string, a: JsonObject): Promise<ToolOutput> {
-  const file = inside(root, str(a['file']) ?? '', 'file', true);
-  const targets = strList(a['targets'])?.filter((t): t is WebTarget => (WEB as readonly string[]).includes(t));
-  const r = await runVerify(file, { root: projectRoot(root, file), ...renderOptions(root, a), ...(targets ? { targets } : {}), ...(a['unmount'] === true ? { unmount: true } : {}) });
-  const structured = {
-    file: r.file,
-    exportName: r.exportName,
-    minMatch: r.minMatch,
-    comparisons: r.comparisons.map((c) => ({ target: c.target, state: c.state, match: c.match })),
-    steps: (r.steps ?? []).map((s) => ({ target: s.target, step: s.step, index: s.index, match: s.match, failure: s.failure ?? null, stateMismatches: s.state })),
-    leaks: r.leaks ?? null,
-    pageErrors: r.pageErrors.slice(0, 20),
-    diagnostics: r.diagnostics.filter((d) => d.severity !== 'info'),
-    discoveredSteps: r.discoveredSteps ?? null,
-  };
-  const text = [`${r.file}: lowest match ${(r.minMatch * 100).toFixed(2)}%`, ...structured.comparisons.map((c) => `  ${c.target} ${c.state}: ${(c.match * 100).toFixed(2)}%`), ...structured.steps.map((s) => `  ${s.target} step "${s.step}": ${(s.match * 100).toFixed(2)}%${s.failure ? ` (${s.failure})` : ''}`), ...structured.diagnostics.map((d) => `  [${d.severity}] ${d.code}: ${d.message}`)].join('\n');
-  return { text, structured };
-}
-
-async function gateTool(root: string, a: JsonObject): Promise<ToolOutput> {
-  const file = inside(root, str(a['file']) ?? '', 'file', true);
-  const candidates = (strList(a['candidates']) ?? []).map((c) => inside(root, c, 'candidate', true));
-  const target = str(a['target']);
-  if (target !== 'vue' && target !== 'svelte' && target !== 'angular') throw new MorphError('gate-target', 'target must be vue, svelte or angular.');
-  const r = await runGate(file, candidates, { root: projectRoot(root, file), target, ...renderOptions(root, a) });
-  return { text: gateLines(r).join('\n'), structured: r };
-}
-
-const BODIES: Record<ToolSpec['name'], (root: string, a: JsonObject) => Promise<ToolOutput>> = { morph_convert: convertTool, morph_verify: verifyTool, morph_gate: gateTool };
-
 // ---------- the server ----------
 
 export interface McpServerOptions {
@@ -321,10 +203,14 @@ export interface McpServerOptions {
   log?: (line: string) => void;
   /** at most this many tool calls at once (default and upper bound: MAX_CONCURRENT_CALLS) */
   maxConcurrent?: number;
+  /** how long the tools' thread is kept with no call running, ms (default: 5 minutes) */
+  idleMs?: number;
 }
 
 /**
- * Serves MCP on stdio until the input ends, then waits for the calls in flight. stdout carries protocol messages only:
+ * Serves MCP on stdio until the input ends, then waits for the calls in flight. The tools run in a thread of their own
+ * (tool-thread.ts), so a message is read while a component compiles: a ping is answered, and a call the client cancels
+ * is stopped, its browser closed and its place free. stdout carries protocol messages only:
  * console output is sent to stderr while the server runs.
  */
 export async function runMcpServer(options: McpServerOptions = {}): Promise<void> {
@@ -354,9 +240,9 @@ export async function runMcpServer(options: McpServerOptions = {}): Promise<void
   let initialized = false;
   let running = 0;
   const inFlight = new Set<Promise<void>>();
-  // ids of the tool calls running now, and those of them the client cancelled (no reply is sent for those)
-  const active = new Set<Id>();
-  const cancelled = new Set<Id>();
+  // the tool calls running now, each with what stops it (no reply is sent for one the client cancelled)
+  const active = new Map<Id, AbortController>();
+  const tools = new ToolThread({ root, log, ...(options.idleMs !== undefined ? { idleMs: options.idleMs } : {}) });
 
   const modernResult = (result: JsonObject): JsonObject => ({ ...result, resultType: 'complete', _meta: { [META_SERVER]: SERVER_INFO() } });
 
@@ -373,29 +259,26 @@ export async function runMcpServer(options: McpServerOptions = {}): Promise<void
     const args = params['arguments'] ?? {};
     if (!isObject(args)) throw new RpcError(-32602, `${spec.name}: arguments must be a JSON object.`);
     validate(spec, args);
-    const reply = (result: JsonObject): void => {
-      if (cancelled.delete(id)) return;
-      send({ jsonrpc: '2.0', id, result: modern ? modernResult(result) : result });
-    };
+    const reply = (result: JsonObject): void => send({ jsonrpc: '2.0', id, result: modern ? modernResult(result) : result });
     if (running >= maxConcurrent) {
       reply({ content: [{ type: 'text', text: `The server is already running ${running} call${running === 1 ? '' : 's'} (at most ${maxConcurrent}); call again when one has finished.` }], isError: true });
       return;
     }
     running++;
-    active.add(id);
+    const call = new AbortController();
+    active.set(id, call);
     try {
-      const out = await BODIES[spec.name](root, args);
-      const structured = JSON.parse(JSON.stringify(out.structured, (k, v: unknown) => (k === 'png' ? undefined : v))) as Json;
-      reply({ content: [{ type: 'text', text: out.text }], structuredContent: structured, isError: false });
+      const out = await tools.run(spec.name, args, call.signal);
+      if (!call.signal.aborted) reply({ content: [{ type: 'text', text: out.text }], structuredContent: out.structured, isError: false });
     } catch (e) {
+      if (call.signal.aborted) return;
       // a tool that ran and failed (a path outside the root, a missing file, a compile that threw) is a tool result
       const code = e instanceof MorphError ? `${e.code}: ` : '';
       reply({ content: [{ type: 'text', text: redact(`${code}${errorMessage(e)}`, secrets) }], isError: true });
       if (!(e instanceof MorphError)) log(`${spec.name} failed: ${redact(errorMessage(e), secrets)}`);
     } finally {
       running--;
-      active.delete(id);
-      cancelled.delete(id);
+      if (active.get(id) === call) active.delete(id);
     }
   };
 
@@ -418,7 +301,7 @@ export async function runMcpServer(options: McpServerOptions = {}): Promise<void
       if (method === 'notifications/initialized') initialized = true;
       else if (method === 'notifications/cancelled') {
         const req = params['requestId'];
-        if ((typeof req === 'string' || typeof req === 'number') && active.has(req)) cancelled.add(req);
+        if (typeof req === 'string' || typeof req === 'number') active.get(req)?.abort(new MorphError('cancelled', 'The call was cancelled.'));
       }
       return;
     }
@@ -515,6 +398,7 @@ export async function runMcpServer(options: McpServerOptions = {}): Promise<void
     });
     await Promise.all([...inFlight]);
   } finally {
+    await tools.close();
     if (output === process.stdout) process.stdout.write = stdoutWrite;
     console.log = saved.log;
     console.info = saved.info;

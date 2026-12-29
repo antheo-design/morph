@@ -1,0 +1,8 @@
+.orders { width: 100%; border-collapse: collapse; font-size: 14px; color: #333; }
+.orders thead { background: #f4f4f5; color: #71717a; text-transform: uppercase; font-size: 11px; }
+.orders th, .orders td { padding: 8px 12px; text-align: left; }
+.orders tbody tr:nth-child(even) { background: #fafafa; }
+.orders tbody tr:last-child { font-weight: 700; }
+.orders .amount { text-align: right; color: #111; }
+.orders .late .amount { color: #b91c1c; }
+.orders tr.late td:first-child { font-style: italic; }

@@ -71,8 +71,12 @@ export const Field = forwardRef<HTMLInputElement, { label: string }>(({ label },
 `,
   });
   assert.ok(ng.validated, loud(ng).join(' | '));
-  assert.match(text, /public readonly el = viewChild<ElementRef<HTMLInputElement>>\('el'\)/);
-  assert.match(text, /<input\s+#el\s+\[bindRef\]="innerRef"/);
+  // the callback only filled two refs with the element, so both are the query itself
+  assert.match(text, /public readonly el = viewChild<ElementRef<HTMLInputElement>>\('(\w+)'\)/);
+  const mark = /viewChild<ElementRef<HTMLInputElement>>\('(\w+)'\)/.exec(text)?.[1] ?? '';
+  // the mark in the template has a name of its own: `#el` would hide the member `el()` there
+  assert.notEqual(mark, 'el');
+  assert.match(text, new RegExp(`<input\\s+#${mark}\\s+\\(focus\\)="el\\(\\)\\?\\.nativeElement\\?*\\.select\\(\\)"`));
   assert.doesNotMatch(text, /typeof ref/);
 });
 

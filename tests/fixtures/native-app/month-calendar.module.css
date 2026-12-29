@@ -1,0 +1,65 @@
+:root {
+  --accent: #2563eb;
+}
+
+.calendar {
+  width: 320px;
+  padding: 16px;
+  border: 1px solid #e4e4e7;
+  border-radius: 12px;
+  font-family: system-ui, sans-serif;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.head h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 16px;
+}
+
+.nav {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+}
+
+.week {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  text-align: center;
+}
+
+.weekday {
+  font-size: 11px;
+  color: #a1a1aa;
+  text-transform: uppercase;
+}
+
+.day {
+  aspect-ratio: 1 / 1;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  font-size: 13px;
+}
+
+.day:hover {
+  background: #f4f4f5;
+}
+
+.day:disabled {
+  color: #d4d4d8;
+}
+
+.selected {
+  composes: day;
+  background: var(--accent);
+  color: #fff;
+}

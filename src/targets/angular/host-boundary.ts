@@ -1,5 +1,6 @@
 import * as t from '@babel/types';
 import type { ComponentIR, ElementNode, TNode } from '../../ir/model.js';
+import { isBlankText } from '../../ir/walk.js';
 
 /**
  * An Angular component renders inside its host element (`<ui-label style="display: contents">`), where React's component
@@ -120,7 +121,7 @@ export function hostBoundaryGaps(comp: ComponentIR, hosted: (tag: string) => Com
           const styling = p.tokens.map(childStyling).find((x) => x !== null);
           if (styling) say(`<${parent.tag}> styles its children with "${styling}", and one of them is <${n.tag}>: in Angular the child is ${n.tag}'s host element (display: contents, no box of its own), not ${n.tag}'s root element, so the style does not reach it as it does in React.`, p.line ?? at);
         }
-        const others = siblings.filter((s) => s !== n && !(s.type === 'text' && !s.value.trim()));
+        const others = siblings.filter((s) => s !== n && !(s.type === 'text' && isBlankText(s.value)));
         // (inside a condition or a fragment of the list, every other element of the list may be either side)
         const at0 = siblings.indexOf(n);
         const before = (at0 >= 0 ? siblings.slice(0, at0) : siblings).flatMap(shown);

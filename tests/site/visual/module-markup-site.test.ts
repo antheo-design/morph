@@ -3,36 +3,42 @@ import assert from 'node:assert/strict';
 import { compile, verify } from '../../../src/index.js';
 import type { Diagnostic, VerifyStep, WebTarget } from '../../../src/types.js';
 import { siteFile } from '../site-root.js';
+import { FACTS, IDEAS, MEMORY, TRACE } from './agents-content.js';
 
 /**
  * The site's components whose only blocker on 0.3.8 was markup held at module level (`module-jsx`), converted and
  * rendered beside React with their own defaults (so the module's own icons and words are what renders):
- * - SpanCascade (Vue, Svelte, Angular), MemoryLedger (Vue, Svelte) and ProofChip (Vue): an `ICONS` table of elements
+ * - RunTrace (Vue, Svelte, Angular), AgentMemory (Vue, Svelte) and FactCheck (Vue): an `ICONS` table of elements
  *   read through a component's function that picks one by its argument (`const ic = (name) => icons?.[name] ?? ICONS[name]`);
- * - MemoryLedger and StarterPrompts (Vue, Svelte): a module function that splits text into word spans, each with a
- *   custom property (`style={{ '--ml-wi': wi } as CSSProperties}`), StarterPrompts' read as a member of what it returns
+ * - AgentMemory and PromptIdeas (Vue, Svelte): a module function that splits text into word spans, each with a
+ *   custom property (`style={{ '--ml-wi': wi } as CSSProperties}`), PromptIdeas' read as a member of what it returns
  *   (`{wordNodes(…).nodes}`);
  * - SelectField (Vue, Svelte): its icons are components a module factory makes (`export const IconChevron = make(<path/>)`).
  *
+ * RunTrace and FactCheck were built anew since, in ways no target takes (a table of elements handed on as a value, a list
+ * of elements that a loop fills): their cases hold that they are refused and that it is said why.
+ *
  * Once converted, four of them rendered other than React on Vue (and SelectField on Svelte too), each for an output fault
  * fixed with them (tests/unit/converted-not-wrong.test.ts): SelectField's list never opened (an effect on a live member
- * of a hook's object ran once), ProofChip was blank (a row value after a tag test was computed for every row),
- * StarterPrompts went blank on its ghost line (a module builder in a private component written in place printed as
- * text), and MemoryLedger's fields never took the focus (a callback ref ran before the parent's `inert` was patched).
+ * of a hook's object ran once), FactCheck was blank (a row value after a tag test was computed for every row),
+ * PromptIdeas went blank on its ghost line (a module builder in a private component written in place printed as
+ * text), and AgentMemory's fields never took the focus (a callback ref ran before the parent's `inert` was patched).
  *
  * Each case asserts that the conversion has no error (the type warnings a partial file has are printed), that the state
  * at rest and every step match React's shot at 99% or more (a step React carries out is carried out), that the DOM facts
  * after each step are React's and that the page logs no error. The components' own scripts are discovered on the React
- * page (auto steps, at most 8); SpanCascade (selecting a span, the arrow keys) and SelectField (open, two arrow keys,
+ * page (auto steps, at most 8); RunTrace (selecting a span, the arrow keys) and SelectField (open, two arrow keys,
  * Enter) have written ones.
  *
- * Run one case: node --test --test-name-pattern="SpanCascade in vue" .test-build/tests/site/visual/module-markup-site.test.js
+ * Run one case: node --test --test-name-pattern="RunTrace in vue" .test-build/tests/site/visual/module-markup-site.test.js
  */
 interface Case {
   name: string;
   path: string[];
   exportName: string;
   targets: WebTarget[];
+  /** what every target says about how the component is written today, where it does not take that */
+  refused?: RegExp;
   props?: Record<string, unknown>;
   steps?: VerifyStep[];
   width?: number;
@@ -41,10 +47,12 @@ interface Case {
 
 const CASES: Case[] = [
   {
-    name: 'SpanCascade',
-    path: ['agents', 'span-cascade', 'SpanCascade.tsx'],
-    exportName: 'SpanCascade',
+    name: 'RunTrace',
+    path: ['agents', 'run-trace', 'RunTrace.tsx'],
+    exportName: 'RunTrace',
     targets: ['vue', 'svelte', 'angular'],
+    refused: /"ICONS" holds elements and is read here as a value/,
+    props: TRACE,
     steps: [
       { name: 'select the tool span', action: 'click', target: { selector: '[data-span="order"]' }, wait: 1500 },
       { name: 'key: ArrowDown', action: 'press', key: 'ArrowDown', wait: 800 },
@@ -53,9 +61,9 @@ const CASES: Case[] = [
     width: 640,
     height: 640,
   },
-  { name: 'MemoryLedger', path: ['agents', 'memory-ledger', 'MemoryLedger.tsx'], exportName: 'MemoryLedger', targets: ['vue', 'svelte'], width: 640, height: 720 },
-  { name: 'StarterPrompts', path: ['agents', 'starter-prompts', 'StarterPrompts.tsx'], exportName: 'StarterPrompts', targets: ['vue', 'svelte'], width: 640, height: 640 },
-  { name: 'ProofChip', path: ['agents', 'proof-chip', 'ProofChip.tsx'], exportName: 'ProofChip', targets: ['vue'], width: 560, height: 560 },
+  { name: 'AgentMemory', path: ['agents', 'agent-memory', 'AgentMemory.tsx'], exportName: 'AgentMemory', targets: ['vue', 'svelte'], props: MEMORY, width: 640, height: 720 },
+  { name: 'PromptIdeas', path: ['agents', 'prompt-ideas', 'PromptIdeas.tsx'], exportName: 'PromptIdeas', targets: ['vue', 'svelte'], props: IDEAS, width: 640, height: 640 },
+  { name: 'FactCheck', path: ['agents', 'fact-check', 'FactCheck.tsx'], exportName: 'FactCheck', targets: ['vue'], refused: /parts is built imperatively out of elements/, props: FACTS, width: 560, height: 560 },
   {
     name: 'SelectField',
     path: ['kit', 'app-core', 'SelectField.tsx'],
@@ -87,6 +95,11 @@ for (const c of CASES) {
       const compiled = await compile(file, { targets: [target] });
       const result = compiled.targets.find((x) => x.target === target);
       assert.ok(result, `${target} was compiled`);
+      if (c.refused) {
+        assert.equal(result.status, 'unsupported');
+        assert.match(result.diagnostics.filter((d) => d.severity === 'error').map(said).join('\n'), c.refused, 'it is refused, and says why');
+        return;
+      }
       assert.deepEqual(result.diagnostics.filter((d) => d.severity === 'error').map(said), [], 'no error: the module markup converts');
       // the type warnings these files had before (a converted, partial file), listed, never errors
       const warned = result.diagnostics.filter((d) => d.code === 'type-error' || d.code === 'module-jsx').map(said);
@@ -101,7 +114,7 @@ for (const c of CASES) {
         .filter((s) => !(s.variance > 0 && s.box.width > 0 && s.box.height > 0))
         .map((s) => `${s.framework} ${s.label}`);
       assert.deepEqual(blank, [], 'no blank render');
-      assert.equal(r.comparisons.length, 1, 'rest compared');
+      assert.equal(r.comparisons.length, 1, `rest compared: ${r.diagnostics.map((d) => d.message).join(' | ')}`);
       if (c.steps) assert.equal(ran.length, c.steps.length, 'every step compared');
       assert.deepEqual(ran.filter((s) => s.failure !== undefined).map((s) => `${s.step}: ${s.failure}`), [], 'every step was carried out');
       const below = [...r.comparisons.map((x) => ({ label: x.state, match: x.match })), ...ran.map((s) => ({ label: s.step, match: s.match }))]

@@ -1,19 +1,19 @@
 import { posix } from 'node:path';
-import { parse as parseSfc, compileScript, compileStyle, compileTemplate } from '@vue/compiler-sfc';
+import { compileScript, compileStyle, compileTemplate, invalidateTypeCache } from '@vue/compiler-sfc';
 import { compile as compileSvelte, compileModule as compileSvelteModule } from 'svelte/compiler';
 import { parse as babelParse } from '@babel/parser';
-import * as t from '@babel/types';
 import type { Diagnostic, EmittedFile, Target, WebTarget } from './types.js';
+import { BoundedCache, contentKey, textBytes } from './utils/bounded-cache.js';
 import { errorMessage } from './utils/errors.js';
+import { currentCompile } from './utils/freshness.js';
+import { parseSfc } from './utils/vue-sfc.js';
 import { transformTsForSvelte } from './targets/svelte/strip.js';
 import { componentStyle } from './targets/shared/markup.js';
 import { compileAngular } from './targets/angular/ngc.js';
+import { checkNative } from './native-check/index.js';
+import { isSheet } from './analyzer/sheets.js';
 
 const VIRTUAL_ROOT = '/morph-out/';
-
-/** React Native: tags that are web-only and must not survive. */
-const WEB_TAGS = new Set(['div', 'span', 'button', 'p', 'a', 'img', 'input', 'section', 'ul', 'li', 'label', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'svg', 'path', 'canvas', 'form', 'textarea', 'select', 'nav', 'header', 'footer', 'main', 'article', 'aside', 'strong', 'em', 'b', 'i', 'small', 'code', 'pre']);
-const TEXT_HOSTS = new Set(['View', 'Pressable', 'Animated.View', 'AnimatedPressable', 'TouchableOpacity', 'ScrollView', 'SafeAreaView']);
 
 function fail(file: EmittedFile, target: Target, message: string): Diagnostic {
   return { code: 'validation-failed', severity: 'error', message: `${file.path}: ${message}`, file: file.path, target };
@@ -85,40 +85,25 @@ function parseTs(file: EmittedFile): string | null {
   }
 }
 
-function jsxName(n: t.JSXIdentifier | t.JSXMemberExpression | t.JSXNamespacedName): string {
-  if (t.isJSXIdentifier(n)) return n.name;
-  if (t.isJSXNamespacedName(n)) return `${n.namespace.name}:${n.name.name}`;
-  return `${jsxName(n.object)}.${n.property.name}`;
+/** What stands in the way of reading written React files as TypeScript with JSX, one finding for each file that has any. */
+export function validateReact(files: readonly EmittedFile[]): Diagnostic[] {
+  return files.flatMap((f): Diagnostic[] => {
+    const problem = /\.tsx?$/.test(f.path) ? parseTs(f) : null;
+    return problem === null ? [] : [{ code: 'validation-failed', severity: 'error', message: `${f.path}: ${problem.split('\n')[0]}`, file: f.path }];
+  });
 }
 
 /**
- * Checks a React Native file: it must parse, keep no web tags (<div>, <span>, <button>...), and hold no bare text
- * (string or text node) directly inside a View or Pressable.
+ * The errors of one React Native file read on its own (src/native-check), as messages; empty when a phone would run it.
+ * The files it imports are not at hand, so nothing is said about those: a conversion checks all its files together.
  */
 export function checkReactNative(code: string, path: string): string[] {
-  const problems: string[] = [];
-  let ast: t.File;
-  try {
-    ast = babelParse(code, { sourceType: 'module', plugins: ['typescript', 'jsx'] });
-  } catch (error) {
-    return [errorMessage(error)];
-  }
-  t.traverseFast(ast, (node) => {
-    if (!t.isJSXElement(node)) return;
-    const name = jsxName(node.openingElement.name);
-    if (WEB_TAGS.has(name)) problems.push(`web tag <${name}> left in ${path}`);
-    if (!TEXT_HOSTS.has(name)) return;
-    for (const child of node.children) {
-      if (t.isJSXText(child) && child.value.trim()) problems.push(`bare text "${child.value.trim().slice(0, 30)}" inside <${name}>`);
-      if (t.isJSXExpressionContainer(child) && (t.isStringLiteral(child.expression) || t.isTemplateLiteral(child.expression) || t.isNumericLiteral(child.expression))) {
-        problems.push(`bare text expression inside <${name}>`);
-      }
-    }
-  });
-  return problems;
+  const { findings } = checkNative([{ path, contents: code, kind: 'component' }], { types: false });
+  return findings.filter((f) => f.severity === 'error' && f.code !== 'rn-missing-file').map((f) => f.message);
 }
 
-const angularCache = new Map<string, { path: string; message: string }[]>();
+/** What the Angular compiler said of a set of files. */
+const angularProblems = new BoundedCache<{ path: string; message: string }[]>(4 * 2 ** 20, (problems) => problems.reduce((sum, p) => sum + textBytes(p.path) + textBytes(p.message), 0));
 
 /**
  * Checks Angular output with the real Angular compiler: strict TypeScript and strict template type-checking over all
@@ -127,18 +112,20 @@ const angularCache = new Map<string, { path: string; message: string }[]>();
  * the output imports is compiled with it.
  */
 export async function validateAngular(files: EmittedFile[], projectRoot?: string): Promise<Diagnostic[]> {
-  const code = files.filter((f) => f.path.endsWith('.ts') || f.path.endsWith('.css') || f.path.endsWith('.json'));
+  const code = files.filter((f) => f.path.endsWith('.ts') || isSheet(f.path) || f.path.endsWith('.json'));
   if (!code.some((f) => f.path.endsWith('.ts'))) return [];
-  const key = `${projectRoot ?? ''}\u0000${code.map((f) => `${f.path}\u0000${f.contents}`).join('\u0000\u0000')}`;
-  let problems = angularCache.get(key);
+  // checked against a project's packages, the answer holds for this conversion: they may be upgraded before the next
+  const against = projectRoot === undefined ? [] : [projectRoot, String(currentCompile())];
+  const key = contentKey(...code.flatMap((f) => [f.path, f.contents]), ...against);
+  let problems = angularProblems.get(key)?.value;
   if (!problems) {
     try {
       problems = (await compileAngular(code, false, projectRoot)).problems;
+      angularProblems.set(key, problems);
     } catch (error) {
+      // no answer from the compiler (it is not installed, say): asked again the next time
       problems = [{ path: '(project)', message: errorMessage(error) }];
     }
-    if (angularCache.size > 2000) angularCache.clear();
-    angularCache.set(key, problems);
   }
   const byFile = new Map<string, string>();
   for (const p of problems) if (!byFile.has(p.path)) byFile.set(p.path, p.message);
@@ -156,20 +143,23 @@ export function styleInlinable(target: WebTarget, code: string): boolean {
   }
 }
 
-/** Runs the target's real compiler or parser over every emitted file; returns one diagnostic per failing file. */
-const validationCache = new Map<string, string | null>();
+/** What a target's compiler said of a file: the first line of its message, null when it took the file. */
+const fileProblems = new BoundedCache<string | null>(4 * 2 ** 20, (problem) => textBytes(problem ?? ''));
 
+/** Runs the target's real compiler or parser over every emitted file; returns one diagnostic per failing file. */
 export function validateFiles(files: EmittedFile[], target: Target): Diagnostic[] {
   const all = new Map(files.map((f) => [f.path, f.contents]));
   const out: Diagnostic[] = [];
+  // the same shared module is checked again for every entry: a .vue file's result also depends on the files it imports
+  // types from, so components are keyed with the whole set, modules by their own text
+  let set: string | null = null;
+  const wholeSet = (): string => (set ??= contentKey(...files.flatMap((f) => [f.path, f.contents])));
   for (const file of files) {
     if (file.kind === 'style' || file.kind === 'report') continue;
-    // the same shared module is checked again for every entry: a .vue file's result also depends on the files it
-    // imports types from, so components are keyed with the whole set, modules by their own text
-    const key = `${target}\0${file.path}\0${file.contents}${target === 'vue' && file.path.endsWith('.vue') ? `\0${files.map((f) => f.path + f.contents.length).join('|')}` : ''}`;
-    if (validationCache.has(key)) {
-      const cached = validationCache.get(key) ?? null;
-      if (cached) out.push(fail(file, target, cached));
+    const key = contentKey(target, file.path, file.contents, ...(target === 'vue' && file.path.endsWith('.vue') ? [wholeSet()] : []));
+    const known = fileProblems.get(key);
+    if (known) {
+      if (known.value) out.push(fail(file, target, known.value));
       continue;
     }
     let problem: string | null = null;
@@ -180,9 +170,10 @@ export function validateFiles(files: EmittedFile[], target: Target): Diagnostic[
       problem = problems.length ? problems.join('; ') : null;
     }
     const first = problem ? (problem.split('\n')[0] ?? problem) : null;
-    if (validationCache.size > 20000) validationCache.clear();
-    validationCache.set(key, first);
+    fileProblems.set(key, first);
     if (first) out.push(fail(file, target, first));
   }
+  // Vue's compiler keeps the types it read from a file by the file's name, and every conversion has files of the same names
+  if (target === 'vue') for (const file of files) invalidateTypeCache(VIRTUAL_ROOT + file.path);
   return out;
 }

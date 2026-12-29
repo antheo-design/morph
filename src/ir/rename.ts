@@ -1,5 +1,5 @@
 import * as t from '@babel/types';
-import type { FunctionIR, ScriptItem } from './model.js';
+import type { ComponentIR, FunctionIR, HookIR, ScriptItem } from './model.js';
 
 /** Whether a value is a Babel node (TNode and AttrNode kinds are lower case, Babel's are PascalCase). */
 function isBabelNode(value: unknown): value is t.Node {
@@ -8,11 +8,12 @@ function isBabelNode(value: unknown): value is t.Node {
 
 /**
  * Renames one binding of a lowered function (component or hook) everywhere the IR holds it: its declaration, every
- * reference the lowering linked to it (script items, template, render helpers) and the names lists that mention it.
+ * reference the lowering linked to it (script items, template, render helpers, markup kept beside them, the values it
+ * provides to a context) and the names lists that mention it.
  * Shadowing locals (a parameter or a loop item of the same name) are separate bindings, never linked, so they stay.
  * Returns false, changing nothing, for a binding of a kind it does not rename (the props object, rest props).
  */
-export function renameBinding(ir: FunctionIR & { props?: { local: string }[]; template?: unknown; fragments?: unknown; returns?: unknown }, from: string, to: string): boolean {
+export function renameBinding(ir: FunctionIR & Partial<Pick<ComponentIR, 'props' | 'template' | 'fragments' | 'provides' | 'markupValues' | 'forwardRef'>> & Partial<Pick<HookIR, 'returns' | 'markupMembers'>>, from: string, to: string): boolean {
   const binding = ir.bindings.get(from);
   if (!binding || binding.kind === 'propsObject' || binding.kind === 'rest' || binding.kind === 'param' || ir.bindings.has(to)) return false;
   const seen = new WeakSet<object>();
@@ -66,13 +67,20 @@ export function renameBinding(ir: FunctionIR & { props?: { local: string }[]; te
   const item = (i: ScriptItem): void => {
     switch (i.kind) {
       case 'state':
+        if (i.name === from) i.name = to;
+        if (i.setter === from) i.setter = to;
+        break;
+      case 'reducer':
+        if (i.name === from) i.name = to;
+        if (i.dispatch === from) i.dispatch = to;
+        break;
       case 'ref':
       case 'id':
       case 'context':
         if (i.name === from) i.name = to;
         break;
-      case 'reducer':
-        if (i.name === from) i.name = to;
+      case 'forward':
+        if (i.ref === from) i.ref = to;
         break;
       case 'block':
         if (i.name === from) {
@@ -118,9 +126,35 @@ export function renameBinding(ir: FunctionIR & { props?: { local: string }[]; te
   walk(ir.template);
   walk(ir.fragments);
   walk(ir.returns);
+  // (a context itself belongs to the module that declares it: only the value and its condition are the component's)
+  for (const p of ir.provides ?? []) {
+    walk(p.value);
+    walk(p.when);
+  }
+  for (const v of ir.markupValues ?? []) walk(v.template);
+  for (const m of ir.markupMembers ?? []) {
+    walk(m.expr);
+    const key = m.reads.get(from);
+    if (key === undefined) continue;
+    m.reads.delete(from);
+    m.reads.set(to, key);
+  }
+  for (const k of ir.keptMarkup ?? []) {
+    if (k.kind === 'value') {
+      item(k.item);
+      k.names = k.names.map((n) => (n === from ? to : n));
+      for (const c of k.calls ?? []) if (c.name === from) c.name = to;
+    }
+    walk(k);
+  }
+  if (ir.forwardRef === from) ir.forwardRef = to;
   ir.bindings.delete(from);
   binding.name = to;
   ir.bindings.set(to, binding);
-  for (const b of ir.bindings.values()) if (b.state === from) b.state = to;
+  for (const b of ir.bindings.values()) {
+    if (b.state === from) b.state = to;
+    for (const [key, local] of b.hookMarkup?.locals ?? []) if (local === from) b.hookMarkup!.locals!.set(key, to);
+    for (const d of b.deps ?? []) walk(d);
+  }
   return true;
 }

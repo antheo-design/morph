@@ -1,4 +1,6 @@
 import * as t from '@babel/types';
+import type { FunctionIR } from '../../ir/model.js';
+import { reactiveDeps } from './script.js';
 
 /**
  * React calls a callback ref written inline (a new function every render) again after every render of its component:
@@ -20,6 +22,24 @@ export function settlesLikeReact(fn: t.ArrowFunctionExpression | t.FunctionExpre
   const el = param.name;
   const body = t.isBlockStatement(fn.body) ? fn.body.body : [t.expressionStatement(fn.body)];
   return body.every((s) => statementSettles(s, el));
+}
+
+/**
+ * What a callback ref depends on when React calls it again only for that: `useCallback(take, [loading])` gives another
+ * function when `loading` is another, so React hands the old one null and the new one the element. Null for a function
+ * that is made some other way, and for one whose further calls come to nothing.
+ */
+export function callbackRefDeps(ref: t.Expression, ir: FunctionIR): t.Expression[] | null {
+  // `measure.ref`, `const { ref } = useMeasure()`: a function a hook made that never is another
+  if (t.isMemberExpression(ref) && !ref.computed && t.isIdentifier(ref.object) && t.isIdentifier(ref.property)) return ir.bindings.get(ir.refs.get(ref.object) ?? ref.object.name)?.hookFixedFunctions?.includes(ref.property.name) ? [] : null;
+  const name = t.isIdentifier(ref) ? (ir.refs.get(ref) ?? ref.name) : null;
+  const binding = name ? ir.bindings.get(name) : undefined;
+  if (binding?.hookFunction) return binding.deps ? [] : null;
+  const item = ir.items.find((i) => i.kind === 'function' && i.name === name);
+  const deps = binding?.deps;
+  if (item?.kind !== 'function' || !deps || t.isFunctionDeclaration(item.node) || settlesLikeReact(item.node)) return null;
+  // (the ref a parent gives is filled by the target itself, and never is another one)
+  return reactiveDeps(deps, ir).filter((dep) => !(t.isIdentifier(dep) && 'forwardRef' in ir && dep.name === ir.forwardRef));
 }
 
 function statementSettles(s: t.Statement, el: string): boolean {

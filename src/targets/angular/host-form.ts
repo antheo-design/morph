@@ -1,4 +1,5 @@
 import * as t from '@babel/types';
+import { lineOf } from '../../ir/element-line.js';
 import type { AttrNode, ComponentIR, ElementNode, ModuleIR, TNode } from '../../ir/model.js';
 import { templateExpressions } from '../shared/inline.js';
 import { svgHostAttribute } from './svg-hosts.js';
@@ -250,8 +251,10 @@ function decidePlainHost(comp: ComponentIR): PlainHost | null {
   if (comp.forwardRef || comp.rest || comp.fragments.length || comp.markupValues?.length || comp.keptMarkup?.length) return null;
   if (el.motion || el.portal || el.asChild) return null;
   for (const a of el.attrs) if (a.kind !== 'static' && a.kind !== 'expr' && a.kind !== 'bool' && a.kind !== 'event' && a.kind !== 'style') return null;
-  // a field React controls carries the Controlled directive, which a host cannot
+  // a text a person types carries the Controlled directive, which a host cannot (a tick is kept by the constructor)
   if (/^(input|textarea|select)$/.test(el.tag) && el.attrs.some((a) => a.kind === 'expr' && a.name === 'value')) return null;
+  // nor is a field that starts on a value one: its directive is chosen by the attribute in a template
+  if (el.attrs.some((a) => a.kind !== 'spread' && 'name' in a && /^default(?:Value|Checked)$/.test(a.name))) return null;
   // (a component no conversion prepared, one no component of the conversion renders (an entry: its callers are
   // hand-written, and its element selector stays), or one whose name is read as a value: today's host)
   const uses = USES_OF.get(comp);
@@ -327,14 +330,6 @@ export interface HostFormPrinter {
 
 const reactName = (a: AttrNode): string | null =>
   a.kind === 'event' ? a.react : a.kind === 'static' || a.kind === 'expr' || a.kind === 'bool' ? (a.name === 'class' ? 'className' : a.name) : null;
-
-const lineOf = (n: ElementNode): number | undefined => {
-  for (const a of n.attrs) {
-    const e = a.kind === 'event' ? a.handler : 'expr' in a ? a.expr : null;
-    if (e?.loc?.start.line) return e.loc.start.line;
-  }
-  return undefined;
-};
 
 /** The elements above `target` in a component's markup (empty when it is not found there). */
 function ancestorsOf(comp: ComponentIR, target: ElementNode): ElementNode[] | null {
@@ -508,7 +503,7 @@ export function withoutIgnoredAttrs(n: ElementNode, child: ComponentIR | null): 
 }
 
 /** Names of the helper directives a host binding cannot carry (they are directives, not attributes). */
-const HELPER_ATTRIBUTES = new Set(['spreadProps', 'bindRef', 'bindRefTo', 'motion', 'controlled', 'morphNode', 'lucideIcon', 'ngTemplateOutlet', 'ngComponentOutlet', 'ngProjectAs']);
+const HELPER_ATTRIBUTES = new Set(['spreadProps', 'bindRef', 'bindRefTo', 'bindRefOn', 'motion', 'controlled', 'morphNode', 'lucideIcon', 'ngTemplateOutlet', 'ngComponentOutlet', 'ngProjectAs']);
 
 /** One attribute of a printed element: its name as written and its value (null: none), unescaped. */
 interface PrintedAttr {

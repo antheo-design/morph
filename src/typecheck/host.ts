@@ -2,6 +2,9 @@ import { existsSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
+import { CompileCache } from '../utils/freshness.js';
+import { projectCompilerOptions } from '../utils/tsconfig.js';
+import { parseVariant, pathKey, sourceHost } from './library-files.js';
 
 /**
  * The package's own folder (the first one up from here with a node_modules): the virtual files sit in a folder inside
@@ -17,34 +20,28 @@ export const MORPH_ROOT = ((): string => {
   }
 })();
 
-export const key = (p: string): string => resolve(p).replace(/\\/g, '/');
+export const key = pathKey;
 
 /** The libraries a check runs with when the compiled project names none: today's language and the DOM. */
 const DEFAULT_LIB = ['lib.esnext.d.ts', 'lib.dom.d.ts', 'lib.dom.iterable.d.ts'];
-let projectLib: string[] = DEFAULT_LIB;
 
 /**
  * The libraries of the project being compiled (its tsconfig's `lib`, read as the TypeOracle reads it): the output may
- * call what its source could (`findLastIndex`), so the check knows the same library. Without a tsconfig or a `lib`,
- * esnext with the DOM.
+ * call what its source could (`findLastIndex`), so the check knows the same library. Without a project, a tsconfig or a
+ * `lib`, esnext with the DOM.
  */
-export function useProjectLib(root: string): void {
-  projectLib = DEFAULT_LIB;
-  const configPath = join(root, 'tsconfig.json');
-  if (!existsSync(configPath)) return;
-  const config = ts.readConfigFile(configPath, ts.sys.readFile);
-  if (config.error) return;
-  const lib = ts.parseJsonConfigFileContent(config.config, ts.sys, root).options.lib;
-  if (lib?.length) projectLib = lib.map((l) => basename(l));
+function projectLib(projectRoot: string | null): string[] {
+  const lib = projectRoot === null ? undefined : projectCompilerOptions(ts, projectRoot)?.lib;
+  return lib?.length ? lib.map((l) => basename(l)) : [...DEFAULT_LIB];
 }
 
 /** What a Vite + Vue or SvelteKit scaffold's tsconfig sets, strict, with no emit; the libraries are the project's. */
-export function baseOptions(): ts.CompilerOptions {
+export function baseOptions(projectRoot: string | null): ts.CompilerOptions {
   return {
     target: ts.ScriptTarget.ES2022,
     module: ts.ModuleKind.ESNext,
     moduleResolution: ts.ModuleResolutionKind.Bundler,
-    lib: [...projectLib],
+    lib: projectLib(projectRoot),
     types: [],
     strict: true,
     skipLibCheck: true,
@@ -58,31 +55,27 @@ export function baseOptions(): ts.CompilerOptions {
   };
 }
 
-/** Ambient declarations every bundler project has (Vite's client types): stylesheet imports. */
+/** Ambient declarations every bundler project has (Vite's client types): stylesheets, and the classes of CSS modules. */
 export const AMBIENT = [
-  "declare module '*.css';",
-  "declare module '*.svg' { const src: string; export default src; }",
-  "declare module '*.png' { const src: string; export default src; }",
-  "declare module '*.jpg' { const src: string; export default src; }",
-  "declare module '*.webp' { const src: string; export default src; }",
+  ...['css', 'scss', 'sass', 'less'].map((ending) => `declare module '*.module.${ending}' { const classes: { readonly [name: string]: string }; export default classes; }`),
+  ...['css', 'scss', 'sass', 'less'].map((ending) => `declare module '*.${ending}';`),
+  ...['svg', 'png', 'jpg', 'jpeg', 'jfif', 'gif', 'webp', 'avif', 'bmp', 'ico', 'mp4', 'webm', 'mov', 'm4v', 'ogv', 'mp3', 'wav', 'ogg', 'oga', 'm4a', 'aac', 'flac', 'pdf', 'woff', 'woff2', 'ttf', 'otf', 'eot'].map((ending) => `declare module '*.${ending}' { const src: string; export default src; }`),
   '',
 ].join('\n');
 
 /**
- * Parsed library files (lib.*.d.ts, node_modules types) and file probes outside the virtual folder are kept for the
- * life of the process: they are the same for every check, and parsing them is most of a cold run.
+ * What the disk answered outside the virtual folder (is this file there, this folder, what does this package.json say):
+ * every program's module resolution asks the same of the same packages. Kept for one conversion (utils/freshness).
  */
-const sourceCache = new Map<string, ts.SourceFile>();
-const existsCache = new Map<string, boolean>();
-const dirCache = new Map<string, boolean>();
-const textCache = new Map<string, string | undefined>();
+const existsCache = new CompileCache<boolean>();
+const dirCache = new CompileCache<boolean>();
+const textCache = new CompileCache<string | undefined>();
 
 /** Files every check shares, generated once (absolute path, forward slashes): parsed once, like library files. */
-const shared = new Map<string, string>();
+const shared = new Map<string, { text: string; parsed: Map<string, ts.SourceFile> }>();
 
 export function shareFile(path: string, text: string): void {
-  shared.set(key(path), text);
-  for (const cache of [sourceCache, existsCache, dirCache, textCache]) for (const k of [...cache.keys()]) if (k.startsWith(key(path))) cache.delete(k);
+  shared.set(key(path), { text, parsed: new Map() });
 }
 
 /**
@@ -90,7 +83,8 @@ export function shareFile(path: string, text: string): void {
  * read from memory, the rest from disk. `scriptKind` picks how a virtual file is parsed (a .svelte file holds TS).
  */
 export function createVirtualHost(options: ts.CompilerOptions, root: string, virtual: Map<string, string>, scriptKind?: (file: string) => ts.ScriptKind | undefined, projectRoot: string | null = null): ts.CompilerHost {
-  const host = ts.createCompilerHost(options, true);
+  // installed declaration files come parsed from the process's one store of them
+  const host = sourceHost(options);
   const readFile = host.readFile.bind(host);
   const fileExists = host.fileExists.bind(host);
   const getSourceFile = host.getSourceFile.bind(host);
@@ -126,13 +120,12 @@ export function createVirtualHost(options: ts.CompilerOptions, root: string, vir
   host.getCurrentDirectory = () => root;
   host.readFile = (f) => {
     const k = key(f);
-    const text = virtual.get(k) ?? shared.get(k);
+    const text = virtual.get(k) ?? shared.get(k)?.text;
     const mapped = text === undefined ? toProject(k) : null;
     if (mapped) return readFile(mapped);
     if (text !== undefined || inRoot(k)) return text;
     // package.json files are read again by every program's module resolution
-    if (!textCache.has(k)) textCache.set(k, readFile(f));
-    return textCache.get(k);
+    return textCache.get(k, () => readFile(f));
   };
   host.fileExists = (f) => {
     const k = key(f);
@@ -140,9 +133,7 @@ export function createVirtualHost(options: ts.CompilerOptions, root: string, vir
     const mapped = toProject(k);
     if (mapped) return fileExists(mapped);
     if (inRoot(k)) return false;
-    let hit = existsCache.get(k);
-    if (hit === undefined) existsCache.set(k, (hit = fileExists(f)));
-    return hit;
+    return existsCache.get(k, () => fileExists(f));
   };
   host.directoryExists = (d) => {
     const k = key(d);
@@ -154,9 +145,7 @@ export function createVirtualHost(options: ts.CompilerOptions, root: string, vir
     if (projectModules.length && k.startsWith(modulesKey + '/@') && !k.slice(modulesKey.length + 1).includes('/')) return projectModules.some((m) => existsSync(join(m, k.slice(modulesKey.length + 1))));
     if (inRoot(k)) return false;
     for (const s of shared.keys()) if (s.startsWith(k + '/')) return true;
-    let hit = dirCache.get(k);
-    if (hit === undefined) dirCache.set(k, (hit = directoryExists ? directoryExists(d) : true));
-    return hit;
+    return dirCache.get(k, () => (directoryExists ? directoryExists(d) : true));
   };
   host.getSourceFile = (f, language, onError, create) => {
     const k = key(f);
@@ -172,15 +161,12 @@ export function createVirtualHost(options: ts.CompilerOptions, root: string, vir
       return source === undefined ? undefined : ts.createSourceFile(f, source, language, true);
     }
     if (inRoot(k)) return undefined;
-    const version = typeof language === 'object' ? `${language.languageVersion}|${language.impliedNodeFormat ?? ''}` : String(language);
-    const cacheKey = `${k}|${version}`;
-    let sf = sourceCache.get(cacheKey);
-    if (!sf) {
-      const sharedText = shared.get(k);
-      sf = sharedText !== undefined ? ts.createSourceFile(f, sharedText, language, true) : getSourceFile(f, language, onError, create);
-      if (sf) sourceCache.set(cacheKey, sf);
-    }
-    return sf;
+    const generated = shared.get(k);
+    if (!generated) return getSourceFile(f, language, onError, create);
+    const variant = parseVariant(language);
+    let source = generated.parsed.get(variant);
+    if (!source) generated.parsed.set(variant, (source = ts.createSourceFile(f, generated.text, language, true)));
+    return source;
   };
   host.writeFile = () => {};
   return host;
@@ -192,8 +178,6 @@ export function createVirtualHost(options: ts.CompilerOptions, root: string, vir
  * from the compiled project first.
  */
 const FRAMEWORK_PACKAGES = /^(vue|@vue\/[^/]+|svelte|motion|motion-v|lucide-vue-next|@lucide\/vue|@lucide\/svelte|@angular\/[^/]+|rxjs|tslib)(\/|$)/;
-
-const projectOptionsCache = new Map<string, ts.CompilerOptions>();
 
 /** Every node_modules folder from the project's root up to the drive's, nearest first. */
 function nodeModulesChain(projectRoot: string): string[] {
@@ -207,17 +191,8 @@ function nodeModulesChain(projectRoot: string): string[] {
 
 /** The compiled project's own compiler options (its tsconfig: `paths`, `baseUrl`, module resolution). */
 function projectOptions(projectRoot: string): ts.CompilerOptions {
-  const hit = projectOptionsCache.get(projectRoot);
-  if (hit) return hit;
-  let options: ts.CompilerOptions = {};
-  const configPath = join(projectRoot, 'tsconfig.json');
-  if (existsSync(configPath)) {
-    const config = ts.readConfigFile(configPath, ts.sys.readFile);
-    if (!config.error) options = ts.parseJsonConfigFileContent(config.config, ts.sys, projectRoot).options;
-  }
-  const resolved: ts.CompilerOptions = { ...options, moduleResolution: options.moduleResolution ?? ts.ModuleResolutionKind.Bundler, module: options.module ?? ts.ModuleKind.ESNext, resolveJsonModule: true, noEmit: true };
-  projectOptionsCache.set(projectRoot, resolved);
-  return resolved;
+  const options = projectCompilerOptions(ts, projectRoot) ?? {};
+  return { ...options, moduleResolution: options.moduleResolution ?? ts.ModuleResolutionKind.Bundler, module: options.module ?? ts.ModuleKind.ESNext, resolveJsonModule: true, noEmit: true };
 }
 
 /**

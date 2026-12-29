@@ -133,7 +133,9 @@ test('the same, Angular: an InjectionToken with a root default, providers handin
   assert.match(theme, /public readonly themeContextValue = computed\(\(\) => this\.value\(\)\);/);
   assert.match(theme, /public readonly sizeContextValue = computed\(\(\) => \(\{\s*scale: this\.theme\(\) === 'dark' \? 2 : 1,?\s*\}\)\);/);
   assert.match(theme, /template: `<ng-content \/>`/);
-  assert.match(theme, /return ctx as Signal<NonNullable<ReturnType<typeof ctx>>>;/);
+  // the question whether a provider is there reads nothing the provider gives (Angular has not set its inputs yet), and the
+  // context is typed where it is read as React's types see it after the question
+  assert.match(theme, /const ctx = inject\(ThemeContext\) as Signal<ThemeState>;\s*if \(!hasProvider\(ThemeContext, ctx\) && !ctx\(\)\) throw new Error\('useTheme must be used inside ThemeProvider'\);\s*return ctx;/);
   const app = file(r.get('angular'), 'app.ts');
   assert.match(app, /protected readonly sizeContext = inject\(SizeContext\);/);
   assert.match(app, /protected readonly scale = computed\(\(\) => this\.sizeContext\(\)\.scale\);/);

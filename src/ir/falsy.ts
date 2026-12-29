@@ -20,10 +20,23 @@ export function resolveFalsyRenders(mod: ModuleIR, oracle: TypeOracle): void {
   }
 }
 
+/** Puts one node in the place of another. */
+function become(n: TNode, other: TNode): void {
+  for (const key of Object.keys(n)) Reflect.deleteProperty(n, key);
+  Object.assign(n, other);
+}
+
 function visit(n: TNode, ir: ComponentIR, file: string, oracle: TypeOracle): void {
   switch (n.type) {
     case 'if': {
       for (const b of n.branches) for (const c of b.children) visit(c, ir, file, oracle);
+      if (n.dropsFalsy) {
+        delete n.dropsFalsy;
+        // what is no number shows nothing when it is falsy, with a test and without
+        const [only] = n.branches;
+        if (only?.test && only.children.length === 1 && oracle.numberKind(file, only.test.loc) === 'never') become(n, only.children[0]!);
+        return;
+      }
       if (!n.rendersFalsy) return;
       delete n.rendersFalsy;
       const first = n.branches[0];

@@ -1,0 +1,6 @@
+[
+  {"name": "open the fields", "action": "click", "target": {"role": "button", "name": "Size"}},
+  {"name": "Escape closes them", "action": "press", "key": "Escape"},
+  {"name": "open the words", "action": "click", "target": {"role": "button", "name": "About"}},
+  {"name": "Escape closes them too", "action": "press", "key": "Escape"}
+]

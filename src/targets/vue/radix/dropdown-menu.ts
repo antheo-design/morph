@@ -15,7 +15,7 @@ export const dropdownMenu: PackageMap = {
   Content: rekaPart('DropdownMenuContent', {
     props: { forceMount: 'forceMount', loop: 'loop', ...POPPER_PROPS },
     events: MENU_EVENTS,
-    differs: 'when the menu is opened with Enter or Space, Radix moves focus to its first item, while reka-ui focuses the menu content itself',
+    differs: "when the menu is opened with Enter or Space, Radix moves focus to its first item, while reka-ui focuses the menu content itself; after an item is picked with the mouse, Radix's trigger shows its focus ring, while reka-ui's does not",
   }),
   Group: rekaPart('DropdownMenuGroup'),
   Label: rekaPart('DropdownMenuLabel'),

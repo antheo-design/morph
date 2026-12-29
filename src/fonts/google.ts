@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as t from '@babel/types';
 import type { Project } from '../analyzer/deps.js';
-import type { FontsOptions } from '../types.js';
+import type { AnalyzeResult, FontsOptions } from '../types.js';
 import { parseSource } from '../analyzer/parse.js';
 import { literal, type Carried, type FontFile } from './local.js';
 import type { FallbackMetrics } from './fallback.js';
@@ -29,9 +29,12 @@ const FILE_HOST = 'fonts.gstatic.com';
 const DISPLAY = new Set(['auto', 'block', 'swap', 'fallback']);
 const MIME: Record<string, [string, string]> = { woff2: ['font/woff2', 'woff2'], woff: ['font/woff', 'woff'], ttf: ['font/ttf', 'truetype'], otf: ['font/otf', 'opentype'] };
 
-/** What each Google font call of a conversion became, by project (compile) and by project root (verify's React page). */
+/**
+ * What each Google font call of a conversion became: by its project while it runs, and by the analysis in its result for
+ * verify's React page. The files are held for as long as the result is, and each result has its own.
+ */
 const byProject = new WeakMap<Project, Map<string, Carried>>();
-const byRoot = new Map<string, Map<string, Carried>>();
+const byAnalysis = new WeakMap<AnalyzeResult, Map<string, Carried>>();
 
 /** The key of one call: the loader and its options as they are at run time. */
 export function googleKey(loader: string, options: t.Node | undefined): string {
@@ -43,9 +46,9 @@ export function googleCarried(project: Project, key: string): Carried | undefine
   return byProject.get(project)?.get(key);
 }
 
-/** The carried Google font calls of a project root (verify gives React's page the same files). */
-export function googleCarriedAt(root: string): Map<string, Carried> | undefined {
-  return byRoot.get(root);
+/** The Google font calls the conversion with this analysis carried (verify gives React's page the same files). */
+export function googleCarriedBy(analysis: AnalyzeResult): Map<string, Carried> | undefined {
+  return byAnalysis.get(analysis);
 }
 
 export interface NextFontData {
@@ -146,7 +149,8 @@ function get(url: string, host: string, option: FontsOption, maxBytes: number): 
   return new Promise((resolve, reject) => {
     const req = request(url, { method: 'GET', headers: { 'User-Agent': USER_AGENT }, timeout: 15000 }, (res) => {
       if (res.statusCode !== 200) {
-        res.resume();
+        // (not read to its end, which may never come)
+        res.destroy();
         reject(new Error(`${url} answered ${res.statusCode}${res.headers.location ? ' (a redirect, not followed)' : ''}`));
         return;
       }
@@ -297,10 +301,10 @@ async function googleRequest(loader: string, options: unknown, data: NextFontDat
  * Fetches, before any file is emitted, every Google font a conversion's files call (module-level consts, as Next.js
  * takes them), so emitting stays synchronous. Only called when the fonts option is given.
  */
-export async function prepareGoogleFonts(sources: { file: string; code: string }[], project: Project, option: FontsOption): Promise<void> {
+export async function prepareGoogleFonts(sources: { file: string; code: string }[], project: Project, analysis: AnalyzeResult, option: FontsOption): Promise<void> {
   const out = new Map<string, Carried>();
   byProject.set(project, out);
-  byRoot.set(project.root, out);
+  byAnalysis.set(analysis, out);
   let data: NextFontData | string | null = null;
   for (const { file, code } of sources) {
     if (!/\.(tsx?|jsx?)$/.test(file) || !code.includes('next/font/google')) continue;

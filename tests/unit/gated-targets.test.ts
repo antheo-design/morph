@@ -11,7 +11,7 @@ import { tempProject } from '../helpers.js';
 
 const TABLE = `
 import { Star } from 'lucide-react';
-const ITEMS = [
+export const ITEMS = [
   { title: 'Ready', icon: <Star size={14} /> },
   { title: 'Later', icon: null },
 ];

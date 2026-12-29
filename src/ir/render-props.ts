@@ -1,5 +1,6 @@
 import * as t from '@babel/types';
 import type { ComponentIR, PropDecl, TNode } from './model.js';
+import { isBlankText } from './walk.js';
 import { isNodeType } from './lower.js';
 
 /**
@@ -83,7 +84,7 @@ export function rendersSlot(comp: ComponentIR, key: string): boolean {
  */
 export function markupArgElement(n: TNode): Extract<TNode, { type: 'element' }> | null {
   if (n.type === 'fragment') {
-    const content = n.children.filter((c) => !(c.type === 'text' && !c.value.trim()));
+    const content = n.children.filter((c) => !(c.type === 'text' && isBlankText(c.value)));
     return content.length === 1 && content[0] ? markupArgElement(content[0]) : null;
   }
   if (n.type !== 'element' || n.component || n.portal || n.asChild) return null;

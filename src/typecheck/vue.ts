@@ -1,6 +1,7 @@
 import { join, resolve } from 'node:path';
 import ts from 'typescript';
 import type { EmittedFile } from '../types.js';
+import { resetTemplateParser } from '../utils/vue-sfc.js';
 import { AMBIENT, baseOptions, createVirtualHost, key, MORPH_ROOT, messageOf, resolveWithProject } from './host.js';
 import type { TypeProblem } from './index.js';
 
@@ -31,7 +32,7 @@ export async function typecheckVue(files: EmittedFile[], root: string, projectRo
   for (const f of files) virtual.set(key(resolve(root, f.path)), f.contents);
   const ambient = key(join(root, '__ambient.d.ts'));
   virtual.set(ambient, AMBIENT);
-  const options: ts.CompilerOptions = { ...baseOptions(), jsx: ts.JsxEmit.Preserve, jsxImportSource: 'vue', allowNonTsExtensions: true } as ts.CompilerOptions;
+  const options: ts.CompilerOptions = { ...baseOptions(projectRoot), jsx: ts.JsxEmit.Preserve, jsxImportSource: 'vue', allowNonTsExtensions: true } as ts.CompilerOptions;
   const host = createVirtualHost(options, root, virtual, undefined, projectRoot);
   // packages the output imports from the compiled project (`class-variance-authority`) resolve where its code finds them
   if (projectRoot) resolveWithProject(host, options, root, projectRoot);
@@ -61,6 +62,7 @@ export async function typecheckVue(files: EmittedFile[], root: string, projectRo
     diagnostics = [...program.getOptionsDiagnostics(), ...program.getGlobalDiagnostics(), ...program.getSyntacticDiagnostics(), ...program.getSemanticDiagnostics()];
   } finally {
     for (const dispose of disposals.splice(0)) dispose();
+    resetTemplateParser();
   }
   const rootKey = key(root);
   const problems: TypeProblem[] = [];

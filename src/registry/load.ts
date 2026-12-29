@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { MorphError } from '../utils/errors.js';
 import { resolveInside } from '../utils/fs-safe.js';
 import { MAX_REGISTRY_BYTES, fetchRegistryText, type RegistryFetchOptions } from './fetch.js';
@@ -77,8 +77,40 @@ function refFor(dep: string, from: LoadedItem, options: LoadOptions): Ref {
   return { kind: 'skip', reason: `"${dep.slice(0, 80)}" is not a reference morph follows` };
 }
 
+const SIBLING = /(?:\bfrom\s*|\bimport\s*\(?\s*)(['"])@\/registry\/[^'"\/\r\n]+\/(ui|lib|hooks)\/([^'"\/\r\n]+)\1/g;
+
+/**
+ * The items an item's files import from its own registry (`@/registry/new-york-v4/ui/button`) that none of the read
+ * items has a file for. shadcn's `dialog` imports its `button` so and does not list it in `registryDependencies`.
+ * `lib/utils` is not one of them: add.ts brings it.
+ */
+function siblingsMissing(items: LoadedItem[]): { from: LoadedItem; name: string }[] {
+  const bare = (path: string): string => path.replace(/\.(tsx|ts|jsx|js|mts)$/, '');
+  const has = (kind: string, name: string): boolean =>
+    items.some((i) => i.item.files.some((f) => bare(f.path).endsWith(`/${kind}/${name}`) || bare(f.path) === `${kind}/${name}` || (f.target !== undefined && bare(f.target).endsWith(`/${kind}/${name}`))));
+  const out: { from: LoadedItem; name: string }[] = [];
+  for (const from of items) {
+    for (const f of from.item.files) {
+      for (const m of f.content.matchAll(SIBLING)) {
+        const kind = m[2] ?? '';
+        const name = bare(m[3] ?? '');
+        if ((kind === 'lib' && name === 'utils') || !NAME.test(name) || name.length > 128 || has(kind, name)) continue;
+        if (!out.some((o) => o.name === name)) out.push({ from, name });
+      }
+    }
+  }
+  return out;
+}
+
+/** Where a sibling of an item is: beside it, in the same folder of the same registry. */
+function siblingRef(name: string, from: LoadedItem): Exclude<Ref, { kind: 'skip' }> {
+  if (isUrl(from.source)) return { kind: 'url', url: new URL(`./${encodeURIComponent(name)}.json`, from.source).href };
+  return { kind: 'file', path: join(dirname(from.source), `${name}.json`) };
+}
+
 /**
  * Reads the item the user named (an https URL or a local .json file) and the items it depends on, breadth first:
+ * then what their files import from the same registry without listing it,
  * at most 10 dependencies followed, each URL or file once (so a cycle ends), at most 30 files in all. Every URL goes
  * through the SSRF guard (fetch.ts).
  */
@@ -88,12 +120,50 @@ export async function loadRegistryItems(input: string, options: LoadOptions = {}
   const items: LoadedItem[] = [root];
   const skipped: string[] = [];
   const visited = new Set<string>([first.source, isUrl(input) ? input : resolve(input)]);
+  const asked = new Set<string>();
   let followed = 0;
   let files = root.item.files.length;
   const queue: LoadedItem[] = [root];
-  while (queue.length) {
+  const read = async (ref: Exclude<Ref, { kind: 'skip' }>): Promise<{ source: string; text: string }> =>
+    ref.kind === 'url' ? fetchRegistryText(ref.url, options).then((r) => ({ source: r.url, text: r.text })) : readLocal(ref.path);
+  const take = (got: { source: string; text: string }): void => {
+    const loaded: LoadedItem = { item: parseRegistryItem(got.text, got.source), source: got.source, root: false };
+    files += loaded.item.files.length;
+    if (files > MAX_FILES) throw new MorphError('registry-too-many-files', `The item and its dependencies have more than ${MAX_FILES} files; at most ${MAX_FILES} are taken.`);
+    items.push(loaded);
+    queue.push(loaded);
+  };
+  for (;;) {
     const from = queue.shift();
-    if (!from) break;
+    if (!from) {
+      const missing = siblingsMissing(items).filter((s) => !asked.has(s.name));
+      if (!missing.length) break;
+      for (const { from: by, name } of missing) {
+        asked.add(name);
+        const ref = siblingRef(name, by);
+        const key = ref.kind === 'url' ? ref.url : ref.path;
+        if (visited.has(key)) continue;
+        visited.add(key);
+        if (followed >= MAX_DEPENDENCIES) {
+          skipped.push(`${by.item.name} -> "${name}": not followed, at most ${MAX_DEPENDENCIES} dependencies are followed`);
+          continue;
+        }
+        followed++;
+        let got: { source: string; text: string };
+        try {
+          got = await read(ref);
+        } catch (error) {
+          // it was never promised: the import says so where it stands
+          if (options.signal?.aborted || !(error instanceof MorphError)) throw error;
+          skipped.push(`${by.item.name} -> "${name}": imported from its own registry, and not found beside it (${error.message})`);
+          continue;
+        }
+        if (visited.has(got.source) && got.source !== key) continue;
+        visited.add(got.source);
+        take(got);
+      }
+      continue;
+    }
     for (const dep of from.item.registryDependencies) {
       const ref = refFor(dep, from, options);
       if (ref.kind === 'skip') {
@@ -108,14 +178,10 @@ export async function loadRegistryItems(input: string, options: LoadOptions = {}
         continue;
       }
       followed++;
-      const got = ref.kind === 'url' ? await fetchRegistryText(ref.url, options).then((r) => ({ source: r.url, text: r.text })) : readLocal(ref.path);
+      const got = await read(ref);
       if (visited.has(got.source) && got.source !== key) continue;
       visited.add(got.source);
-      const loaded: LoadedItem = { item: parseRegistryItem(got.text, got.source), source: got.source, root: false };
-      files += loaded.item.files.length;
-      if (files > MAX_FILES) throw new MorphError('registry-too-many-files', `The item and its dependencies have more than ${MAX_FILES} files; at most ${MAX_FILES} are taken.`);
-      items.push(loaded);
-      queue.push(loaded);
+      take(got);
     }
   }
   return { items, skipped };

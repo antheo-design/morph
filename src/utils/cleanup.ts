@@ -1,9 +1,14 @@
 import { mkdtempSync, rmSync } from 'node:fs';
+import { readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 /** The prefix of every temporary folder morph creates. */
 const TEMP_PREFIX = 'antheo-morph-';
+/** A temporary folder: the prefix and the six characters `mkdtemp` adds (the font cache, `antheo-morph-fonts`, is none). */
+const TEMP_NAME = new RegExp(`^${TEMP_PREFIX}[A-Za-z0-9]{6}$`);
+/** A temporary folder this old belongs to no run that is still going: the longest one takes minutes. */
+const LEFT_BEHIND_MS = 24 * 60 * 60 * 1000;
 
 interface Task {
   name: string;
@@ -120,8 +125,25 @@ class CleanupRegistry {
 /** The one registry for the whole process. */
 export const cleanup = new CleanupRegistry();
 
+/** Removes the temporary folders of runs that were killed outright, which runs no cleanup. One it cannot remove is left. */
+export async function sweepTempDirs(parent = tmpdir()): Promise<void> {
+  const names = await readdir(parent).catch((): string[] => []);
+  for (const name of names) {
+    if (!TEMP_NAME.test(name)) continue;
+    const dir = join(parent, name);
+    const found = await stat(dir).catch(() => null);
+    if (found?.isDirectory() && Date.now() - found.mtimeMs > LEFT_BEHIND_MS) await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+let swept = false;
+
 /** Creates `<tmp>/antheo-morph-*`, registered for removal; the returned function removes it. */
 export function makeTempDir(): { dir: string; dispose: () => Promise<void> } {
+  if (!swept) {
+    swept = true;
+    void sweepTempDirs();
+  }
   const dir = mkdtempSync(join(tmpdir(), TEMP_PREFIX));
   const remove = (): void => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   const dispose = cleanup.add(`temp ${dir}`, remove, remove);

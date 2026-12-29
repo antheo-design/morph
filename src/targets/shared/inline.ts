@@ -2,7 +2,7 @@ import * as t from '@babel/types';
 import { childAt, setChildAt } from '../../ir/walk.js';
 import type { AttrNode, ComponentIR, ElementNode, ModuleIR, TNode } from '../../ir/model.js';
 import { patternNames } from '../../ir/lower.js';
-import { fold } from './fragments.js';
+import { fold, settle } from './fragments.js';
 
 /**
  * Small private components (props in, markup out, nothing of their own to keep) need no file of their own: Svelte
@@ -71,7 +71,7 @@ export function templateExpressions(n: TNode, into: t.Node[] = []): t.Node[] {
       into.push(n.expr);
       break;
     case 'element':
-      for (const a of n.attrs) {
+      for (const a of [...n.attrs, ...(n.slotted ?? [])]) {
         if (a.kind === 'expr' || a.kind === 'spread' || a.kind === 'ref' || a.kind === 'style' || a.kind === 'html') into.push(a.expr);
         else if (a.kind === 'event') into.push(a.handler);
         else if (a.kind === 'slotProp') {
@@ -278,6 +278,8 @@ export function inlinedComponents(mod: ModuleIR, mode: InlineMode, isPrivate: (c
       return true;
     });
     if (!safe) continue;
+    // a snippet's parameters are written with the component's types, and it has no type parameters to name (`options: T[]`)
+    if (mode === 'svelte' && comp.typeParams) continue;
     if (mode === 'vue' && list.length > 1 && templateSize(comp.template) > 12) continue;
     out.add(name);
   }
@@ -341,9 +343,19 @@ export function substitute<T extends t.Node>(node: T, map: Map<string, t.Express
         }
       } else if (value && typeof value === 'object' && 'type' in value) setChildAt(n, key, visit(value as t.Node, n, inner));
     }
-    return n;
+    return (t.isCallExpression(n) && calledInPlace(n, refs)) || n;
   };
   return visit(root, null, new Set()) as T;
+}
+
+/** What is asked for again at no cost and with the same answer. */
+const isPlainRead = (e: t.Node): boolean => t.isIdentifier(e) || (t.isLiteral(e) && !t.isTemplateLiteral(e)) || (t.isMemberExpression(e) && !e.computed && isPlainRead(e.object));
+
+/** `(s => s.id)(size)`, which is what a call of a function prop became, as `size.id`. */
+function calledInPlace(call: t.CallExpression, refs: WeakMap<t.Node, string>): t.Expression | null {
+  const fn = t.isParenthesizedExpression(call.callee) ? call.callee.expression : call.callee;
+  if (!t.isArrowFunctionExpression(fn) || fn.async || !t.isExpression(fn.body) || !fn.params.every((p) => t.isIdentifier(p)) || !call.arguments.every(isPlainRead)) return null;
+  return substitute(fn.body, new Map(fn.params.map((p, i) => [(p as t.Identifier).name, (call.arguments[i] as t.Expression | undefined) ?? t.identifier('undefined')])), refs);
 }
 
 /** A component's function item as an expression (`function f() {}` becomes an arrow, which is how a template holds it). */
@@ -355,9 +367,9 @@ function functionValue(node: t.FunctionDeclaration | t.ArrowFunctionExpression |
 }
 
 /** The values a use passes, by prop key: expressions, and markup for element-valued props. */
-function passedValues(site: ElementNode): { values: Map<string, t.Expression>; markup: Map<string, TNode[]> } {
+function passedValues(site: ElementNode): { values: Map<string, t.Expression>; markup: Map<string, { children: TNode[]; when: t.Expression | null }> } {
   const values = new Map<string, t.Expression>();
-  const markup = new Map<string, TNode[]>();
+  const markup = new Map<string, { children: TNode[]; when: t.Expression | null }>();
   for (const a of site.attrs) {
     const key = attrKey(a);
     if (!key) continue;
@@ -365,7 +377,7 @@ function passedValues(site: ElementNode): { values: Map<string, t.Expression>; m
     else if (a.kind === 'bool') values.set(key, t.booleanLiteral(true));
     else if (a.kind === 'expr' || a.kind === 'style') values.set(key, a.expr);
     else if (a.kind === 'event') values.set(key, a.handler);
-    else if (a.kind === 'slotProp') markup.set(key, a.children);
+    else if (a.kind === 'slotProp') markup.set(key, { children: a.children, when: a.when ?? null });
   }
   return { values, markup };
 }
@@ -383,27 +395,59 @@ export function snippetArgument(site: ElementNode, comp: ComponentIR): t.ObjectE
   return t.objectExpression(props);
 }
 
+/** What React's checker says an expression of the source is; null when it does not know. */
+export type TypeOf = (e: t.Expression) => t.TSType | null;
+
+const holds = (type: t.TSType, is: (part: t.TSType) => boolean): boolean => (t.isTSUnionType(type) ? type.types.some((x) => holds(x, is)) : t.isTSParenthesizedType(type) ? holds(type.typeAnnotation, is) : is(type));
+const isOpen = (type: t.TSType): boolean => t.isTSUnknownKeyword(type) || t.isTSAnyKeyword(type);
+
+/** A value a prop is given, where it may turn out to be undefined with the prop's default in its place: `on ? 'q' : undefined`. */
+function orItsDefault(value: t.Expression, fallback: () => t.Expression, refs: WeakMap<t.Node, string>, typeOf: TypeOf): t.Expression {
+  const e = t.isParenthesizedExpression(value) ? value.expression : value;
+  if (t.isIdentifier(e, { name: 'undefined' })) return fallback();
+  if (t.isConditionalExpression(e)) {
+    const [yes, no] = [orItsDefault(e.consequent, fallback, refs, typeOf), orItsDefault(e.alternate, fallback, refs, typeOf)];
+    return yes === e.consequent && no === e.alternate ? value : t.conditionalExpression(e.test, yes, no);
+  }
+  // (what is written out is a value)
+  if (t.isLiteral(e) || t.isFunction(e) || t.isObjectExpression(e) || t.isArrayExpression(e) || t.isBinaryExpression(e) || t.isNewExpression(e) || (t.isUnaryExpression(e) && e.operator !== 'void')) return value;
+  const type = typeOf(e);
+  if (!type || !holds(type, (x) => t.isTSUndefinedKeyword(x) || isOpen(x))) return value;
+  // (null is a value a caller may give: `??` would take it for nothing)
+  if (!holds(type, (x) => t.isTSNullKeyword(x) || isOpen(x))) return t.logicalExpression('??', value, fallback());
+  return t.conditionalExpression(t.binaryExpression('===', cloneKeeping(e, refs), t.identifier('undefined')), fallback(), value);
+}
+
 /**
  * The markup of `comp` as written at `site`: each prop replaced by the value passed (or its default), derived values
  * and functions by their definitions, children and element-valued props by the caller's markup. Expressions keep the
  * host's binding links, so the host's rewriting (refs, setters) still applies to them.
  */
-export function expandUse(site: ElementNode, comp: ComponentIR, hostRefs: WeakMap<t.Node, string>): TNode[] {
+export function expandUse(site: ElementNode, comp: ComponentIR, hostRefs: WeakMap<t.Node, string>, typeOf: TypeOf): TNode[] {
   const { values, markup } = passedValues(site);
   const map = new Map<string, t.Expression>();
   const slots = new Map<string, TNode[]>();
+  let asks = markup.size > 0;
   for (const p of comp.props) {
     if (p.kind === 'children') {
-      if (site.children.length) slots.set(p.local, site.children);
+      const { children } = site;
+      if (children.length) slots.set(p.local, children);
+      // `children && <p>{children}</p>`, with `{on && <i/>}` between the tags
+      const only = children.length === 1 && children[0]?.type === 'if' && children[0].branches.length === 1 ? children[0].branches[0]!.test : null;
+      map.set(p.local, only ? t.conditionalExpression(cloneKeeping(only, hostRefs), t.booleanLiteral(true), t.identifier('undefined')) : children.length ? t.booleanLiteral(true) : t.identifier('undefined'));
+      asks = true;
       continue;
     }
     const passed = values.get(p.key);
     const passedMarkup = markup.get(p.key);
     if (passedMarkup) {
-      slots.set(p.local, passedMarkup);
+      const { children, when } = passedMarkup;
+      slots.set(p.local, when ? [{ type: 'if', branches: [{ test: when, children }] }] : children);
+      // where the component asks whether it was given: it is there, or there while the caller's own test holds
+      map.set(p.local, when ? t.conditionalExpression(cloneKeeping(when, hostRefs), t.booleanLiteral(true), t.identifier('undefined')) : t.booleanLiteral(true));
       continue;
     }
-    if (passed) map.set(p.local, passed);
+    if (passed) map.set(p.local, p.defaultValue ? orItsDefault(passed, () => substitute(p.defaultValue!, map, hostRefs), hostRefs, typeOf) : passed);
     else if (p.defaultValue) map.set(p.local, substitute(p.defaultValue, map, hostRefs));
     else map.set(p.local, t.identifier('undefined'));
   }
@@ -411,14 +455,21 @@ export function expandUse(site: ElementNode, comp: ComponentIR, hostRefs: WeakMa
     if (item.kind === 'derived' && t.isIdentifier(item.id)) map.set(item.id.name, substitute(item.init, map, hostRefs));
     else if (item.kind === 'function') map.set(item.name, substitute(functionValue(item.node), map, hostRefs));
   }
-  return substituteTemplate(comp.template, map, hostRefs, slots);
+  const nodes = substituteTemplate(comp.template, map, hostRefs, slots);
+  return asks ? nodes.flatMap(settle) : nodes;
+}
+
+/** Whether a value written out is a truthy one; null when it is not known here. */
+function literalTruth(e: t.Expression): boolean | null {
+  if (t.isBooleanLiteral(e) || t.isStringLiteral(e) || t.isNumericLiteral(e)) return !!e.value;
+  return t.isNullLiteral(e) || t.isIdentifier(e, { name: 'undefined' }) ? false : null;
 }
 
 /**
  * A copy of a template with the free names in `map` replaced by their values (loop variables shadow them) and each slot
- * named in `slots` replaced by that markup. Expressions keep the host's binding links.
+ * named in `slots` replaced by that markup (`own`: they stay the component's slots). Expressions keep the host's binding links.
  */
-export function substituteTemplate(template: TNode, map: Map<string, t.Expression>, hostRefs: WeakMap<t.Node, string>, slots: Map<string, TNode[]> = new Map()): TNode[] {
+export function substituteTemplate(template: TNode, map: Map<string, t.Expression>, hostRefs: WeakMap<t.Node, string>, slots: Map<string, TNode[]> | 'own' = new Map()): TNode[] {
   const sub = <T extends t.Node>(node: T, m: Map<string, t.Expression>): T => substitute(node, m, hostRefs);
   const without = (m: Map<string, t.Expression>, names: string[]): Map<string, t.Expression> => {
     if (!names.some((n) => m.has(n))) return m;
@@ -459,10 +510,20 @@ export function substituteTemplate(template: TNode, map: Map<string, t.Expressio
         return [{ type: 'render', name: n.name, args: n.args.map((a) => sub(a, m)) }];
       case 'element': {
         const motion = n.motion ? Object.fromEntries(Object.entries(n.motion).map(([k, v]) => [k, sub(v, m)])) : null;
-        return [{ ...n, motion, ...(n.portal ? { portal: sub(n.portal, m) } : {}), attrs: attrs(n.attrs, m), children: n.children.flatMap((c) => node(c, m)) }];
+        return [{ ...n, motion, ...(n.portal ? { portal: sub(n.portal, m) } : {}), ...(n.asChild ? { asChild: sub(n.asChild, m) } : {}), ...(n.slotted ? { slotted: attrs(n.slotted, m) } : {}), attrs: attrs(n.attrs, m), children: n.children.flatMap((c) => node(c, m)) }];
       }
-      case 'if':
-        return [{ type: 'if', branches: n.branches.map((b) => ({ test: b.test ? sub(b.test, m) : null, children: b.children.flatMap((c) => node(c, m)) })) }];
+      case 'if': {
+        const branches: typeof n.branches = [];
+        for (const b of n.branches) {
+          const test = b.test ? fold(sub(b.test, m)) : null;
+          // a branch that what is passed here settles (`<Field multiline />`) is the one drawn, or it is not there
+          const truth = test ? literalTruth(test) : true;
+          if (truth === false) continue;
+          branches.push({ test: truth ? null : test, children: b.children.flatMap((c) => node(c, m)) });
+          if (truth) break;
+        }
+        return branches[0]?.test === null ? branches[0].children : branches.length ? [{ type: 'if', branches }] : [];
+      }
       case 'for': {
         const declared = [...(n.item ? patternNames(n.item) : []), ...(n.index ? [n.index] : [])];
         let inner = without(m, declared);
@@ -474,6 +535,7 @@ export function substituteTemplate(template: TNode, map: Map<string, t.Expressio
         return [{ ...n, iterable: sub(n.iterable, m), item: n.item ? t.cloneNode(n.item, true) : null, key: n.key ? sub(n.key, inner) : null, locals, children: n.children.flatMap((c) => node(c, inner)) }];
       }
       case 'slot': {
+        if (slots === 'own') return [{ ...n, ...(n.args ? { args: n.args.map((a) => sub(a, m)) } : {}), fallback: n.fallback.flatMap((c) => node(c, m)) }];
         // a render prop called with arguments belongs to the component that declares it: never written in place (see
         // isPureComponent), so here it is in a render helper of that component
         if (n.args) {

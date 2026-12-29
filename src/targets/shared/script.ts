@@ -3,6 +3,7 @@ import { childAt, setChildAt } from '../../ir/walk.js';
 import type { WebTarget } from '../../types.js';
 import type { ComponentIR, CoreExtraction, FunctionIR, ScriptItem } from '../../ir/model.js';
 import { patternNames, unwrap } from '../../ir/lower.js';
+import { readsLiveMember } from '../../ir/hook-reads.js';
 import { transform } from '../../ir/rewrite.js';
 
 /** Hands out names that do not clash with anything already in the file. */
@@ -13,7 +14,8 @@ export class NameAllocator {
   }
   alloc(base: string): string {
     let name = base;
-    for (let i = 2; this.used.has(name); i++) name = `${base}${i}`;
+    // `useSwitch()` would be kept in `switch`, which is a word of the language
+    for (let i = 2; this.used.has(name) || !t.isValidIdentifier(name); i++) name = `${base}${i}`;
     this.used.add(name);
     return name;
   }
@@ -23,6 +25,17 @@ export class NameAllocator {
   has(name: string): boolean {
     return this.used.has(name);
   }
+}
+
+/** Names for what a writer adds to a body (`const cleanup = …`): each is new, and none is a name the body has already. */
+export function namesBeside(body: t.Node, alloc: NameAllocator = new NameAllocator([])): (base: string) => string {
+  const taken = new Set<string>();
+  t.traverseFast(body, (n) => void (t.isIdentifier(n) && taken.add(n.name)));
+  return (base) => {
+    let name = alloc.alloc(base);
+    while (taken.has(name)) name = alloc.alloc(base);
+    return name;
+  };
 }
 
 /**
@@ -83,6 +96,11 @@ export function returnsValue(body: t.BlockStatement): boolean {
   return found;
 }
 
+/** The list a hook gives back, each member keeping its own type for the callers that take it apart. */
+export function asTuple(list: t.ArrayExpression): t.Expression {
+  return list.elements.length > 1 ? t.tsAsExpression(list, t.tsTypeReference(t.identifier('const'))) : list;
+}
+
 /** The effect dependencies that are reactive (props, state, reactive derived values, reactive hook results). */
 export function reactiveDeps(deps: t.Expression[], ir: FunctionIR, seen = new Set<string>()): t.Expression[] {
   // a useCallback function in the list stands for its own dependencies: it is a plain function now, so the effect
@@ -90,19 +108,20 @@ export function reactiveDeps(deps: t.Expression[], ir: FunctionIR, seen = new Se
   const expanded = deps.flatMap((dep) => {
     const name = t.isIdentifier(dep) ? ir.refs.get(dep) : undefined;
     const b = name ? ir.bindings.get(name) : undefined;
+    // a hook's result kept whole is one object here, and was a new one whenever something in it changed
+    if (name && b?.hookReactiveMembers)
+      return b.hookReactiveMembers.map((member) => {
+        const object = t.identifier(name);
+        ir.refs.set(object, name);
+        return t.memberExpression(object, t.identifier(member));
+      });
     if (!name || b?.kind !== 'function' || !b.deps || seen.has(name)) return [dep];
     seen.add(name);
     return reactiveDeps(b.deps, ir, seen);
   });
   return expanded.filter((dep) => {
-    let reactive = false;
     // a live member of a hook's object (`layer.shown` of `const layer = useLayer()`, its `state !== 'closed'`)
-    t.traverseFast(dep, (n) => {
-      if (!(t.isMemberExpression(n) || t.isOptionalMemberExpression(n)) || n.computed || !t.isIdentifier(n.object) || !t.isIdentifier(n.property)) return;
-      const name = ir.refs.get(n.object);
-      const b = name ? ir.bindings.get(name) : undefined;
-      if (b?.kind === 'hook' && b.hookReactiveMembers?.includes(n.property.name)) reactive = true;
-    });
+    let reactive = readsLiveMember(dep, ir);
     t.traverseFast(dep, (n) => {
       if (!t.isIdentifier(n)) return;
       const name = ir.refs.get(n);
@@ -112,6 +131,21 @@ export function reactiveDeps(deps: t.Expression[], ir: FunctionIR, seen = new Se
     });
     return reactive;
   });
+}
+
+/** What a dependency that is no plain value is called: `toast.id` is `toastId`. `memberRead` names a root written another way. */
+export function dependencyName(d: t.Expression, memberRead: (n: t.Node) => string | null = () => null): string {
+  const parts: string[] = [];
+  for (let at: t.Node = d; ; ) {
+    if ((t.isMemberExpression(at) || t.isOptionalMemberExpression(at)) && !t.isThisExpression(at.object) && !at.computed && t.isIdentifier(at.property)) {
+      parts.unshift(at.property.name);
+      at = at.object;
+    } else if (t.isTSNonNullExpression(at)) at = at.expression;
+    else {
+      const root = memberRead(at) ?? (t.isCallExpression(at) && t.isIdentifier(at.callee) ? at.callee.name : t.isIdentifier(at) ? at.name : null);
+      return root ? [root, ...parts].map((part, i) => (i ? part.charAt(0).toUpperCase() + part.slice(1) : part)).join('') : 'followed';
+    }
+  }
 }
 
 /** A best-effort TypeScript type for a component binding, for the core module's input interface. */

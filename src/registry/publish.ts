@@ -1,8 +1,7 @@
 import { basename, join, resolve } from 'node:path';
-import type { BatchReport, CompileResult, Diagnostic, EmittedFile, Status, StatusCounts, TargetResult, VerifyResult, WebTarget } from '../types.js';
+import { WEB_TARGETS, type BatchReport, type CompileResult, type Diagnostic, type EmittedFile, type Status, type StatusCounts, type TargetResult, type VerifyResult, type WebTarget } from '../types.js';
 import { findProjectRoot } from '../analyzer/deps.js';
 import { collectFiles, runBatch } from '../batch.js';
-import { compileFile } from '../pipeline.js';
 import { runVerify } from '../verify/runner.js';
 import { MorphError, errorMessage } from '../utils/errors.js';
 import { toPosix, writeInside } from '../utils/fs-safe.js';
@@ -17,16 +16,15 @@ import { angularLeftOutReason, missingAngularPackages } from '../targets/angular
  * component, plus `<out>/SCORECARD.md` and `<out>/scorecard.json`.
  *
  * The folder goes through the existing `batch` (so the statuses are exactly batch's: a worker thread per file, a
- * timeout, validation by the targets' real compilers, the strict type check). `batch` returns statuses, not files, so
- * each file that came out clean or partial is compiled once more, in this process, for the files that go into its
- * item; a file whose second compile does not give the status `batch` gave is not published. Every item is parsed back
+ * timeout, validation by the targets' real compilers, the strict type check), and the files of each component that came
+ * out clean or partial, taken from it as it goes, are the ones that go into its item. Every item is parsed back
  * through `parseRegistryItem`, the parser `antheo-morph add` reads items with, before it is written: an item that
  * parser would refuse (a file over its size limit, a path it does not accept) is not written, and says why in the
  * scorecard. An unsupported component gets no item. Every write goes through `writeInside` under `--out`.
  */
 
 /** The targets a registry is published for, in the order they are written. */
-export const PUBLISH_TARGETS: readonly WebTarget[] = ['vue', 'svelte', 'angular'];
+export const PUBLISH_TARGETS = WEB_TARGETS;
 
 const ITEM_SCHEMA = 'https://ui.shadcn.com/schema/registry-item.json';
 const REGISTRY_SCHEMA = 'https://ui.shadcn.com/schema/registry.json';
@@ -186,6 +184,9 @@ const FILE_TYPE: Record<EmittedFile['kind'], FileType> = {
   core: 'registry:lib',
   style: 'registry:file',
   report: 'registry:file',
+  // a page of its own inside the app: installed as it is, beside the component that shows it
+  web: 'registry:file',
+  asset: 'registry:file',
 };
 
 const jsonText = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
@@ -195,6 +196,8 @@ const cellText = (s: string): string => s.replace(/[\r\n]+/g, ' ').replace(/\|/g
 interface BuiltItem {
   name: string;
   registryDependencies: string[];
+  /** files that are no text, which an item cannot hold */
+  pictures: string[];
   /** the item as written, with file contents */
   text: string;
   /** the same item for the index: files without contents */
@@ -212,6 +215,9 @@ interface ItemInput {
   meta: Record<string, unknown>;
 }
 
+/** A drawing is carried as bytes, but it is text. */
+const isText = (file: EmittedFile): boolean => file.encoding !== undefined && file.path.endsWith('.svg');
+
 function buildItem(input: ItemInput): BuiltItem {
   const dependencies = [...importedPackages(input.files)].filter((p) => !FRAMEWORK[input.target](p)).sort();
   // the path keeps morph's layout (`components/Button.vue` beside `motion-action.ts`), so the relative imports between
@@ -226,12 +232,13 @@ function buildItem(input: ItemInput): BuiltItem {
     ...(input.registryDependencies.length ? { registryDependencies: input.registryDependencies } : {}),
   };
   const meta = { morph: input.meta };
-  const text = jsonText({ $schema: ITEM_SCHEMA, ...head, files: input.files.map((f, i) => ({ ...listed[i], content: f.contents })), meta });
-  return { name: input.name, registryDependencies: input.registryDependencies, text, entry: { ...head, files: listed, meta } };
+  const text = jsonText({ $schema: ITEM_SCHEMA, ...head, files: input.files.map((f, i) => ({ ...listed[i], content: isText(f) ? String(Buffer.from(f.contents, 'base64')) : f.contents })), meta });
+  return { name: input.name, registryDependencies: input.registryDependencies, pictures: input.files.filter((f) => f.encoding && !isText(f)).map((f) => f.path), text, entry: { ...head, files: listed, meta } };
 }
 
 /** Why `add`'s parser would refuse the item as written, or null when it reads it. */
 function refusal(item: BuiltItem, where: string): string | null {
+  if (item.pictures.length) return `it needs ${item.pictures.join(', ')}, and an item of a registry holds text only: give the picture as an address, or publish it as a drawing (.svg)`;
   const bytes = Buffer.byteLength(item.text, 'utf8');
   if (bytes > MAX_REGISTRY_BYTES) return `the item is ${Math.round(bytes / 1024)} KB, over the ${MAX_REGISTRY_BYTES / 1024} KB the loader reads`;
   try {
@@ -342,7 +349,8 @@ export async function publishFolder(input: string, options: PublishOptions): Pro
   const say = options.onProgress ?? ((): void => undefined);
   const typechecking = options.typecheck !== false;
 
-  // 1. the existing batch: a status for every file and target
+  // 1. the existing batch: a status for every file and target, and the files of what came out clean or partial
+  const results = new Map<string, CompileResult>();
   const report = await runBatch(
     input,
     {
@@ -357,10 +365,14 @@ export async function publishFolder(input: string, options: PublishOptions): Pro
     (done, total, file) => {
       if (file) say(`compiling ${done + 1}/${total} ${file}`);
     },
+    (file, result) => {
+      const converted = result.targets.filter((t) => t.status === 'clean' || t.status === 'partial');
+      if (converted.length) results.set(file, { ...result, targets: converted });
+    },
   );
   const names = itemNames(report.entries.map((e) => e.file));
 
-  // 2. the files of every component that came out clean or partial on some target
+  // 2. a card for every component, with its files where it came out clean or partial
   const compiled: Compiled[] = [];
   const components: ComponentCard[] = [];
   for (const entry of report.entries) {
@@ -368,7 +380,6 @@ export async function publishFolder(input: string, options: PublishOptions): Pro
     const name = names.get(entry.file) ?? kebab(entry.file);
     const targetCards: Partial<Record<WebTarget, TargetCard>> = {};
     components.push({ file: entry.file, name, targets: targetCards });
-    const wanted: WebTarget[] = [];
     for (const t of targets) {
       const base = entry.targets[t];
       const status: Status = base?.status ?? 'unsupported';
@@ -379,24 +390,13 @@ export async function publishFolder(input: string, options: PublishOptions): Pro
       const typechecked = converted && validated && (t === 'angular' || typechecking) && !codes.includes('type-error');
       const tc: TargetCard = { status, validated, typechecked, published: false, codes };
       targetCards[t] = tc;
-      if (converted) wanted.push(t);
-      else tc.reason = `${status}: no item is written for a component morph does not convert`;
+      if (!converted) tc.reason = `${status}: no item is written for a component morph does not convert`;
     }
-    if (!wanted.length) continue;
-    const abs = join(root, entry.file);
-    say(`collecting ${entry.file}`);
-    try {
-      const result = await compileFile(abs, { root, targets: wanted, ...(typechecking ? {} : { typecheck: false }), ...(options.signal ? { signal: options.signal } : {}) });
-      const results = new Map<WebTarget, TargetResult>();
-      for (const r of result.targets) if (r.target !== 'react-native') results.set(r.target, r);
-      compiled.push({ file: entry.file, name, abs, result, results });
-    } catch (error) {
-      options.signal?.throwIfAborted();
-      for (const t of wanted) {
-        const tc = targetCards[t];
-        if (tc) tc.reason = `its files could not be collected: ${errorMessage(error)}`;
-      }
-    }
+    const result = results.get(entry.file);
+    if (!result) continue;
+    const byTarget = new Map<WebTarget, TargetResult>();
+    for (const r of result.targets) if (r.target !== 'react-native') byTarget.set(r.target, r);
+    compiled.push({ file: entry.file, name, abs: join(root, entry.file), result, results: byTarget });
   }
   const cards = new Map(components.map((c) => [c.file, c]));
 
@@ -409,7 +409,7 @@ export async function publishFolder(input: string, options: PublishOptions): Pro
       options.signal?.throwIfAborted();
       say(`verifying ${c.name}`);
       try {
-        const result = await runVerify(c.abs, { root, targets: clean, compiled: c.result, autoSteps: true, unmount: true, ...(options.chrome ? { executablePath: options.chrome } : {}) });
+        const result = await runVerify(c.abs, { root, targets: clean, compiled: c.result, autoSteps: true, unmount: true, ...(options.chrome ? { executablePath: options.chrome } : {}), ...(options.signal ? { signal: options.signal } : {}) });
         for (const t of clean) {
           const tc = card.targets[t];
           if (tc) tc.verify = verifyCard(result, t);
@@ -438,10 +438,6 @@ export async function publishFolder(input: string, options: PublishOptions): Pro
       const r = c.results.get(target);
       const card = cards.get(c.file)?.targets[target];
       if (!r || !card) return [];
-      if (r.status !== card.status) {
-        card.reason = `the second compile gave ${r.status}, not the batch's ${card.status}`;
-        return [];
-      }
       return [{ c, r, card, files: r.files.filter((f) => f.kind !== 'report') }];
     });
     // a file given by two or more components with the same contents is an item of its own (a motion helper, a shared directive)

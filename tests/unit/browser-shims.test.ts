@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash as nodeHash, randomBytes } from 'node:crypto';
 import { createHash } from '../../src/browser/shims/crypto.js';
 import { Buffer as shimBuffer } from '../../src/browser/shims/globals.js';
+import { checkNative as browserCheck } from '../../src/browser/shims/native-check.js';
 import { LIB_EXTRAS, NEXT_NAVIGATION_DTS, NEXT_NAVIGATION_PATH } from '../../src/browser/shims/slice-types.js';
 
 // The browser build (scripts/build-browser.mjs) swaps Node's own modules for small shims. These are the parts of them
@@ -36,4 +37,14 @@ test('the copied declarations of next/navigation are self-contained and name wha
   // URLSearchParams is what ReadonlyURLSearchParams extends: the standard library must declare it
   assert.match(LIB_EXTRAS, /interface URLSearchParams/);
   assert.match(LIB_EXTRAS, /declare var URLSearchParams/);
+});
+
+test('the browser stand-in for the React Native checks finds what Babel can, and says the rest was not checked', () => {
+  const check = (code: string) => browserCheck([{ path: 'A.tsx', contents: code, kind: 'component' }]);
+  const bad = check("import { View } from 'react-native';\nexport const A = () => (\n  <View>\n    loose text\n    <div />\n    {`a ${1}`}\n  </View>\n);\n");
+  assert.deepEqual(bad.findings.map((f) => [f.code, f.line]), [['rn-text', 4], ['rn-text', 6], ['rn-web-tag', 5]]);
+  assert.deepEqual(check('export const a = (;').findings.map((f) => f.code), ['rn-syntax']);
+  const good = check("import { Text, View } from 'react-native';\nexport const A = () => <View><Text>a</Text></View>;\n");
+  assert.deepEqual(good.findings, []);
+  assert.match(good.untyped ?? '', /no React Native packages/);
 });

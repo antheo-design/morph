@@ -2,7 +2,7 @@
  * Radix's Slot without Radix (ir/as-child): `const Comp = asChild ? Slot.Root : 'button'; <Comp …/>` converts by what
  * the import is and how it is used. Vue renders `<component :is="asChild ? Slot : 'button'">` with a Slot helper that
  * merges as Radix does; Svelte takes the element as a `child` snippet given the attributes as `props`, and a caller in
- * the same conversion passes one; Angular refuses it, saying why.
+ * the same conversion passes one; Angular projects the element into a holder whose directive writes the attributes on it.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -39,7 +39,7 @@ const ENTRY = [
   '',
 ].join('\n');
 
-test('asChild: the Slot converts on Vue and Svelte, by its import and its one use, and is refused on Angular', async () => {
+test('asChild: the Slot converts on Vue and Svelte, by its import and its one use, and on Angular through a directive', async () => {
   const p = tempProject({ 'Button.tsx': BUTTON, 'Entry.tsx': ENTRY });
   try {
     const r = await compile(p.file('Entry.tsx'), { targets: ['vue', 'svelte', 'angular'] });
@@ -59,12 +59,13 @@ test('asChild: the Slot converts on Vue and Svelte, by its import and its one us
     assert.match(button, /import \{ Slot \} from '\.\/slot';/);
     assert.match(button, /<component\s+:is="asChild \? Slot : 'button'"\s+data-slot="button"/);
     const helper = vue.files.find((f) => f.path === 'slot.ts')?.contents ?? '';
-    // class and handlers through Vue's mergeProps (joined; both called, the element's first), style under the
-    // element's, any other attribute only where the element sets none
-    assert.match(helper, /if \(key === 'class' \|\| \/\^on\[A-Z\]\/\.test\(key\)\) extra\[key\] = value;/);
+    // handlers through Vue's mergeProps (both called, the element's first), classes joined with the slot's first as Radix
+    // joins them, style under the element's, any other attribute only where the element sets none
+    assert.match(helper, /const classes = normalizeClass\(\[attrs\.class, own\.class\]\);/);
+    assert.match(helper, /if \(\/\^on\[A-Z\]\/\.test\(key\)\) extra\[key\] = value;/);
     assert.match(helper, /else if \(key === 'style'\) extra\.style = \[value, own\.style\];/);
     assert.match(helper, /else if \(!\(key in own\)\) extra\[key\] = value;/);
-    assert.match(helper, /return cloneVNode\(child, extra, true\);/);
+    assert.match(helper, /const drawn = cloneVNode\(child, extra, true\);/);
     assert.equal(vue.files.filter((f) => f.path.endsWith('slot.ts')).length, 1);
 
     // Svelte: the component takes a `child` snippet given the attributes; the caller passes its <a> as that snippet,
@@ -87,11 +88,14 @@ test('asChild: the Slot converts on Vue and Svelte, by its import and its one us
     const nav = vue.files.find((f) => f.path === 'Nav.vue')?.contents ?? '';
     assert.match(nav, /<Button :asChild="true">\s*<a href="\/docs" class="link" @click="onGo">Docs<\/a>\s*<\/Button>/);
 
-    // Angular: one precise error, no dangling name
-    assert.equal(angular.status, 'unsupported');
-    const why = angular.diagnostics.find((d) => d.code === 'as-child');
-    assert.equal(why?.severity, 'error', loud(angular));
-    assert.match(why?.message ?? '', /<button> becomes a Radix Slot when asChild holds: .* Angular projects that element with <ng-content> and the component cannot reach the projected element's attributes/);
+    // Angular: the element stands in a holder with no box, whose directive writes the slot's attributes on it (what it
+    // does on the page: tests/fixtures/web-unseen/Slotted.tsx)
+    assert.equal(angular.status, 'clean', loud(angular));
+    assert.ok(angular.validated);
+    const ab = angular.files.find((f) => f.path === 'button.ts')?.contents ?? '';
+    assert.match(ab, /@if \(asChild\(\)\) \{\s*<span\s+\[slottedProps\]="\{ 'data-slot': 'button', className: .*, \.\.\.props\(\) \}"\s+style="display: contents"\s*>/);
+    assert.match(ab, /\} @else \{\s*<button data-slot="button"/);
+    assert.equal(angular.files.filter((f) => f.path.endsWith('slotted.directive.ts')).length, 1);
   } finally {
     p.remove();
   }

@@ -1,6 +1,6 @@
 import * as t from '@babel/types';
 import type { ComponentIR, ElementNode, ModuleIR, ScriptItem, TNode } from './model.js';
-import { templateExpressions } from '../targets/shared/inline.js';
+import { substituteTemplate, templateExpressions } from '../targets/shared/inline.js';
 import { unwrap } from './lower.js';
 
 /**
@@ -42,7 +42,7 @@ export function slotAsChild(mod: ModuleIR): void {
       if (!t.isStringLiteral(tagValue) || !/^[a-z][a-z0-9-]*$/.test(tagValue.value)) continue;
       const elements = tagged(comp, name);
       // read only as a tag, and on elements whose ref (if any) would reach the element itself
-      if (!elements.length || readsName(comp, name, item) || elements.some((el) => el.attrs.some((a) => a.kind === 'ref'))) continue;
+      if (!elements.length || readsName(comp, name, item) || elements.some((el) => el.attrs.some((a) => a.kind === 'ref' && !isForwarded(comp, a.expr)))) continue;
       for (const el of elements) {
         el.tag = tagValue.value;
         el.component = false;
@@ -65,6 +65,12 @@ export function slotAsChild(mod: ModuleIR): void {
     s.decl.specifiers = s.decl.specifiers.filter((x) => x !== s.specifier);
     if (!s.decl.specifiers.length) mod.imports = mod.imports.filter((d) => d !== s.decl);
   }
+}
+
+/** Whether a ref is the one the caller gives the component, which reads nothing of the element itself. */
+function isForwarded(comp: ComponentIR, ref: t.Expression): boolean {
+  const inner = unwrap(ref);
+  return t.isIdentifier(inner) && (comp.forwardRef === inner.name || comp.props.some((p) => p.key === 'ref' && p.local === inner.name));
 }
 
 interface SlotBinding {
@@ -91,6 +97,33 @@ function slotBindings(mod: ModuleIR): SlotBinding[] {
     }
   }
   return out;
+}
+
+/** The places in markup where what the caller gives is drawn, by the props they draw. */
+function slotsIn(n: TNode, into = new Map<string, TNode[]>()): Map<string, TNode[]> {
+  if (n.type === 'slot') into.set(n.prop, [n]);
+  for (const child of n.type === 'if' ? n.branches.flatMap((b) => b.children) : 'children' in n ? n.children : []) slotsIn(child, into);
+  return into;
+}
+
+/**
+ * The two an element with a Slot can be, apart: what stands around the one element the caller gives, holding the
+ * attributes that go on it (ElementNode.slotted), and the element itself. For a target that writes both out.
+ */
+export function slotsApart(mod: ModuleIR): void {
+  for (const comp of mod.components) {
+    const apart = (n: TNode): TNode => {
+      if (n.type === 'if') return { ...n, branches: n.branches.map((b) => ({ ...b, children: b.children.map(apart) })) };
+      if (n.type !== 'element') return 'children' in n ? { ...n, children: n.children.map(apart) } : n;
+      const { asChild, ...own } = { ...n, children: n.children.map(apart) };
+      if (!asChild) return own;
+      const [copy] = substituteTemplate(own, new Map(), comp.refs, slotsIn(own));
+      const { attrs, children } = copy as ElementNode;
+      const holder: ElementNode = { type: 'element', tag: 'span', component: false, motion: null, attrs: [{ kind: 'static', name: 'style', value: 'display: contents' }], children, slotted: attrs };
+      return { type: 'if', branches: [{ test: asChild, children: [holder] }, { test: null, children: [own] }] };
+    };
+    if (asChildElements(comp).length) comp.template = apart(comp.template);
+  }
 }
 
 /** The elements of a component's markup that become a Radix Slot under a test (ElementNode.asChild). */
@@ -134,7 +167,7 @@ function elementsWhere(comp: ComponentIR, keep: (n: ElementNode) => boolean): El
 }
 
 /** Whether anything but a tag reads the value: script items (other than its own declaration) or markup expressions. */
-function readsName(comp: ComponentIR, name: string, own: ScriptItem): boolean {
+function readsName(comp: ComponentIR, name: string, own: ScriptItem | null): boolean {
   const roots: t.Node[] = [];
   for (const item of comp.items) {
     if (item === own) continue;

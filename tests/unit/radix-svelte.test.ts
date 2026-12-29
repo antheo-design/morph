@@ -152,7 +152,7 @@ test('radix-svelte: callbacks take bits-ui names; asChild is the child snippet w
   // line of its own: located at the import that names the package)
   assert.deepEqual(
     loud(r).map((d) => `${d.code} ${d.line}: ${d.message.split(':')[0]}`),
-    ['radix-behaviour 2: <DialogPrimitive.Title> (Radix dialog Title)', 'radix-behaviour 2: <DialogPrimitive.Description> (Radix dialog Description)', 'radix-behaviour 2: <DialogPrimitive.Close> (Radix dialog Close)'],
+    ['radix-behaviour 13: <DialogPrimitive.Title> (Radix dialog Title)', 'radix-behaviour 14: <DialogPrimitive.Description> (Radix dialog Description)', 'radix-behaviour 15: <DialogPrimitive.Close> (Radix dialog Close)'],
   );
   assert.ok(loud(r).every((d) => d.severity === 'warning' && /bits-ui sets data-state="open" on this part while the dialog is open, where Radix sets no data-state on it/.test(d.message)));
   assertAllCompile('svelte', r.files);
@@ -244,8 +244,8 @@ test('radix-svelte: Accordion: Radix custom properties aliased; a single accordi
   const said = loud(r);
   assert.deepEqual(said.map((d) => `${d.code} ${d.severity}`), ['radix-behaviour warning', 'radix-behaviour warning']);
   const collapsible = said.find((d) => /collapsible/.test(d.message));
-  // an element whose attributes hold no expression is located at the import of its package, as ir/radix locates
-  assert.equal(collapsible?.line, 1);
+  // at the tag, though its attributes hold no expression
+  assert.equal(collapsible?.line, 4);
   assert.ok(said.some((d) => /Content.*role="region"/.test(d.message)), 'the content region difference is said');
   const out = file(r, 'App.svelte').contents;
   assert.match(out, /style="--radix-accordion-content-height: var\(--bits-accordion-content-height\); --radix-accordion-content-width: var\(--bits-accordion-content-width\)"/);
@@ -491,7 +491,7 @@ test('radix-svelte: a part bits-ui has no counterpart of is refused, located', a
       'export default function App() {',
       '  return (',
       '    <PopoverPrimitive.Root>',
-      '      <PopoverPrimitive.Anchor className="anchor" />',
+      '      <PopoverPrimitive.Title className="title" />',
       '      <PopoverPrimitive.Trigger>Open</PopoverPrimitive.Trigger>',
       '    </PopoverPrimitive.Root>',
       '  );',
@@ -499,8 +499,8 @@ test('radix-svelte: a part bits-ui has no counterpart of is refused, located', a
     ].join('\n'),
   }, false);
   const errors = r.diagnostics.filter((d) => d.severity === 'error' && d.code === 'react-library');
-  // located at the import (ir/radix: the Anchor has no expression to take a line from)
-  assert.ok(errors.some((d) => /Anchor/.test(d.message) && d.line === 1), errors.map((d) => `${d.line}: ${d.message}`).join('\n'));
+  // located at the tag
+  assert.ok(errors.some((d) => /Title/.test(d.message) && d.line === 5), errors.map((d) => `${d.line}: ${d.message}`).join('\n'));
 });
 
 test('radix-svelte: a prop the map does not cover is refused, not dropped', async () => {

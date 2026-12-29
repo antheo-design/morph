@@ -91,7 +91,7 @@ test('effects with dependencies re-run on change: Vue watch, Svelte $effect + un
     assert.match(vue, /onCleanup\(\(\) => clearTimeout\(id\)\)/);
     assert.match(vue, /n\.value = n\.value \+ 1/);
     const svelte = component(r.targets[1]?.files ?? [], 'Tick.svelte');
-    assert.match(svelte, /\$effect\(\(\) => \{\s*ms;\s*return untrack\(/);
+    assert.match(svelte, /\$effect\(\(\) => \{\s*msGiven;\s*return untrack\(/);
     assert.match(svelte, /return \(\) => clearTimeout\(id\)/);
     assert.match(svelte, /n = n \+ 1/);
     for (const t of r.targets) assertAllCompile(t.target, t.files);

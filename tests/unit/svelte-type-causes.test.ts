@@ -94,7 +94,7 @@ test("Svelte: an element handler's e.nativeEvent reads the event, and a function
   const out = file(svelte, 'Wheel.svelte');
   assert.match(out, /const go = \(i: number\) =>/);
   // typed as React typed nativeEvent (the DOM MouseEvent of a click), then the author's own cast
-  assert.match(out, /\(e as MouseEvent as PointerEvent\)\.pointerType/);
+  assert.match(out, /\(e as (?:Mouse)?Event as PointerEvent\)\.pointerType/);
   assert.doesNotMatch(out, /nativeEvent/);
   if (svelte) assertAllCompile('svelte', svelte.files);
 });

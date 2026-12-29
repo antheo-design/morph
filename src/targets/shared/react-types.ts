@@ -1,4 +1,5 @@
 import * as t from '@babel/types';
+import { domAttributeName } from '../../ir/dom.js';
 import type { WebTarget } from '../../types.js';
 import { transform } from '../../ir/rewrite.js';
 import { typeRefName } from '../../ir/lower.js';
@@ -211,8 +212,9 @@ export function mapReactTypes<T extends t.Node>(node: T, target: WebTarget, reac
       // with no element named, React's own default (`Element`): the handler's element is still there, never null
       const element = first ?? t.tsTypeReference(t.identifier('Element'));
       const members = [t.tsPropertySignature(t.identifier('currentTarget'), t.tsTypeAnnotation(t.cloneNode(element, true)))];
-      // ChangeEvent and FormEvent: the target is the field itself (a Svelte field handler reads it as currentTarget)
-      if (event === 'Event' && first && !fieldEvents.has(n)) members.push(t.tsPropertySignature(t.identifier('target'), t.tsTypeAnnotation(t.cloneNode(first, true))));
+      // ChangeEvent: the target is the field itself. Svelte's types of a handler do not say so, and what is read of it has
+      // its type written there (written/events). React promises no more of the target of a FormEvent than that it is one
+      if (target !== 'svelte' && /^(?:Change|Invalid)Event/.test(base) && first) members.push(t.tsPropertySignature(t.identifier('target'), t.tsTypeAnnotation(t.cloneNode(first, true))));
       return t.tsIntersectionType([ref(event), t.tsTypeLiteral(members)]);
     };
     if (DOM_EVENTS.has(base)) return on(base);
@@ -228,17 +230,24 @@ export function mapReactTypes<T extends t.Node>(node: T, target: WebTarget, reac
     if (base === 'ComponentType' || base === 'FC' || base === 'FunctionComponent' || base === 'ElementType' || base === 'ComponentClass') {
       if (target === 'angular') {
         need('@angular/core', 'Type');
-        return ref('Type', [t.tsUnknownKeyword()]);
+        return base === 'ElementType' ? union(t.tsStringKeyword(), ref('Type', [t.tsUnknownKeyword()])) : ref('Type', [t.tsUnknownKeyword()]);
       }
       need(target === 'vue' ? 'vue' : 'svelte', 'Component');
       // an ElementType is a tag name or a component, and Vue's <component :is> takes either
       if (base === 'ElementType' && target === 'vue') return t.tsUnionType([t.tsStringKeyword(), ref('Component')]);
+      if (base === 'ElementType') {
+        need('svelte/elements', 'SvelteHTMLElements');
+        const names = Object.assign(t.tsTypeOperator(ref('SvelteHTMLElements')), { operator: 'keyof' as const });
+        return union(t.tsParenthesizedType(t.tsIntersectionType([names, t.tsStringKeyword()])), ref('Component', [t.tsAnyKeyword()]));
+      }
       return ref('Component');
     }
     if (base === 'PropsWithChildren' && first) return first;
     if (base === 'Key') return STRING_OR_NUMBER();
     if (base === 'ComponentProps' || base === 'ComponentPropsWithoutRef' || base === 'ComponentPropsWithRef' || base === 'DetailedHTMLProps') {
       if (target === 'angular') return attributeObject();
+      // (`ComponentProps<T>`: whatever the tag that is given takes)
+      if (target === 'svelte' && t.isTSTypeReference(first) && t.isIdentifier(first.typeName) && !/Element$/.test(first.typeName.name)) return ref('Record', [t.tsStringKeyword(), t.tsAnyKeyword()]);
       // a component's props (`ComponentProps<typeof PaginationLink>`): Svelte's own ComponentProps of that component,
       // which the file imports under the same name
       if (target === 'svelte' && base === 'ComponentProps' && t.isTSTypeQuery(first) && t.isIdentifier(first.exprName) && /^[A-Z]/.test(first.exprName.name)) {
@@ -280,14 +289,14 @@ export function mapReactTypes<T extends t.Node>(node: T, target: WebTarget, reac
   // React's ChangeEvent on a field (`ChangeEvent<HTMLTextAreaElement>`) types `target` as the field. Svelte's handler
   // types give the field as `currentTarget` only, and a change or input event is dispatched on the field itself, so a
   // function that takes one reads `event.currentTarget`: the same element, typed as Svelte's handler types say
-  const fieldEvents = new WeakSet<t.Node>();
+
   if (target === 'svelte') {
     t.traverseFast(node, (fn) => {
       if (!t.isFunction(fn)) return;
       for (const p of fn.params) {
         const type = t.isIdentifier(p) && t.isTSTypeAnnotation(p.typeAnnotation) ? p.typeAnnotation.typeAnnotation : null;
         if (!t.isIdentifier(p) || !t.isTSTypeReference(type) || !isFieldChangeEvent(type, reactNames)) continue;
-        fieldEvents.add(type);
+
         readTargetAsCurrent(fn, p.name);
       }
     });
@@ -300,6 +309,7 @@ export function mapReactTypes<T extends t.Node>(node: T, target: WebTarget, reac
     if (members.some((m) => t.isTSFunctionType(m))) for (const m of members) if (t.isTSTypeReference(m)) besideFunction.add(m);
   });
   return transform(node, (n) => {
+    if (target === 'svelte' && t.isTSTypeReference(n) && isOfAttributes(n)) svelteKeys(n.typeParameters?.params[1]);
     if (t.isTSTypeReference(n)) return mapRef(n);
     if (t.isTSInterfaceDeclaration(n) && n.extends?.length) {
       // `interface P extends React.ButtonHTMLAttributes<HTMLButtonElement>`: the heritage maps like a type reference
@@ -315,6 +325,22 @@ export function mapReactTypes<T extends t.Node>(node: T, target: WebTarget, reac
   }) as T;
 }
 
+/** `Omit<InputHTMLAttributes<HTMLInputElement>, 'onChange'>`: some of the attributes of an element. */
+function isOfAttributes(n: t.TSTypeReference): boolean {
+  if (!t.isIdentifier(n.typeName) || !/^(?:Omit|Pick)$/.test(n.typeName.name)) return false;
+  const first = n.typeParameters?.params[0];
+  return t.isTSTypeReference(first) && /^(?:React\.)?(?:ComponentProps\w*|\w*Attributes|DetailedHTMLProps)$/.test(t.isIdentifier(first.typeName) ? first.typeName.name : first.typeName.right.name);
+}
+
+/** The names of attributes in a type as Svelte has them: `'onChange' | 'className'` → `'onchange' | 'class'`. */
+function svelteKeys(keys: t.TSType | undefined): void {
+  if (t.isTSUnionType(keys)) keys.types.forEach(svelteKeys);
+  else if (t.isTSLiteralType(keys) && t.isStringLiteral(keys.literal)) {
+    const { value } = keys.literal;
+    keys.literal = t.stringLiteral(value === 'className' ? 'class' : /^on[A-Z]/.test(value) ? value.toLowerCase() : domAttributeName(value));
+  }
+}
+
 const FIELD_ELEMENTS = new Set(['HTMLInputElement', 'HTMLTextAreaElement', 'HTMLSelectElement']);
 
 /** `ChangeEvent<HTMLInputElement>` (or `React.ChangeEvent<…>`) of a form field. */
@@ -326,10 +352,14 @@ function isFieldChangeEvent(n: t.TSTypeReference, reactNames: Set<string>): bool
   return react && base === 'ChangeEvent' && t.isTSTypeReference(first) && t.isIdentifier(first.typeName) && FIELD_ELEMENTS.has(first.typeName.name);
 }
 
-/** `event.target` → `event.currentTarget` in a function's body, where `name` is its own parameter (not shadowed). */
+/**
+ * `event.target` → `event.currentTarget` in a function's body, where `name` is its own parameter (not shadowed). One with
+ * its type written is read when the event may be over, and then it is on no element (written/events).
+ */
 function readTargetAsCurrent(fn: t.Function, name: string): void {
   t.traverse(fn.body, (n, ancestors) => {
     if (!t.isMemberExpression(n) || n.computed || !t.isIdentifier(n.object, { name }) || !t.isIdentifier(n.property, { name: 'target' })) return;
+    if (t.isTSAsExpression(ancestors.at(-1)?.node)) return;
     const shadowed = ancestors.some(({ node }) => t.isFunction(node) && node.params.some((p) => name in t.getBindingIdentifiers(p)));
     if (!shadowed) n.property = t.identifier('currentTarget');
   });

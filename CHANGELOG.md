@@ -1,5 +1,114 @@
 # Changelog
 
+## 0.4.0 (29 December 2026)
+
+### New
+
+- **Proof: is the output the same component, with no browser.** `convert` reads its own Vue, Svelte, Angular and React Native output back with a second reader that shares no code with the compiler, and compares it with your React file: every state, handler, effect, condition, list, attribute and text. It says how many parts are proved the same, names the line of each one that is not, and calls what it cannot decide `open`, which never counts as proved. `prove A.tsx A.vue` does the same for a file written by hand or by an agent, and `prove A.tsx` converts in memory and proves every target. It is about what a component does, not how it looks. See [Proof](docs/proof.md).
+- **React Native: a new writer.** The output is your React file, changed only where a phone needs it: state, hooks, effects, context, memo and exports stay as you wrote them. Tailwind, CSS files and CSS modules become a `StyleSheet`; Framer Motion, CSS transitions and `@keyframes` run on Reanimated; browser calls go to Expo modules; Radix and shadcn/ui parts have helpers with the same names. What only a browser has runs in a labelled web view and is `partial`, never `clean`. Still experimental: checked by types, by Proof and by running it in Node, not looked at on a phone. **Changed:** this is what `--target react-native` gives now. `MORPH_NATIVE=old` still gives the writer of 0.3 for this release. See [React Native](docs/react-native.md).
+- **React Native: more of what apps use.** Swiper and Embla (with the carousel of shadcn/ui), react-router, TanStack Router, react-hot-toast, formik, styled-components, Emotion, Sass and Less have a form for the phone; styles and elements that code writes are followed; forms with a function as `action` keep React 19's order. A set of components Morph had never seen, written for this and taken from open source projects, was run beside React, and 34 of those that found a fault stay in the test suite. See [How much converts](docs/react-native.md#how-much-converts).
+- **Vue, Svelte and Angular: more of React converts.** Class components with state and lifecycle; zustand, Redux and jotai stores; styled-components and Emotion; CSS modules; JavaScript sources; React 19's forms (`action`, `useActionState`, `useFormStatus`, `useOptimistic`) and transitions; `lazy`, as a plain import; a tag or component chosen at run time; icon packages and objects of icons; a page's `<title>` and `<meta>`; compound parts (`Card.Title`); callback and merged refs; `usePrevious`. Each was refused, or said a loss. What still is not converted: [Known limits](docs/known-limits.md).
+- **Angular: `asChild`** on your own components (`<Button asChild><a href="/docs">Docs</a></Button>`), with the classes, attributes and handlers on the caller's element.
+- **React Native: Headless UI and react-dropzone**, `next/router`, a react-router app that brings its routes along, `asChild` on the content and overlay of a layer, and the exit animations of layers.
+- **React Native: styles that look around them.** `peer-…`, `has-[…]` and `:empty` are answered while the app runs, where nothing but the running app knows. They were silently never true.
+- **React Native: `--own-build`**, for an app you build yourself instead of running it in Expo Go: sounds that code makes with an `AudioContext` play there through react-native-audio-api. See [Sound](docs/react-native.md#sound).
+- **React Native: checked output only.** Four checks of morph's own read the output (names and hooks, what a phone does not have, text outside `Text`, strict types). An error makes it `unsupported`. Its types are checked against the project's own React Native, or the one in the folder the `MORPH_NATIVE_KIT` environment variable names. **Changed:** without either, and with `--no-typecheck` (`typecheck: false`), React Native output is never `clean`; it carries the warning `rn-not-type-checked`. See [what is checked](docs/cli-and-api.md#react-native-what-is-checked).
+- **Any: start from Vue, Svelte or Angular.** `convert Card.vue` writes React and the other targets, and proves each against the file you gave. Angular is read when it is written with signals; what is not read is refused with its line. See [Any](docs/any.md).
+- **Live: edit once, see every version.** `live Switch.tsx` shows React, Vue, Svelte and Angular side by side. Save the file and all of them change with their state kept. See [Live](docs/live.md).
+- **Teleport (experimental).** Hands a running component, with its state, from one framework to another, or to an Expo app on a phone (`live --phone <folder>`), and back. The phone side has been tested with stand-ins only. See [On a phone](docs/live.md#on-a-phone-experimental).
+- **Learns: rules instead of fixes.** Where morph refuses something, `learn` asks for a conversion rule: the agent in your editor writes it (`morph_learn` over MCP, or `SKILL.md` with `learn --rule`), or a model with your API key. A rule is data, never code. It is kept only when Proof shows both its sides equal for any code it may stand for, and from then on it works with no model. Tried with a real model on two files: it wrote a rule for one on its first answer, and Proof refused all three of its answers for the other. See [Learns](docs/learns.md).
+- **The `.morph` file.** `save` puts a component, the local files it needs and the answers a conversion asks of its project into one text file; `open` gives the React files back, and `convert Card.morph` needs nothing else. Opening one never runs code. See [The .morph file](docs/morph-file.md).
+- **The command line says less, and says it in order.** The same finding in many places is one line with its count, a file that cannot be found is answered with the names that come close, and a project folder without a `package.json` works.
+- **MCP:** `morph_prove` compares files an agent wrote with their original, `morph_convert` converts from and to every framework, says what is proved and uses the rules a project keeps, and `morph_learn` lets an agent write such a rule.
+
+### Fixed in the Vue, Svelte and Angular output
+
+Most of these were found by Proof, in files that had converted without a warning.
+
+- **A picture, sound or font that code imports** (`import logo from './logo.svg'`) was read as code, and the component was refused on every target. The file goes along now and the import is its address, `photo.src` and `photo.width` of Next.js included. `<Logo />`, `./logo.svg?react` and `ReactComponent` become a component that draws it. Angular's build has to be told about such files; a note says how. 0.3 has this fault.
+- **What React keeps when a condition changes.** `playing ? <button>Stop</button> : <button>Play</button>` is one button to React: the focus stays on it, a field keeps what was typed, and a component keeps its state. The output made a new one each time. It writes one element now, whose attributes and children follow the condition. A part with a `key` of its own, or with nothing to lose, stays as it was. 0.3 has this fault.
+- **A value that may be `false` showed the word "false"** on Vue and Angular (`const more = n > 2 && 'more'; … {more}`, or a member of a row), where React shows nothing. A list of texts (`{names}`) showed as `[ "a", "b" ]` on Vue and `a,b` on Angular. The status was `clean` both times. Proof read React's side wrongly too, and knows both now. 0.3 has this fault.
+- **Data that holds markup**: the tabs, steps and columns most apps have (`const tabs = [{ id, label, content: <Info n={count} /> }]` with `tabs.find((t) => t.id === tab)?.content`, `views[tab]`, `views[tab]()`, `columns` with a `cell: (row) => <b>{row.name}</b>`), in a component's body, in a `useMemo` or outside the component, were refused on all three targets. The data names its markup now, and the template draws what is named. A read that ends anywhere else keeps the refusal.
+- **Vue: `{steps[i]!.body}`** (a read with `!` or `as`) of data that holds elements showed the source of a function, with status `clean`.
+- **Svelte: markup passed under a condition inside a loop** (`<Row icon={row.icon ? <i/> : undefined}>`) is left out when the condition says so. It was passed always, with a warning.
+- **A component that renders itself** (a tree, a thread of replies) as a part of a file: Vue's file has the component's name now and Svelte's imports itself. Vue drew an unknown `<Branch>` tag, with status `clean`.
+- **`{count || null}` showed the 0** that React leaves out.
+- **`{children ?? 'nobody'}`, `{children || 'none'}`** and the same with a prop that takes markup: Vue showed only the words of what was given, and Svelte the source of a function, both with status `clean`. The choice is written as branches.
+- **Children that come and go.** `<Card>{on && <p/>}</Card>` gives a Card nothing while `on` is false, and a component that passes its own `{children}` on gives what it was given. A Card that asks `children ? … : <Empty />` showed a slot as given all the time; the slot is given only while there is something.
+- **Angular: a component that asks whether it has children** (`children && <div>{children}</div>`) has an input for it, `hasChildren`, because an Angular class cannot see what is put between its tags. Every element Morph writes sets it, so the test is exact; it read as "given" always, with a warning. In a template of your own write `[hasChildren]="false"` where you put nothing there.
+- **Angular: children that are hidden for a while.** Angular makes what stands between the tags with the parent and keeps it, so a field in a closed panel keeps its text and its effects run. That is said now where the content holds something that would be lost in React.
+- **Angular: children as a function** (`<List>{(row) => <b>{row.name}</b>}</List>`) lost the values that only the function reads, and a class helper with `!active` of a prop nobody gave was refused.
+- **A small private component written into its parent** keeps the markup it is given in a prop, also under a condition, and answers a test of it as React does.
+- `useState(start)` with a function under a name calls it for the first value, as React does, and so does a value that may be a function (`T | (() => T)`). It was kept as the value before, on all three web targets, and nothing said so.
+- A setter given a function by its name (`setCount(addOne)`) calls it with the value there is. On Angular, a setter that a hook gives back, or that is handed to a child, takes a function too (`setCount((n) => n + 1)`); it stored the function before.
+- State set while rendering (`if (id !== last) { setLast(id); … }`) reads the values of that render in the lines after it.
+- Vue: `className={icon ? 'with' : ''}` and other values that ask for a prop holding markup see the markup. Angular takes markup for such a prop, which it refused.
+- Angular: a value of several shapes stays narrowed in a private component that is written in place (`if (r.status === 'bad') return <p>{r.why}</p>`).
+- **Lists of elements written out in code** (`const steps = [<A key="a" />, on && <B key="b" />, ...rows.map(…)]`, also as the children of an element) become the elements themselves; most were refused, and an empty `[]` was drawn as text on Vue.
+- **Vue: a space where React's page has none.** The formatter put one between a word and a block beside it (`<li>a</li>end`), which shows as soon as a class changes the display.
+- **A prop that is `undefined` has its default** (`tone={on ? 'loud' : undefined}`) also where a small private component is written into its parent, and on an Angular input. `null` stays `null`: `variant={null}` no longer turns into the default on Angular.
+- **Angular: `{...props}` on another component** (`<Input data-slot="field" {...props} />`, how most of shadcn/ui is written). The rest props were dropped. The inner component's own props go on as inputs with their types and defaults, everything else reaches its element, and what a caller gives wins over what stands before the spread.
+- **Angular:** `aria-pressed={true}` through a spread says `"true"`, a listener on a component whose element is not its root hears that element only, and a handler chosen by a condition is a plain `if` in its method.
+- **Attributes a caller adds** (`class`, `id`, `data-*`, a listener) are left to Vue where Vue puts them on the root by itself, and are not put there where React would not have them.
+- **Children of a context provider were lost.** A component whose root is `<Theme.Provider>` with more than one child (or a helper that returns one) kept only the first child, on all three targets, with status `clean`. Every child is written now. 0.3 has this fault: convert such components again.
+- **Fields.** A `defaultValue` or `defaultChecked` that is not a literal set the field again on every update and wiped what a person had typed; it is set once now. A controlled field, tick or radio is put back when its handler refuses the change, as React does.
+- **State that holds an object of yours** (`useState(new Map())`, a class instance, an array you compare by identity) was wrapped in a proxy by Vue and Svelte, so `===` and private members broke. It gives back the very object now.
+- **The third argument of `map`** (`list.map((x, i, all) => …)`) was undefined in the output.
+- **Memos and effects follow their list.** A `useMemo` with a list that is not what it reads is worked out again when React would, or the difference is said. On Svelte and Angular an effect that lists `toast.id` runs when the id is another one, not whenever the object is new.
+- **Handlers read the values of their render** after they set them or waited, as in React.
+- **Props passed on whole** (`<Row {...props} />`, or `props` itself given to a hook) reach the other component with every name they have.
+- **What a callback gives back** (`onCreate={(name) => create(name)}`, awaited by the component) was lost when the output gave the callback a name or a first line of its own. And `onAsk={() => setNote('sent')}` gives nothing in Svelte too, where it had given the text.
+- **Angular: a callback whose type has a name** (`onPick: Pick`) was an input of the component, while its callers listened for an event, so nothing happened on a press. Both follow one rule now.
+- **`select` and `textarea`** start with the value React gives them, and a no-break space stays one.
+- **An effect without a list** runs after every render, whichever state is new.
+- **An array or object changed in place** and set again is shown again, and a ref in a list holds the element React's holds.
+- **Svelte:** a value called `state`, `derived`, `effect` or `host` no longer collides with the rune of that name.
+- **Angular:** a listener that ends in `false` (`e.key === 'Enter' && go()`) no longer stops the event, which had kept Tab from leaving a drop area; a space after a list or a condition stays.
+- **Vue:** a space between two tags or at the end of an element stays; a forwarded ref on a motion element holds the element.
+- **shadcn/ui and Radix.** Svelte has the dropdown menu's indicator, the popover's anchor and the hover card, Angular the popover. What two libraries do differently is said on its own line.
+- **`add` knows React's types.** An item is converted in a temp folder, and React's types were found there only when a folder above happened to hold them. Without them `--bridge` refused every class component, and props a component inherits had no type. The types that come with morph are used now.
+- **Vue: a rest that code reads** (`function Field({ label, ...props }) { const wide = props.type === 'email'`) holds the attributes the parent wrote, as React's does; it held the declared props only. A rest called `attrs` stopped the conversion.
+- `const { className, ...others } = props` takes the class out of a rest on Vue and Svelte, where it is called `class`.
+- **Vue and Angular: a handler beside a spread ran twice.** In `<button {...props} onClick={save}>` the last `onClick` wins in React; a parent's `onClick` ran as well in the output, with status `clean`, in every version so far. The one that React runs is the only one that runs now, whichever stands last. Convert components of this shape again.
+- **A prop that code reads from the rest** (`props.type`, `rest['aria-label']`) is a prop of its own in the output, with its type, on all three targets.
+- **Angular: `onClick={onClick ?? save}`** runs the parent's handler, with the event. The parent's never ran, and its own was called with nothing.
+- **Angular: `on && onClose ? … : …`** asks whether a parent gave `onClose`. Only a callback tested first was seen, and one after `&&` counted as given always.
+- **Angular: a handler of two (`onPick ?? save`, `on ? onPick : undefined`)** whose prop is typed for one kind of element (`MouseEvent<HTMLButtonElement>`) was refused by the strict check.
+- **Vue: `e as unknown as Key` in the markup** kept only its first half, which the type check refused.
+- **Angular: a component held as a value** (`const ICONS = { up: Up }`) keeps the defaults of its props.
+- `typeof next === 'function' ? next(previous) : next` with a generic type passes the strict types of every target.
+- **Angular: a hook such as `useLatest(prop)`** stopped the component when it was made, because a ref read an input before it was set.
+- **Angular: an icon imported under another name** (`X as Close`) drew an empty picture.
+- **Vue: one ref filled by every item of a list** was emptied after it was filled.
+- **A ref that counts renders** was taken for the value of the render before.
+- **An object made in place and handed to a hook** that keeps or compares it was a new object at each read, so its effects ran again.
+- **Hooks called in the middle of an expression**, a hook's result kept whole, and defaults or deeper patterns in props lost their value or its updates.
+- **A failure in one step of a conversion** refuses that file by name (`convert-failed`) and no longer ends the run.
+- **A bare `aria-hidden`** is `true`, and rows are told apart by the key each one says for itself.
+
+### Fixed in the React Native output
+
+- **`:has(> svg)` and `has-[>svg]:px-3`** (the buttons, badges and alerts of shadcn/ui) are answered: the element looks on the screen for a drawing in what it is given, whoever draws it, also in the link of `asChild`. The style was left out, before 28 December without a word. It is there at the first look and is not moved to by a transition.
+- **`<input type="checkbox" {...props} />`** whose props cannot hold a `type` is one checkbox. It was written twice, with a type error.
+- **A drawing that asks where it stands** (`<svg className="last:opacity-100">`) is told. Its ref gave react-native-svg's own object, which knows no neighbours, so the types of the output failed and the style could not follow.
+- **Drawings had the wrong size**: `<svg width="24" height="24" className="h-4 w-4">` was drawn 24 large, and a logo with `h-8 w-auto` could not be seen. A class wins now, as on the page.
+- **A dialog, or a component that only listens, was lost beside a button.**
+- **The app stopped** with "Text strings must be rendered within a <Text>" for a `forwardRef` button with children in an app that uses `space-y-*`.
+- **`hidden md:flex`** ran its links together as one text on wide screens.
+- **The whole area of a stretched link or an enlarged button** (`after:absolute after:inset-0`) is pressed, not only its words.
+- **Transitions** no longer start when a part is drawn first.
+- **next/image** keeps the shape its style asks for, and `object-position` counts.
+- **A memoised component that only shows words** called itself without end.
+- **`<output>`** is read out when it changes, and selects, checkboxes and sliders are called by their `<label htmlFor>`.
+
+### Faster, and nothing left behind
+
+- Type questions are answered many at a time, and library types are parsed once for a whole run.
+- `batch` and the MCP server convert in a thread with a memory limit that is replaced when it holds a lot. A cancelled MCP call stops.
+- Caches have a byte limit. The Vue and Angular compilers no longer keep every file they have read.
+- Closing the browser leaves no timer, a signal stops a run wherever it is, and folders of runs that were killed are swept.
+- `MORPH_NO_BROWSER=1` stops every browser start, for a machine that is shared.
+
 ## 0.3.10 (14 December 2026)
 
 - **Gate: the browser gate checks what the page shows.** A candidate had to match React at 99% of the page's pixels, so a small but real mistake passed: run as an agent in an editor would, a hand-written Vue file for the site's engine dial with the speed bar's clock swapped for the wallet passed all four gates (99.96%), as did one missing an icon (99.77%). The browser gate (and assisted mode, which runs the same gates) now also compares, at rest and after every step, the text on screen with React's, exactly (whitespace aside; a field's own text and text clipped to a pixel for screen readers aside), and every icon React draws (each rendered SVG of 16 px² or more) pixel by pixel inside its own box: no more than 15% of it may differ, at the lower of pixelmatch's count in place and the best of every shift by up to 2 px (the same icon a pixel off, or drawn a fraction of a pixel off, is the same icon). The swapped icon now fails (25% of its box), the missing one (32%), and a wrong digit at 99.98% of the page fails on its text. The reason names the text where it first differs, or the icon's box. Measured on the visual suite's correct conversions: no text differs, and of 1,544 icon boxes 1,540 match at 0%, the rest at 8.6% at most. Patch size alone was tried first and is not used: text a framework places a fraction of a pixel off makes patches of 175 to 730 pixels, larger than a wrong icon's 60. `verify` takes the check as `content: true` (off by default), and every comparison now reports its largest patch of differing pixels and its box (`cluster`), to say where it differs most. Details: [Gate](docs/gate.md#gate).

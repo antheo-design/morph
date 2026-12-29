@@ -19,3 +19,13 @@ export function setChildAt(holder: object, key: string, value: unknown): void {
 export function isNodeValue(value: unknown): value is t.Node {
   return t.isNode(value);
 }
+
+/** Text that is only white space of the file. A no-break space is text: it is drawn, in every framework. */
+export function isBlankText(value: string): boolean {
+  return !/[^ \t\r\n\f\v]/.test(value);
+}
+
+/** Without the white space of the file at its ends (a no-break or an em space there is text, and stays). */
+export function trimBlank(value: string): string {
+  return value.replace(/^[ \t\r\n\f\v]+|[ \t\r\n\f\v]+$/g, '');
+}

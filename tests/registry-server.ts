@@ -57,6 +57,28 @@ export const json = (body: (base: string) => unknown): Route => (res, base) => {
   res.end(JSON.stringify(body(base)));
 };
 
+/** A route that answers a redirect with a body that never ends, and says what became of it. */
+export function endlessRedirect(to: string): { route: Route; sent: () => number; closed: () => boolean } {
+  let sent = 0;
+  let closed = false;
+  const chunk = Buffer.alloc(64 * 1024, 97);
+  const route: Route = (res) => {
+    res.writeHead(302, { location: to });
+    res.on('close', () => (closed = true));
+    const pump = (): void => {
+      while (!closed) {
+        sent += chunk.length;
+        if (!res.write(chunk)) {
+          res.once('drain', pump);
+          return;
+        }
+      }
+    };
+    pump();
+  };
+  return { route, sent: () => sent, closed: () => closed };
+}
+
 const fixture = (name: string): string => readFileSync(join(PACKAGE_ROOT, 'tests', 'fixtures', 'registry', name), 'utf8');
 
 /**

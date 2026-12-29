@@ -126,4 +126,17 @@ export function transformSync(code: string, options: { sourcefile?: string } = {
   return { code: stripTypes(code, options.sourcefile), warnings: [] };
 }
 
-export default { transformSync };
+/**
+ * In Node the React Native writer bundles a Tailwind configuration or plugin with this and runs it. Both are code of the
+ * project, which the browser build never runs: the writer says that the file could not be loaded, and why.
+ */
+export function build(): Promise<never> {
+  return Promise.reject(new Error('it is code, and the browser build runs no code of a project. The CLI does.'));
+}
+
+/** In Node the React Native writer reads an installed package with this. A browser has none: the writer goes on as with one it cannot read. */
+export function buildSync(): never {
+  throw new Error('the browser build has no installed packages to read. The CLI does.');
+}
+
+export default { transformSync, build, buildSync };

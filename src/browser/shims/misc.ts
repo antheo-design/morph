@@ -12,6 +12,11 @@ export function pathToFileURL(p: string): URL {
   return new URL(`file://${p.startsWith('/') ? '' : '/'}${p}`);
 }
 
+/** Nobody lives in a page: the folder no project is in. */
+export function homedir(): string {
+  return '/home';
+}
+
 export function tmpdir(): string {
   return '/tmp';
 }
@@ -22,4 +27,4 @@ export function platform(): string {
 
 export const EOL = '\n';
 
-export default { fileURLToPath, pathToFileURL, tmpdir, platform, EOL };
+export default { fileURLToPath, pathToFileURL, homedir, tmpdir, platform, EOL };

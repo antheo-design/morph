@@ -12,7 +12,7 @@ export interface ReactValues {
 export function reactValues(mod: ModuleIR): ReactValues {
   const out: ReactValues = { named: new Map(), namespaces: new Set() };
   for (const decl of mod.imports) {
-    if (decl.source.value !== 'react' || decl.importKind === 'type') continue;
+    if ((decl.source.value !== 'react' && decl.source.value !== 'react-dom') || decl.importKind === 'type') continue;
     for (const s of decl.specifiers) {
       if (t.isImportSpecifier(s)) {
         if (s.importKind === 'type') continue;
@@ -89,11 +89,14 @@ export function replaceElementTests(ir: FunctionIR, rv: ReactValues, make: (arg:
   return count;
 }
 
-/** React hooks (and `use`, read as a context or reported) are lowered; the rest of React's values used only as JSX tags have no value use either. */
-const LOWERED = /^(use|use[A-Z]\w*|Fragment|StrictMode|Suspense|Profiler|forwardRef|memo)$/;
+/** React hooks (and `use`, read as a context or reported) are lowered; `createPortal` too; the rest of React's values used only as JSX tags have no value use either. */
+const LOWERED = /^(use|use[A-Z]\w*|Fragment|StrictMode|Suspense|Profiler|forwardRef|memo|createPortal)$/;
 
 /** The React runtime values (other than hooks) the function's code still reads, with the line of the first read. */
-export function reactRuntimeReads(ir: FunctionIR, rv: ReactValues): Map<string, number | undefined> {
+export const reactRuntimeReads = (ir: FunctionIR, rv: ReactValues): Map<string, number | undefined> => runtimeReadsIn(codeOf(ir), rv);
+
+/** The same of code that stands nowhere in the function yet (KeptMarkup). */
+export function runtimeReadsIn(parts: readonly unknown[], rv: ReactValues): Map<string, number | undefined> {
   const out = new Map<string, number | undefined>();
   const seen = new WeakSet<object>();
   const visitNode = (n: t.Node, parent: t.Node | null): void => {
@@ -122,7 +125,7 @@ export function reactRuntimeReads(ir: FunctionIR, rv: ReactValues): Map<string, 
     }
     for (const v of Object.values(value)) walk(v);
   };
-  for (const part of codeOf(ir)) walk(part);
+  for (const part of parts) walk(part);
   return out;
 }
 

@@ -4,22 +4,27 @@ import type { AttrNode, ComponentIR, ElementNode, FunctionIR, HookIR, MarkupValu
 import { isNodeType, patternNames, ROW_HELPERS, unwrap } from '../../ir/lower.js';
 import { stripTypes, transform } from '../../ir/rewrite.js';
 import { isUnitless, kebabCase, numericLiteral, reactStyleValue, styleKey } from '../../ir/style.js';
+import { textForm } from '../shared/text-form.js';
 import { classifyImport, resolveLocal } from '../../analyzer/deps.js';
+import { isPageGlobal, moduleNames, throughWindow } from '../shared/page-globals.js';
 import { angularNames, pruneMembers, pruneUnused } from '../shared/prune.js';
+import { dispatchParams, reducerArguments, reducerTypes } from '../shared/reducer.js';
 import { reactRuntimeReads, reactValues, replaceElementTests, reportReactRuntime } from '../shared/react-values.js';
 import { FOLLOWED_FNS, TEMPLATE_VALUES, brandTestsAsTemplateTests, markupValuesPrinted, moduleFnIn, namesReactNode, rendersDerivedMarkup, takesMarkupTemplates, templateParams, withTemplateNodes, withTemplateType, withoutMarkupValues } from './markup-values.js';
 import { ImportSet, importPath, keepProvidersFiled, type ModuleLayout } from '../shared/layout.js';
+import { childrenTests } from '../shared/markup-tests.js';
+import { childrenWhile, givenBothWays, givenBy, handsChildrenTo, markupChildren, questions } from '../shared/given-children.js';
 import { expandUse, templateExpressions } from '../shared/inline.js';
-import { addOriginalImport, moduleFacts, namesIn, rewriteImportTypes, rewriteReexport, transformModuleBody, type ModuleFacts, type WebContext } from '../shared/module.js';
+import { addOriginalImport, moduleFacts, namesIn, NEXT_IMAGE_ONLY, rewriteImportTypes, rewriteReexport, transformModuleBody, type ModuleFacts, type WebContext } from '../shared/module.js';
 import { angularMarkupNode, inheritedAttrType, mapReactTypes, type TypeImport } from '../shared/react-types.js';
 import { writeFragmentsInPlace } from '../shared/fragments.js';
-import { contextLookup, contextModuleBody, guardedContext } from '../shared/context.js';
+import { callsReadingContexts, contextLookup, contextModuleBody, guardedContext } from '../shared/context.js';
 import { resolveContexts } from '../../ir/contexts.js';
 import { contextOfRead } from '../../ir/contexts.js';
 import { annotateIn } from '../../ir/annotate.js';
-import { domElementType, forwardedElement, forwardsElement, handleMembers, handleType, handleValue, readsReactive } from '../shared/handles.js';
-import { NameAllocator, buildCore, cutLeftoverJsx, reactiveDeps, replaceReturns, returnsValue, trimTrailingReturn } from '../shared/script.js';
-import { SVG_TAGS, VOID_TAGS, escapeAttr, innerHtmlWarning, printExpr, printProgram } from '../shared/markup.js';
+import { childComponent, domElementType, forwardedElement, forwardsElement, handleMembers, handleType, handleValue, readsReactive } from '../shared/handles.js';
+import { NameAllocator, asTuple, buildCore, cutLeftoverJsx, dependencyName, namesBeside, reactiveDeps, replaceReturns, returnsValue, trimTrailingReturn } from '../shared/script.js';
+import { SVG_TAGS, VOID_TAGS, escapeAttr, innerHtmlWarning, nameSpaces, printExpr, printProgram } from '../shared/markup.js';
 import { sourceTypes } from './source-types.js';
 // R3 (Radix on Angular): the radix-ng bindings of claimed Radix parts (targets/angular/radix)
 import { angularRadixBindings, angularRadixImports } from './radix/template.js';
@@ -31,9 +36,14 @@ import { applyHostedClass, hostAttribute, hostedClass, hostFormCaller, hostFormO
 import { libraryNeeds } from './ngc.js';
 import { DECORATOR_NAMES, exportedComponent, exportedImports, foreignTypeSource, leftoverReactValues, renameDecoratorNamedClasses, renameTypesNamedLikeClasses, withoutDoubleExports } from './exports.js';
 import { arrowFunctionsReadingThis, promisedEventMembers, snapshotCalls } from './narrowing.js';
+import { isCallbackKey } from '../../ir/named-callbacks.js';
 import { assertsType, functionShape, isConstant, memberName, printTemplate, templateTypes, narrowedBindings, signalRead, templateNames, tracksAll } from './template-expr.js';
-import { HTML_INPUTS, SPREAD, constObjectKeys, htmlInputType, inheritsHtml, restElement } from './spread.js';
+import { HTML_INPUTS, SPREAD, constObjectKeys, htmlInputType, inheritsHtml, restAtRoot, restComponents, restElement } from './spread.js';
+import { DRAWN } from './drawn.js';
+import { SLOTTED } from './slotted.js';
 import { HELPER_DIRECTIVES, helperFiles } from './helpers.js';
+import { isValueTag, tagKindOf } from '../shared/tag-kind.js';
+import { ICON_TYPES } from '../../written/icons.js';
 import { asBank, bankMembers, bankName, markupValue, templateLiteral } from './bank/bank.js';
 import { BANKED, BANK_READS, BANK_RECEIVERS } from './bank/plan.js';
 import { BANK_HELPERS, HELPER_REFUSALS } from './bank/plan-helpers.js';
@@ -44,7 +54,9 @@ import { slotGuardedByProp } from './projected.js';
 import { forwardRefusal, propsObjectDefault, setBeforeSpread } from './spread-forward.js';
 import { MARKUP_NODE, MARKUP_NODE_PATH, MARKUP_NODE_TYPE } from './bank/runtime.js';
 import { MOTION, MOTION_PRESENCE } from './motion-directive.js';
-import { CONTROLLED, isControlledField } from './controlled.js';
+import { CONTROL_FIELD, CONTROLLED, DEFAULT_VALUE, isControlledField } from './controlled.js';
+import { givenValue, isGiven, passedChange, startsOn } from '../shared/fields.js';
+import { handlerMayBeFalse, neverFalse, type Results } from './listener-result.js';
 import { renderTemplateType, templateLets, withTemplate } from './slots.js';
 import { renderProp } from '../../ir/render-props.js';
 import { dedupeUnions, literalOfType, mergeTypeImports, withoutUndefined } from './types.js';
@@ -59,10 +71,12 @@ import { hookEffects, hookMembers, motionHookPlan, type HookScope, type MotionHo
 import { reportInlineMotionTemplates } from './motion-templates.js';
 import { hostBoundaryGaps } from './host-boundary.js';
 import { childOfAnyIn, passedHandle, type PassedHandle } from './passed-handle.js';
-import { settlesLikeReact } from '../shared/ref-callback.js';
+import { callbackRefDeps, settlesLikeReact } from '../shared/ref-callback.js';
 import { svgHostAttribute, svgHosts, type SvgHosts } from './svg-hosts.js';
-import { childAt, setChildAt } from '../../ir/walk.js';
+import { forEachElement } from '../../ir/radix.js';
+import { childAt, isBlankText, setChildAt } from '../../ir/walk.js';
 import { generate } from '../../analyzer/parse.js';
+import { isSheet } from '../../analyzer/sheets.js';
 
 
 /**
@@ -92,8 +106,77 @@ const NON_BUBBLING = new Set(['mouseenter', 'mouseleave', 'pointerenter', 'point
 /** Elements with no focusable descendant: their focus and focusin are the same event. */
 const FOCUS_LEAVES = new Set(['input', 'textarea', 'select']);
 
+/** What a type can be, `null` and `undefined` left out. */
+function partsOfUnion(type: t.TSType): t.TSType[] {
+  if (t.isTSParenthesizedType(type)) return partsOfUnion(type.typeAnnotation);
+  if (t.isTSUnionType(type)) return type.types.flatMap(partsOfUnion);
+  return t.isTSNullKeyword(type) || t.isTSUndefinedKeyword(type) ? [] : [type];
+}
+
+/** The name a type is known by: `LucideIcon`, `React.FC`, `import('react').FC`. */
+const nameOfType = (x: t.TSType): string | null => {
+  const word = t.isTSTypeReference(x) ? (t.isIdentifier(x.typeName) ? x.typeName : x.typeName.right) : t.isTSImportType(x) ? (t.isTSQualifiedName(x.qualifier) ? x.qualifier.right : x.qualifier) : null;
+  return word?.name ?? null;
+};
+
+/** Whether a type is that of Lucide's icons, or has it somewhere in it. */
+function namesLucide(type: t.TSType): boolean {
+  let found = false;
+  t.traverseFast(type, (x) => void (t.isTSType(x) && nameOfType(x) === 'LucideIcon' && (found = true)));
+  return found;
+}
+
+/** Whether a type is that of a component. */
+function isComponentType(type: t.TSType): boolean {
+  if (t.isTSFunctionType(type)) return type.parameters.length < 2 && t.isTSTypeAnnotation(type.typeAnnotation) && /(?:^|\.)(?:Element|ReactElement|ReactNode)\b/.test(printExpr(type.typeAnnotation.typeAnnotation));
+  const name = nameOfType(type);
+  // (`Type<unknown>` is what React's component types are here, targets/shared/react-types)
+  return !!name && ((name !== 'ElementType' && COMPONENT_TYPES.has(name)) || ICON_TYPES.has(name) || (name === 'Type' && t.isTSTypeReference(type) && !!type.typeParameters));
+}
+
 /** The events React listens to passively. */
 const PASSIVE_EVENTS = new Set(['wheel', 'touchstart', 'touchmove']);
+
+/** A file's statements in two: those that read a class as they run (`const icons = { star: Star }`), or what these declare, come after the classes. */
+function aroundClasses(statements: readonly t.Statement[], classes: readonly string[]): [t.Statement[], t.Statement[]] {
+  const late = new Set(classes);
+  const reads = (n: t.Node): boolean => {
+    if (t.isFunction(n) || t.isTSType(n) || t.isTSTypeAnnotation(n) || t.isTSInterfaceDeclaration(n) || t.isTSTypeAliasDeclaration(n)) return false;
+    if (t.isIdentifier(n)) return late.has(n.name);
+    if (t.isMemberExpression(n) && !n.computed) return reads(n.object);
+    if (t.isObjectProperty(n) && !n.computed) return reads(n.value);
+    return childNodes(n).some(({ node }) => reads(node));
+  };
+  const parts: [t.Statement[], t.Statement[]] = [[], []];
+  for (const s of statements) {
+    const isLate = !t.isImportDeclaration(s) && reads(s);
+    if (isLate) for (const name of Object.keys(t.getOuterBindingIdentifiers(s))) late.add(name);
+    parts[isLate ? 1 : 0].push(s);
+  }
+  return parts;
+}
+
+/** The type of a member of a value of this type, where the type is written out or declared in the file. */
+function memberType(type: t.TSType, key: string, mod: ModuleIR, depth = 0): t.TSType | null {
+  const memberIn = (members: readonly t.TSTypeElement[]): t.TSType | null => {
+    const found = members.find((m) => t.isTSPropertySignature(m) && t.isIdentifier(m.key, { name: key }));
+    return t.isTSPropertySignature(found) ? (found.typeAnnotation?.typeAnnotation ?? null) : null;
+  };
+  if (t.isTSTypeLiteral(type)) return memberIn(type.members);
+  if (!t.isTSTypeReference(type) || !t.isIdentifier(type.typeName) || depth > 4) return null;
+  for (const s of mod.moduleBody) {
+    const d = t.isExportNamedDeclaration(s) ? s.declaration : s;
+    if (t.isTSInterfaceDeclaration(d) && d.id.name === type.typeName.name) return memberIn(d.body.body);
+    if (t.isTSTypeAliasDeclaration(d) && d.id.name === type.typeName.name) return memberType(d.typeAnnotation, key, mod, depth + 1);
+  }
+  return null;
+}
+
+/** Whether a component is asked to draw the element it is given instead of its own (Radix's `asChild`). */
+function drawsGiven(child: ComponentIR | null, attrs: readonly AttrNode[]): boolean {
+  const key = child?.asChildProp;
+  return !!key && attrs.some((a) => (a.kind === 'bool' && a.name === key) || (a.kind === 'expr' && a.name === key && !t.isBooleanLiteral(unwrap(a.expr), { value: false })));
+}
 
 /** Whether a handler (inline, or a function of the component it names) calls `preventDefault()`. */
 function callsPreventDefault(handler: t.Node, comp: ComponentIR): boolean {
@@ -120,12 +203,6 @@ const LUCIDE_INPUTS = new Set(['title', 'class', 'size', 'width', 'height', 'col
 /** Type names that need no import. */
 const GLOBAL_TYPES = new Set(['Record', 'Partial', 'Required', 'Readonly', 'Pick', 'Omit', 'Array', 'ReadonlyArray', 'Promise', 'Map', 'Set', 'HTMLElement', 'MouseEvent', 'KeyboardEvent', 'PointerEvent', 'FocusEvent', 'Event', 'WheelEvent', 'TouchEvent', 'DragEvent', 'Element', 'SVGElement', 'HTMLDivElement', 'HTMLButtonElement', 'HTMLInputElement', 'HTMLCanvasElement', 'HTMLImageElement', 'HTMLSpanElement', 'Date', 'RegExp', 'Function', 'ReturnType', 'Parameters', 'NonNullable', 'Exclude', 'Extract']);
 
-/** Browser globals a component may read (the rest of the JS globals are checked against globalThis). */
-const DOM_GLOBALS = new Set(['window', 'document', 'navigator', 'location', 'history', 'screen', 'requestAnimationFrame', 'cancelAnimationFrame', 'getComputedStyle', 'matchMedia', 'localStorage', 'sessionStorage', 'innerWidth', 'innerHeight', 'devicePixelRatio', 'Image', 'Audio', 'CSS', 'DOMRect', 'ResizeObserver', 'IntersectionObserver', 'MutationObserver']);
-
-function isGlobal(name: string): boolean {
-  return DOM_GLOBALS.has(name) || /^HTML\w*Element$|Event$/.test(name) || name in globalThis;
-}
 
 /** Names a template knows without the class. */
 const TEMPLATE_KEYWORDS = new Set(['undefined', 'null', 'true', 'false', 'this', '$event', '$index', '$count', '$first', '$last', '$even', '$odd', '$any']);
@@ -153,7 +230,6 @@ export function outputName(key: string): string {
   return DOM_EVENT_NAMES.has(bare.toLowerCase()) ? key : bare;
 }
 
-const isCallbackKey = (key: string): boolean => /^on[A-Z]/.test(key);
 /** React's types of a component value, which an Angular input holds as a component class (`Type<unknown>`). */
 const COMPONENT_TYPES = new Set(['ComponentType', 'FC', 'FunctionComponent', 'ElementType', 'ComponentClass']);
 const lucideClass = (name: string): string => `Lucide${name.replace(/^Lucide/, '').replace(/Icon$/, '')}`;
@@ -172,7 +248,7 @@ type Access =
   | { kind: 'viewChild'; member: string; templateRef?: string }
   /** a ref on a child component: its instance (`element`: the child hands over its element, `el`) */
   | { kind: 'component'; member: string; element: boolean; templateRef: string }
-  | { kind: 'holder'; member: string; key: string | null; call: boolean };
+  | { kind: 'holder'; member: string; key: string | null };
 
 /** Member groups. Values from the React body (state, refs, derived) share one group and keep their source order: a
  * field initializer may read the fields above it, as the React body reads the values computed before. */
@@ -195,6 +271,39 @@ interface Member {
 
 type Severity = 'error' | 'warning' | 'info';
 
+/** Whether a component may call one of its callbacks with a function: `onStep: Dispatch<SetStateAction<number>>`. */
+function handsFunctions(child: ComponentIR, key: string): boolean {
+  const type = child.declared.get(key)?.type ?? child.props.find((p) => p.key === key)?.type;
+  if (!type) return false;
+  if (/\bSetStateAction\b/.test(printExpr(type))) return true;
+  const fn = t.isTSUnionType(type) ? type.types.map((one) => (t.isTSParenthesizedType(one) ? one.typeAnnotation : one)).find((one) => t.isTSFunctionType(one)) : type;
+  const given = t.isTSFunctionType(fn) ? fn.parameters[0] : undefined;
+  let holds = false;
+  if (given) t.traverseFast(given, (n) => void (holds ||= t.isTSFunctionType(n)));
+  return holds;
+}
+
+/**
+ * A state's setter as a value, handed to other code: `(value: T | ((previous: T) => T)) => …`, which takes a value or a
+ * function of the one before, as React's does.
+ */
+function setterOf(signal: t.Expression, type: t.TSType | null, generic = false): t.Expression {
+  // the parameters never shadow the signal it sets (a hook's state named `value`)
+  const named = (name: string, other: string): t.Identifier => t.identifier(t.isIdentifier(signal, { name }) ? other : name);
+  const value = named('value', 'next');
+  const previous = named('previous', 'prior');
+  const typed = (): t.TSType => (type ? t.cloneNode(type, true) : t.tsAnyKeyword());
+  const change = t.tsParenthesizedType(t.tsFunctionType(null, [Object.assign(t.cloneNode(previous), { typeAnnotation: t.tsTypeAnnotation(typed()) })], t.tsTypeAnnotation(typed())));
+  // a state that holds functions: which of the two a function is, the types cannot tell apart
+  // (and a value typed by the hook's own `T` may be one)
+  let holdsFunctions = generic && !!type;
+  if (type) t.traverseFast(type, (n) => void (holdsFunctions ||= t.isTSFunctionType(n)));
+  const param = Object.assign(t.cloneNode(value), { typeAnnotation: t.tsTypeAnnotation(type ? t.tsUnionType([t.isTSFunctionType(type) ? t.tsParenthesizedType(typed()) : typed(), change]) : typed()) });
+  const called = holdsFunctions ? t.parenthesizedExpression(t.tsAsExpression(value, change)) : value;
+  const next = t.conditionalExpression(t.binaryExpression('===', t.unaryExpression('typeof', value), t.stringLiteral('function')), t.callExpression(called, [previous]), generic && type ? t.tsAsExpression(t.cloneNode(value), typed()) : value);
+  return t.arrowFunctionExpression([param], t.callExpression(t.memberExpression(signal, t.identifier('update')), [t.arrowFunctionExpression([previous], next)]));
+}
+
 /** One component class (or, with `self` off, one hook function): its members and how bindings are reached. */
 class AngularScope {
   readonly access = new Map<string, Access>();
@@ -207,6 +316,8 @@ class AngularScope {
   readonly styles: t.Expression[] = [];
   readonly typeImports: TypeImport[] = [];
   readonly uses = new Set<string>();
+  /** the component's own element is a field React controls, which its constructor keeps at what it holds */
+  controlsHost = false;
   /** components of this conversion the class reads as values (an NgComponentOutlet creates them): their classes stay */
   readonly values = new Set<string>();
   /** fields set in ngOnInit (see lazyMember) */
@@ -220,8 +331,12 @@ class AngularScope {
   readonly defaulted = new Set<string>();
   /** whether an element ref passed on whole only goes to code that reads it (see escapesOnlyToReaders) */
   escapesToReaders: (name: string) => boolean = () => false;
+  /** whether what a `[a, b]` pattern takes apart is a list, whose members stand at their places */
+  isList: (pattern: t.ArrayPattern) => boolean = () => false;
   /** the class names the motion directive's props type */
   motionType = false;
+  /** the class takes `hasChildren` (see asksForChildren) */
+  asksForChildren = false;
   /** the rest props are Framer's MotionProps, spread on a motion element (see declareProps) */
   motionRest = false;
   /** functions of `motion` the class calls (Framer's value hooks) */
@@ -351,23 +466,22 @@ class AngularScope {
         return t.optionalMemberExpression(t.optionalCallExpression(t.optionalMemberExpression(instance, t.identifier('el'), false, true), [], false), t.identifier('nativeElement'), false, true);
       }
       case 'holder': {
-        const base = a.key === null ? this.ref(a.member) : /^\d+$/.test(a.key) ? t.memberExpression(this.ref(a.member), t.numericLiteral(Number(a.key)), true) : t.memberExpression(this.ref(a.member), t.identifier(a.key));
-        return a.call ? t.callExpression(base, []) : base;
+        return a.key === null ? this.ref(a.member) : /^\d+$/.test(a.key) ? t.memberExpression(this.ref(a.member), t.numericLiteral(Number(a.key)), true) : t.memberExpression(this.ref(a.member), t.identifier(a.key));
       }
-      case 'setter': {
-        const signal = this.ref(a.member);
-        // the parameter never shadows the signal it sets (a hook's state named `value`)
-        const name = t.isIdentifier(signal, { name: 'value' }) ? 'next' : 'value';
-        const value = t.identifier(name);
-        if (a.type) value.typeAnnotation = t.tsTypeAnnotation(t.cloneNode(a.type, true));
-        return t.arrowFunctionExpression([value], t.callExpression(t.memberExpression(signal, t.identifier('set')), [t.identifier(name)]));
-      }
+      case 'setter':
+        return setterOf(this.ref(a.member), a.type ?? this.heldBy(a.member), 'typeParams' in this.ir && !!this.ir.typeParams);
       case 'output':
         if (a.carries === false) return t.arrowFunctionExpression([], t.callExpression(t.memberExpression(this.ref(a.member), t.identifier('emit')), []));
         return t.arrowFunctionExpression([Object.assign(t.identifier('value'), a.type ? { typeAnnotation: t.tsTypeAnnotation(t.cloneNode(a.type, true)) } : {})], t.callExpression(t.memberExpression(this.ref(a.member), t.identifier('emit')), [t.identifier('value')]));
       default:
         return this.ref(a.member);
     }
+  }
+
+  /** What a signal of a hook holds, by its name, where nothing says its type: `ReturnType<typeof v>`. */
+  private heldBy(member: string): t.TSType | null {
+    const signal = this.ref(member);
+    return t.isIdentifier(signal) ? t.tsTypeReference(t.identifier('ReturnType'), t.tsTypeParameterInstantiation([t.tsTypeQuery(t.identifier(signal.name))])) : null;
   }
 
   /** Members holding an optional callback prop (a function input that may be unbound). */
@@ -460,6 +574,8 @@ class AngularScope {
   readonly lazyRefs = new Set<string>();
   /** a hook's refs that stay `{ current }` boxes (made by `lazyBox`, see declareItem's A6): `x.current` is read as it is */
   readonly boxRefs = new Set<string>();
+  /** context reads whose member has the type they have after the test that a provider is there (see declareItem, case 'context') */
+  readonly narrowed = new Set<string>();
 
   rewrite<T extends t.Node>(node: T, skip: Set<string> = new Set()): T {
     const ir = this.ir;
@@ -478,6 +594,13 @@ class AngularScope {
     };
     // first `x.current` and `props.x`, whose object must still be the original identifier
     const first = transform(node, (n, parent) => {
+      // `typeof step` in a type: what the signal gives
+      if (t.isTSTypeQuery(n) && t.isIdentifier(n.exprName)) {
+        const of = hit(n.exprName);
+        if (of?.[1].kind !== 'signal') return null;
+        const type = this.infer(of[0]);
+        return type ? t.cloneNode(type, true) : t.tsTypeReference(t.identifier('ReturnType'), t.tsTypeParameterInstantiation([t.tsTypeQuery(t.tsQualifiedName(t.identifier('this'), t.identifier(of[1].member)))]));
+      }
       // a callback passed on through a wrapper (`(...args) => onChange?.(...args)`): an output emits one value, so the
       // wrapper is the output's own function, `(value) => this.change.emit(value)`
       if (t.isArrowFunctionExpression(n) && n.params.length === 1 && t.isRestElement(n.params[0]) && t.isIdentifier(n.params[0].argument) && (t.isCallExpression(n.body) || t.isOptionalCallExpression(n.body)) && n.body.arguments.length === 1) {
@@ -490,10 +613,9 @@ class AngularScope {
         const h = hit(n.object);
         if (h) {
           const b = ir.bindings.get(h[0]);
-          if (h[1].kind === 'component') return this.read(h[0]);
           // React's `ref.current` is null when there is no element; a query reads undefined then: where the value is
           // kept or compared (not only tested or read through), it is null again
-          if (h[1].kind === 'viewChild') return readThrough(n, parent) ? this.read(h[0]) : t.logicalExpression('??', this.read(h[0]), t.nullLiteral());
+          if (h[1].kind === 'viewChild' || h[1].kind === 'component') return readThrough(n, parent) ? this.read(h[0]) : t.logicalExpression('??', this.read(h[0]), t.nullLiteral());
           if (b?.kind === 'ref' && !b.escapes && !this.boxRefs.has(h[1].member)) return this.lazyRefs.has(h[1].member) ? t.callExpression(this.ref(h[1].member), []) : this.ref(h[1].member);
         }
       }
@@ -666,6 +788,16 @@ function eventDataPresent(node: t.Node, name: string): void {
   });
 }
 
+/** What a parent is told through: an input's value (`this.onPick()`, or a name that holds it), one of two (`this.onPick() ?? own`), or an output's `emit`. */
+function isGivenFunction(callee: t.Node, held: ReadonlySet<string>): boolean {
+  const e = t.isParenthesizedExpression(callee) || t.isTSNonNullExpression(callee) ? callee.expression : callee;
+  if (e !== callee) return isGivenFunction(e, held);
+  if (t.isIdentifier(e)) return held.has(e.name);
+  if (t.isLogicalExpression(e)) return isGivenFunction(e.left, held) || isGivenFunction(e.right, held);
+  if (t.isMemberExpression(e)) return t.isIdentifier(e.property, { name: 'emit' }) && t.isMemberExpression(e.object) && t.isThisExpression(e.object.object);
+  return t.isCallExpression(e) && !e.arguments.length && t.isMemberExpression(e.callee) && t.isThisExpression(e.callee.object);
+}
+
 /**
  * React's `KeyboardEvent<HTMLButtonElement>` maps to `KeyboardEvent & { currentTarget: HTMLButtonElement }`, which the
  * `$event` of an Angular template is not. Handler parameters take the plain DOM event, and each read of
@@ -696,7 +828,14 @@ export function plainEventParams(node: t.Node): void {
       if (events.length !== parts.length || !promised.has('currentTarget')) continue;
       p.typeAnnotation = t.tsTypeAnnotation(events.length === 1 ? (events[0] as t.TSTypeReference) : t.tsUnionType(events));
       const name = p.name;
-      transform(fn.body, (n) => {
+      // handed on to a function a parent gave (`this.onPick()?.(event)`), whose type may ask for that element
+      const whole = events.length === 1 ? t.tsIntersectionType([events[0] as t.TSTypeReference, t.tsTypeLiteral([...promised].map(([key, value]) => t.tsPropertySignature(t.identifier(key), t.tsTypeAnnotation(value))))]) : null;
+      const held = new Set<string>();
+      t.traverseFast(fn.body, (n) => {
+        if (t.isVariableDeclarator(n) && t.isIdentifier(n.id) && n.init && isGivenFunction(n.init, held)) held.add(n.id.name);
+      });
+      transform(fn.body, (n, parent) => {
+        if (whole && t.isIdentifier(n, { name }) && (t.isCallExpression(parent) || t.isOptionalCallExpression(parent)) && parent.arguments.includes(n) && isGivenFunction(parent.callee, held)) return t.tsAsExpression(t.identifier(name), t.cloneNode(whole, true));
         if (!t.isMemberExpression(n) || n.computed || !t.isIdentifier(n.object, { name }) || !t.isIdentifier(n.property)) return null;
         const element = promised.get(n.property.name);
         return element ? t.parenthesizedExpression(t.tsAsExpression(t.memberExpression(t.identifier(name), t.identifier(n.property.name)), t.cloneNode(element, true))) : null;
@@ -861,6 +1000,11 @@ function foldConstantNodes(e: t.Node): t.Node {
       if (known === null) return null;
       return (n.operator === '&&') === known ? n.right : n.left;
     }
+    // `!undefined`, `!!undefined`: what a part left out answers, said as itself
+    if (t.isUnaryExpression(n, { operator: '!' }) && !t.isBooleanLiteral(n.argument)) {
+      const known = constantTruth(n.argument);
+      return known === null ? null : t.booleanLiteral(!known);
+    }
     return null;
   };
   // children first (transform visits them before the node), so a chosen branch is already folded
@@ -872,10 +1016,26 @@ function foldConstantNodes(e: t.Node): t.Node {
   });
 }
 
-/** Text in an Angular template: `{`, `}` and `@` start syntax; a space between elements must say so (`&ngsp;`). */
+/** The wider spaces of Unicode Angular takes for white space of the file: a run of them becomes one ordinary space, a text of nothing else goes. */
+const WIDE_SPACES = /^[\u1680\u180e\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]$|[ \t\n\r\f\v]*[\u1680\u180e\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff][\s\ufeff]+|[ \t\n\r\f\v]+[\u1680\u180e\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/g;
+
+/** Spaces as a value, which Angular leaves as they are (`{{ '\u2003' }}`); all but the ordinary one are written by number. */
+const spaceValue = (s: string): string => `{{ '${s.replace(/[\n\r]/g, ' ').replace(/[^ ]/g, (x) => `\\u${x.charCodeAt(0).toString(16).padStart(4, '0')}`)}' }}`;
+
+/**
+ * Text in an Angular template: `{`, `}` and `@` start syntax; a space between elements must say so (`&ngsp;`). A no-break
+ * space is text, and written by its name; other spaces Angular would take out stay in a value.
+ */
 function escapeNgText(s: string): string {
-  if (s.length && !s.trim()) return '&ngsp;';
-  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\{/g, '&#123;').replace(/\}/g, '&#125;').replace(/@/g, '&#64;');
+  if (isBlankText(s)) return s.length ? '&ngsp;' : '';
+  const plain = (x: string): string => nameSpaces(x.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\{/g, '&#123;').replace(/\}/g, '&#125;').replace(/@/g, '&#64;'));
+  let out = '';
+  let at = 0;
+  for (const m of s.matchAll(WIDE_SPACES)) {
+    out += plain(s.slice(at, m.index)) + spaceValue(m[0]);
+    at = m.index + m[0].length;
+  }
+  return out + plain(s.slice(at));
 }
 
 interface TemplateDeps {
@@ -883,9 +1043,11 @@ interface TemplateDeps {
   inline: Map<string, ComponentIR>;
   /** component names that are classes (this file's or imported) */
   components: Set<string>;
-  icons: Set<string>;
+  icons: ReadonlyMap<string, string>;
   /** a rendered component's IR (this file's or an imported one), to bind its callbacks the way it declares them */
   childOf: (tag: string) => ComponentIR | null;
+  /** A component another one renders, found from that one's own file. */
+  childOfAny: (parent: ComponentIR, tag: string) => ComponentIR | null;
   /** whether a component takes a parent's markup for a prop as a template it tells apart itself, or why not */
   receivesMarkup: (tag: string, prop: string) => string | null;
   /** the prop keys a component of this file takes, with their defaults (null for imported ones) */
@@ -896,12 +1058,17 @@ interface TemplateDeps {
   paramType: (fn: t.ArrowFunctionExpression | t.FunctionExpression, index: number) => t.TSType | null;
   /** whether a module name is a constant string (a CSS text a decorator can name) */
   constantText: (name: string) => boolean;
+  /** whether a component is its root element (host-form.ts plainHostFor), and what the file calls `controlField` */
+  isHostless: (comp: ComponentIR) => boolean;
+  controlField: string;
   /**
    * The keys of an object a spread passes (`<Row {...item} />`), from the type React's checker gives it, each optional
    * or not; null when that type is not a plain object type this conversion can see into (a union, an index signature,
    * HTML attributes)
    */
   spreadKeys: (e: t.Expression) => Map<string, boolean> | null;
+  /** whether a value of a component that is used as a tag names an element or is a component */
+  tagKind: (comp: ComponentIR, name: string) => ReturnType<typeof tagKindOf>;
   /** the type React's checker gives a source expression (null when unknown) */
   exprType: (e: t.Expression) => t.TSType | null;
   /** whether React's checker says every value of a source expression can be called (a component) */
@@ -959,6 +1126,7 @@ class AngularTemplate {
   private spreadWhy: string | null = null;
   /** a loop's `@let` lines written at the top of the one branch that reads them (see sinkLoopLets), by branch */
   private readonly branchLets = new Map<TNode[], string[]>();
+  private readonly moduleNames: ReadonlySet<string>;
 
   constructor(
     readonly comp: ComponentIR,
@@ -967,6 +1135,7 @@ class AngularTemplate {
   ) {
     this.svgRoot = deps.svg.hosts.has(comp.name);
     this.inSvg = this.svgRoot;
+    this.moduleNames = moduleNames(deps.mod);
   }
 
   private inScope(name: string): boolean {
@@ -1021,17 +1190,21 @@ class AngularTemplate {
 
   /** Signals the template tests and reads again, each read once per render into a `@let` (see template-expr). */
   prepareLets(): void {
-    for (const [name, how] of narrowedBindings(this.comp)) {
+    const inPlace = (n: ElementNode): TNode[] | null => {
+      const child = n.component ? this.deps.inline.get(n.tag) : undefined;
+      return child ? expandUse(n, child, this.comp.refs, (e) => this.deps.exprType(e)) : null;
+    };
+    for (const [name, how] of narrowedBindings(this.comp, inPlace)) {
       // the rest props read through a test (`props.titles && props.titles[i]`) are the computed object of them
       const rest = this.comp.bindings.get(name)?.kind === 'rest' && !this.cls.access.has(name);
       const a: Access | undefined = rest ? { kind: 'signal', member: this.cls.propsValue(name, true) } : this.cls.access.get(name);
-      // a hook's whole result held as a signal (`ride = useCarousel(…)`, read `ride()`) is read like one
-      const signal = a?.kind === 'signal' || (a?.kind === 'holder' && a.key === null && a.call);
-      if (!a || !signal || this.lets.has(a.member)) continue;
+      if (a?.kind !== 'signal' || this.lets.has(a.member)) continue;
       // only a value a test can narrow (a union: optional, nullable, one of several shapes) needs it
       // the type at the declaration itself (a name search can land on a same-named local of a nested function)
       const declared = this.comp.items.find((i): i is Extract<ScriptItem, { kind: 'derived' }> => i.kind === 'derived' && t.isIdentifier(i.id, { name }));
-      const type = (declared && t.isIdentifier(declared.id) ? this.deps.typeOf(declared.id) : null) ?? this.cls.infer(name);
+      // (`useState<Result>({ status: 'idle' })` holds what is written there, not what it starts with)
+      const state = this.comp.items.find((i): i is Extract<ScriptItem, { kind: 'state' }> => i.kind === 'state' && i.name === name)?.type;
+      const type = state ?? (declared && t.isIdentifier(declared.id) ? this.deps.typeOf(declared.id) : null) ?? this.cls.infer(name);
       // a named type may stand for a union (`Shape`): only a type that plainly is one value kind is left out
       if (how === 'self' && type && (t.isTSBooleanKeyword(type) || t.isTSNumberKeyword(type) || t.isTSStringKeyword(type) || t.isTSArrayType(type) || t.isTSTypeLiteral(type) || t.isTSLiteralType(type))) continue;
       const local = this.cls.alloc.alloc(`${a.member}Value`);
@@ -1078,6 +1251,8 @@ class AngularTemplate {
       this.cls.warn('angular-render-write', `the markup changes "${name}" while it renders (a counter of the component body); an Angular template has no render pass that starts it again: not converted.`, 'error', e.loc?.start.line);
       return 'undefined';
     }
+    const handed = this.setterField(unwrap(e));
+    if (handed) return handed;
     const free = templateNames(e, (x) => this.inScope(x));
     const typed = foldConstantTests(this.cls.rewrite(this.childrenTests(cloneLinked(e, this.comp.refs), hint === 'shown'), new Set(free)));
     // a literal whose type an assertion gives (`(['best', 'newest'] as const)`): a template drops the assertion, so
@@ -1100,8 +1275,7 @@ class AngularTemplate {
       return this.lift(read, free, hint, t.isFunction(source) ? [] : this.narrowedReads(e));
     }
     const rewritten = this.withLets(read);
-    const bare = dropThis(rewritten as t.Expression);
-    this.expose(bare);
+    const bare = this.exposed(dropThis(rewritten as t.Expression));
     return printTemplate(templateTypes(bare));
   }
 
@@ -1226,6 +1400,22 @@ class AngularTemplate {
     return reads;
   }
 
+  private readonly setterFields = new Map<string, string>();
+
+  /** `[pick]="setA"`: a setter handed on is one typed function of the class, whatever the child says it calls it with. */
+  private setterField(e: t.Expression): string | null {
+    const name = t.isIdentifier(e) && !this.inScope(e.name) ? (this.comp.refs.get(e) ?? e.name) : null;
+    if (name === null || this.cls.access.get(name)?.kind !== 'setter') return null;
+    let field = this.setterFields.get(name);
+    if (!field) {
+      field = this.cls.has(name) ? this.cls.alloc.alloc(name) : name;
+      this.cls.alloc.reserve(field);
+      this.cls.members.push({ node: Object.assign(t.classProperty(t.identifier(field), this.cls.types(this.cls.rewrite(e))), { accessibility: 'protected' as const, readonly: true }), order: ORDER.handler, raw: false });
+      this.setterFields.set(name, field);
+    }
+    return field;
+  }
+
   private lift(read: t.Expression, free: string[], hint: string, narrowed: { name: string; member: string; local: string; type: t.TSType }[] = []): string {
     // a value the template narrowed around this expression is taken as it was narrowed (a member cannot know the test)
     const taken = narrowed.filter((x) => !free.includes(x.name));
@@ -1294,46 +1484,47 @@ class AngularTemplate {
     return t.isExpression(out) ? out : e;
   }
 
-  /** The children prop's local when `e` names it and Angular projects it (not text, not a render function); else null. */
-  private childrenLocal(e: t.Expression): string | null {
-    if (!t.isIdentifier(e) || textChildren(this.comp)) return null;
-    const local = this.comp.refs.get(e) ?? '';
-    const prop = this.comp.props.find((p) => p.kind === 'children' && p.local === local);
-    return prop && !renderProp(this.comp, prop.key) && !this.cls.access.has(local) ? local : null;
-  }
-
-  /** A test of whether children were given: `children`, `!!children`, `children != null`, `children !== undefined`. */
-  private childrenGiven(test: t.Expression): string | null {
-    if (t.isUnaryExpression(test, { operator: '!' }) && t.isUnaryExpression(test.argument, { operator: '!' })) return this.childrenLocal(test.argument.argument);
-    if (t.isBinaryExpression(test) && t.isExpression(test.left)) {
-      const nullish = (t.isNullLiteral(test.right) && test.operator === '!=') || (t.isIdentifier(test.right, { name: 'undefined' }) && (test.operator === '!=' || test.operator === '!=='));
-      return nullish ? this.childrenLocal(test.left) : null;
-    }
-    return this.childrenLocal(test);
-  }
-
   /**
    * `{children ?? <Empty />}`, `children ? children : <Empty />`: the children when given, else a fallback. Angular's
    * `<ng-content>` renders its own content exactly when the parent projects nothing, which is React's choice when the
    * parent passes no children.
    */
   private projectedChoice(n: Extract<TNode, { type: 'if' }>, indent: string): string | null {
-    const [given, otherwise, ...more] = n.branches;
-    if (!given?.test || !otherwise || otherwise.test !== null || more.length) return null;
-    const local = this.childrenGiven(given.test);
-    const content = given.children.filter((c) => !(c.type === 'text' && !c.value.trim()));
-    const only = content[0];
-    if (!local || content.length !== 1 || only?.type !== 'slot' || only.prop !== local || only.args?.length || only.fallback.length) return null;
-    return this.projectedOr(local, otherwise.children, indent);
+    const chosen = childrenOr(n, this.comp);
+    return chosen && !this.cls.access.has(chosen.local) ? this.projectedOr(chosen.local, chosen.fallback, indent) : null;
+  }
+
+  /**
+   * Tells a component that asks (asksForChildren) whether it is given children: `[hasChildren]="false"` with nothing
+   * between the tags, the test under which something is there otherwise. Children that are always there are its default.
+   */
+  private sayWhatIsGiven(n: ElementNode, child: ComponentIR, attrs: string[]): void {
+    const given = givenBy(n, this.comp);
+    const kept = given.is !== 'never' && showsChildren(child) === 'sometimes' ? holdsOwnState(n.children, this.comp, this.deps.childOfAny) : null;
+    if (kept) this.cls.warn('angular-children-kept', `<${n.tag}> shows its children only at times. React takes them away in between; Angular makes what stands between the tags with the parent and keeps it, so ${kept}.`, 'warning', n.line);
+    if (given.is === 'always') return;
+    const bothWays = givenBothWays(n, this.comp, child, this.deps.childOfAny);
+    if (bothWays) this.cls.warn('children-both-ways', bothWays, 'warning', given.is === 'while' ? given.test.loc?.start.line : undefined);
+    if (asksForChildren(child, this.deps.childOfAny)) {
+      if (given.is === 'never') attrs.push(`[${HAS_CHILDREN}]="false"`);
+      else if (childrenWhile(n, this.comp, child, this.deps.childOfAny) || handedOn(given.test)) {
+        const test = this.expr(given.test, 'shown');
+        attrs.push(`[${HAS_CHILDREN}]="${escapeAttr(yesOrNo(given.test) || handedOn(given.test) || t.isTSBooleanKeyword(this.deps.exprType(given.test)) ? test : /^[\w.$]+(\(\))?$/.test(test) ? `!!${test}` : `!!(${test})`)}"`);
+      }
+    }
+    // `<ng-content>` shows its fallback only when nothing at all is written between the tags
+    if (given.is === 'while' && answeredByProjection(child).size) this.cls.warn('angular-children-test', `<${n.tag}> shows a fallback when it is given no children, and what is written here is there only while a test holds: Angular counts it as content all the time, so the fallback does not show while the test fails.`, 'warning', given.test.loc?.start.line);
   }
 
   private projectedOr(local: string, fallback: TNode[], indent: string): string {
-    this.cls.warn('angular-children-test', 'The children or a fallback: written as <ng-content> with fallback content, which Angular shows when the parent writes no content between the tags, as React does when no children are passed. Content written that renders nothing (an expression that is null or false) counts as given in Angular, where React tests the value itself.');
+// (a use of this conversion whose content comes and goes is told of where it is written: sayWhatIsGiven)
+    if (this.comp.exported) this.cls.warn('angular-children-test', 'The children or a fallback: written as <ng-content> with fallback content, which Angular shows when the parent writes no content between the tags, as React does when no children are passed. Content you write that renders nothing (an @if whose test fails) counts as given in Angular.', 'info');
     return this.slot({ type: 'slot', name: 'default', prop: local, fallback }, indent);
   }
 
-  /** Module names and globals a template reads must be class members. */
-  private expose(node: t.Node): void {
+  /** An expression of the template: the module names and globals it reads must be class members. */
+  private exposed(given: t.Expression): t.Expression {
+    const node = throughWindow(given, (x) => this.inScope(x) || this.cls.has(x) || this.moduleNames.has(x));
     const declared = new Set<string>();
     t.traverseFast(node, (n) => {
       if (t.isFunction(n)) for (const p of n.params) for (const name of Object.keys(t.getBindingIdentifiers(p, false))) declared.add(name);
@@ -1349,6 +1540,7 @@ class AngularTemplate {
       this.cls.exposed.add(name);
       return null;
     });
+    return node;
   }
 
   /**
@@ -1364,6 +1556,7 @@ class AngularTemplate {
     const arrow = t.arrowFunctionExpression(fn.params, fn.body, fn.async);
     const value = this.cls.types(this.cls.rewrite(cloneLinked(arrow, this.comp.refs), new Set(free)));
     this.typeParams(fn, value);
+    this.typePromises(value);
     snapshotIn(value, this.cls.signals(), this.cls.queries());
     plainEventParams(value);
     if (free.length) {
@@ -1377,21 +1570,44 @@ class AngularTemplate {
     return field;
   }
 
+  /**
+   * `new Promise((resolve) => …)` in a function passed to a component took its type from the component's prop. As a
+   * field of the class it stands alone, so it says what React's types gave it: `new Promise<string>(…)`.
+   */
+  private typePromises(node: t.Node): void {
+    t.traverseFast(node, (n) => {
+      if (!t.isNewExpression(n) || !t.isIdentifier(n.callee, { name: 'Promise' }) || n.typeParameters || !n.loc) return;
+      const type = this.deps.exprType(n);
+      if (t.isTSTypeReference(type) && t.isIdentifier(type.typeName, { name: 'Promise' }) && type.typeParameters) n.typeParameters = t.cloneNode(type.typeParameters, true);
+    });
+  }
+
+  /** A listener on an element: the same, written so that it never gives Angular a `false` (listener-result.ts). */
+  private listener(e: t.Expression, event: string, carries: boolean, tag: string | null): string {
+    const nothing = new Set([...this.cls.access].filter(([, a]) => a.kind === 'output' || a.kind === 'setter').map(([name]) => name));
+    const results: Results = { comp: this.comp, typeOf: (x) => this.deps.exprType(x), givesNothing: (name) => nothing.has(name) };
+    const mayBeFalse = handlerMayBeFalse(e, results);
+    const written = this.handler(e, event, carries, tag, results);
+    return mayBeFalse ? `${written}; null` : written;
+  }
+
   /** A handler as a template statement (`open.set(!open())`, `select.emit($event)`), or a protected method. */
-  handler(e: t.Expression, event: string, carries = true, tag: string | null = null): string {
+  handler(e: t.Expression, event: string, carries = true, tag: string | null = null, results: Results | null = null, carriesFunctions = false): string {
     const fn = unwrap(e);
     if (t.isIdentifier(fn) || t.isMemberExpression(fn)) {
       const name = t.isIdentifier(fn) ? this.comp.refs.get(fn) : undefined;
       const a = name ? this.cls.access.get(name) : undefined;
       const arg = carries ? '$event' : '';
       if (a?.kind === 'output') return `${a.member}.emit(${a.carries === false ? '' : arg})`;
-      if (a?.kind === 'setter') return `${a.member}.set(${arg})`;
+      if (a?.kind === 'setter') return carriesFunctions && carries ? `${this.setterField(fn)}($event)` : `${a.member}.set(${arg})`;
       // a callback held as a function input may be absent, as in React
       const isProp = !!name && this.comp.props.some((p) => p.local === name);
       if (a?.kind === 'signal' && isProp && name) {
         const key = this.comp.props.find((p) => p.local === name)?.key ?? name;
         const takes = functionShape(this.cls.infer(name))?.takes ?? callbackCarries(this.comp, key);
-        return `${a.member}()?.(${takes ? arg : ''})`;
+        // React gives the function its parent gave the event, also where the prop's type says it takes nothing: a
+        // function with a parameter of its own (`(force?: boolean) => …`) may stand there
+        return takes || !arg ? `${a.member}()?.(${takes ? arg : ''})` : `$any(${a.member}())?.(${arg})`;
       }
       // a function held by a value of the body (read from a context, say): called as its type says, with the event only
       // when it takes one, and through `?.` only when it may be absent
@@ -1407,7 +1623,8 @@ class AngularTemplate {
       // (a module function or an import too: `onClick={fireAll}`, which takes nothing, gets no event)
       const shape = t.isMemberExpression(fn) && !fn.computed && t.isIdentifier(fn.property) ? functionShape(this.deps.typeOf(fn.property)) : t.isIdentifier(fn) && !item ? functionShape(this.deps.typeOf(fn)) : null;
       if (shape) return `${this.expr(fn)}${shape.optional ? '?.' : ''}(${shape.takes ? arg : ''})`;
-      const arity = item && item.kind === 'function' ? item.node.params.length : 1;
+      const sent = this.comp.items.find((i) => i.kind === 'reducer' && i.dispatch === name);
+      const arity = item && item.kind === 'function' ? item.node.params.length : sent?.kind === 'reducer' && reducerTypes(sent).sent === 'never' ? 0 : 1;
       return `${this.expr(fn)}(${arity ? arg : ''})`;
     }
     if ((t.isArrowFunctionExpression(fn) || t.isFunctionExpression(fn)) && fn.params.length <= 1 && fn.params.every((p) => t.isIdentifier(p))) {
@@ -1419,16 +1636,18 @@ class AngularTemplate {
         if (t.isMemberExpression(n) && t.isIdentifier(n.object, { name: param }) && t.isIdentifier(n.property) && /^(currentTarget|target)$/.test(n.property.name)) readsElement = true;
       });
       if (!readsElement && statements.length <= 3 && statements.every((s) => t.isExpressionStatement(s) && templateSafe(s.expression, true) && !assertsType(s.expression))) {
+        const last = statements.at(-1);
+        const quiet = results && last && neverFalse((last as t.ExpressionStatement).expression, results);
         return statements
           .map((s) => {
-            const expr = cloneLinked((s as t.ExpressionStatement).expression, this.comp.refs);
+            const expr = cloneLinked(s === last && quiet ? quiet : (s as t.ExpressionStatement).expression, this.comp.refs);
             const renamed = param ? (transform(expr, (n, parent) => (t.isIdentifier(n, { name: param }) && !(parent && (t.isMemberExpression(parent) || t.isOptionalMemberExpression(parent)) && parent.property === n && !parent.computed) && !(parent && t.isObjectProperty(parent) && parent.key === n && !parent.computed) ? t.identifier('$event') : null)) as t.Expression) : expr;
             const rewritten = this.withLets(this.cls.rewrite(renamed, new Set(templateNames(renamed, (x) => this.inScope(x)))));
             const bare = templateTypes(transform(rewritten, (n) => (t.isMemberExpression(n) && t.isThisExpression(n.object) && !n.computed ? n.property : null)) as t.Expression);
             if (param) eventDataPresent(bare, '$event');
-            this.expose(bare);
-            return printTemplate(templateTypes(bare));
+            return printTemplate(templateTypes(this.exposed(bare)));
           })
+          .concat(results && last && !quiet ? ['null'] : [])
           .join('; ');
       }
     }
@@ -1456,16 +1675,29 @@ class AngularTemplate {
       }
       body = t.isBlockStatement(fn.body) ? fn.body : t.blockStatement([t.expressionStatement(fn.body)]);
     } else {
-      params.push(Object.assign(t.identifier('event'), { typeAnnotation: t.tsTypeAnnotation(t.tsTypeReference(t.identifier(eventType(event)))) }));
+      // (typed with the element it sits on when a function it may run asks for that: `(event: MouseEvent<HTMLButtonElement>) => void`)
+      const base = t.tsTypeReference(t.identifier(eventType(event)));
+      const element = tag ? elementType(tag) : null;
+      const promised = element && this.asksForElement(fn) ? element : null;
+      const current = promised ? t.tsTypeLiteral([t.tsPropertySignature(t.identifier('currentTarget'), t.tsTypeAnnotation(t.tsTypeReference(t.identifier(promised))))]) : null;
+      params.push(Object.assign(t.identifier('event'), { typeAnnotation: t.tsTypeAnnotation(current ? t.tsIntersectionType([base, current]) : base) }));
       // a handler chosen by a condition (`hover ? () => open() : undefined`) may be absent, as React allows
       const maybe = t.isConditionalExpression(fn) || t.isLogicalExpression(fn);
       // and given the event only when one of its functions takes it
-      const branches = maybe ? (t.isConditionalExpression(fn) ? [fn.consequent, fn.alternate] : [fn.right]).map(unwrap) : [];
+      // (`onClick ?? own` runs either side, `on && own` only the right one)
+      const branches = maybe ? (t.isConditionalExpression(fn) ? [fn.consequent, fn.alternate] : fn.operator === '&&' ? [fn.right] : [fn.left, fn.right]).map(unwrap) : [];
       // a call that returns the handler (`onPointerLeave={onCardLeave(i)}`) passes the event only when what it returns takes one
       const returned = !maybe && t.isCallExpression(fn) ? functionShape(this.deps.exprType(fn)) : null;
       const takesNone = returned ? !returned.takes : branches.length > 0 && branches.every((b) => t.isIdentifier(b, { name: 'undefined' }) || t.isNullLiteral(b) || ((t.isArrowFunctionExpression(b) || t.isFunctionExpression(b)) && !b.params.length) || this.takesNothing(b));
+      // `onChange ?? ((e) => set(e.target.value))`: React types `e` by the element, as it does where the function stands alone
+      if (element) for (const b of branches) {
+        const [first] = t.isArrowFunctionExpression(b) || t.isFunctionExpression(b) ? b.params : [];
+        if (!t.isIdentifier(first) || first.typeAnnotation) continue;
+        const at = (key: string): t.TSPropertySignature => t.tsPropertySignature(t.identifier(key), t.tsTypeAnnotation(t.tsTypeReference(t.identifier(element))));
+        first.typeAnnotation = t.tsTypeAnnotation(t.tsIntersectionType([t.tsTypeReference(t.identifier(eventType(event) === 'any' ? 'Event' : eventType(event))), t.tsTypeLiteral([at('currentTarget'), at('target')])]));
+      }
       const args = takesNone ? [] : [t.identifier('event')];
-      body = t.blockStatement([t.expressionStatement(maybe ? t.optionalCallExpression(fn, args, true) : t.callExpression(fn, args))]);
+      body = t.blockStatement(t.isConditionalExpression(fn) ? this.runEither(fn) : [t.expressionStatement(maybe ? t.optionalCallExpression(fn, args, true) : t.callExpression(fn, args))]);
     }
     for (const n of free) params.push(this.localParam(n));
     // a value the template tests and reads once per render (its @let): React's handler closed over the render's value,
@@ -1501,6 +1733,44 @@ class AngularTemplate {
     return `${method}(${[...(noEvent ? [] : ['$event']), ...free, ...snapshots.map((s) => s.local)].join(', ')})`;
   }
 
+  /** Whether a function a handler names is typed for an event of one kind of element. */
+  private asksForElement(handler: t.Expression): boolean {
+    let asks = false;
+    t.traverseFast(handler, (n) => {
+      if (asks || !(t.isIdentifier(n) || t.isMemberExpression(n))) return;
+      const local = t.isIdentifier(n) ? (this.comp.refs.get(n) ?? n.name) : null;
+      const type = local ? (this.comp.props.find((p) => p.local === local)?.type ?? this.cls.infer(local)) : t.isIdentifier((n as t.MemberExpression).property) ? this.deps.typeOf((n as t.MemberExpression).property as t.Identifier) : null;
+      if (type) t.traverseFast(type, (x) => {
+        if (t.isTSTypeReference(x) && x.typeParameters?.params.length && t.isIdentifier(x.typeName) && /Event(Handler)?$/.test(x.typeName.name)) asks = true;
+        if (t.isTSPropertySignature(x) && t.isIdentifier(x.key, { name: 'currentTarget' })) asks = true;
+      });
+    });
+    return asks;
+  }
+
+  /** What a handler chosen by a condition runs: `on ? stop : () => play(1)` is `if (on) stop(); else play(1);`, each given the event if it takes one. */
+  private runEither(e: t.Expression): t.Statement[] {
+    const fn = unwrap(e);
+    if (t.isIdentifier(fn, { name: 'undefined' }) || t.isNullLiteral(fn)) return [];
+    if (t.isConditionalExpression(fn)) {
+      const [yes, no] = [this.runEither(fn.consequent), this.runEither(fn.alternate)];
+      const [only] = no;
+      if (!yes.length) return no.length ? [t.ifStatement(t.unaryExpression('!', fn.test), t.blockStatement(no))] : [];
+      return [t.ifStatement(fn.test, t.blockStatement(yes), !no.length ? null : no.length === 1 && t.isIfStatement(only) ? only : t.blockStatement(no))];
+    }
+    if (t.isArrowFunctionExpression(fn) && !fn.async && fn.params.length <= 1) {
+      const [param] = fn.params;
+      const named = !param ? [] : t.isIdentifier(param) && !param.typeAnnotation ? (param.name === 'event' ? [] : [t.variableDeclaration('const', [t.variableDeclarator(t.identifier(param.name), t.identifier('event'))])]) : null;
+      // (what a listener gives back means something to Angular: a body that gives something back stays a function)
+      const givesBack = (n: t.Node): boolean => !t.isFunction(n) && ((t.isReturnStatement(n) && !!n.argument) || (t.VISITOR_KEYS[n.type] ?? []).some((key) => [childAt(n, key)].flat().some((c) => t.isNode(c) && givesBack(c))));
+      if (named && !givesBack(fn.body)) return [...named, ...(t.isBlockStatement(fn.body) ? fn.body.body : [t.expressionStatement(fn.body)])];
+    }
+    const takesNone = this.takesNothing(fn) || (t.isFunction(fn) && !fn.params.length);
+    const isThere = t.isFunction(fn) || (t.isIdentifier(fn) && this.comp.items.some((i) => i.kind === 'function' && i.name === this.comp.refs.get(fn)));
+    const args = takesNone ? [] : [t.identifier('event')];
+    return [t.expressionStatement(isThere ? t.callExpression(fn, args) : t.optionalCallExpression(fn, args, true))];
+  }
+
   /** How many parameters a function of the component (a member now) takes, when it is one with a fixed count. */
   private paramCount(member: string): number | null {
     for (const [name, a] of this.cls.access) {
@@ -1526,6 +1796,12 @@ class AngularTemplate {
   private handsInstance(tag: string): boolean {
     const child = this.deps.childOf(tag);
     return !!child && this.deps.components.has(tag) && !forwardsElement(child);
+  }
+
+  /** `[bindRefOn]="[loading()]"`: what a callback ref depends on, for which React calls it again (an output is never another one). */
+  private refDeps(ref: t.Expression): string[] {
+    const deps = callbackRefDeps(ref, this.comp)?.filter((dep) => !(t.isIdentifier(dep) && this.cls.access.get(this.comp.refs.get(dep) ?? '')?.kind === 'output'));
+    return deps?.length ? [`[bindRefOn]="${escapeAttr(`[${deps.map((dep) => this.expr(dep)).join(', ')}]`)}"`] : [];
   }
 
   /** The public query (`el`) a parent's ref reaches this component's element through. */
@@ -1604,18 +1880,36 @@ class AngularTemplate {
     // container's comment anchor), and a white-space-only text between such pieces is kept as `&ngsp;`.
     const textual = (x: TNode | undefined): boolean => !x || x.type === 'text' || x.type === 'expr';
     const piece = (x: TNode | undefined): boolean => !!x && (x.type === 'text' || x.type === 'expr');
+    const print = (n: TNode, i: number): string => {
+      if (n.type === 'text' && n.value.length && isBlankText(n.value) && textual(flat[i - 1]) && textual(flat[i + 1])) {
+        return flat[i - 1]?.type === 'expr' || flat[i + 1]?.type === 'expr' ? '&ngsp;' : ' ';
+      }
+      const printed = this.node(n, indent);
+      if (n.type === 'expr' && (piece(flat[i - 1]) || piece(flat[i + 1])) && /^\{\{ [\s\S]* \}\}$/.test(printed) && !printed.slice(2, -2).includes('}}')) {
+        return `<ng-container>${printed}</ng-container>`;
+      }
+      return printed;
+    };
+    // after `@if (…) {…}` and `@for (…) {…}` Angular looks for an `@else` or an `@empty` and drops a blank text it meets
+    // on the way, `&ngsp;` too; a value that is a space stays
+    let afterBlock = false;
     return flat
       .map((n, i) => {
-        if (n.type === 'text' && n.value.length && !n.value.trim() && textual(flat[i - 1]) && textual(flat[i + 1])) {
-          return flat[i - 1]?.type === 'expr' || flat[i + 1]?.type === 'expr' ? '&ngsp;' : ' ';
-        }
-        const printed = this.node(n, indent);
-        if (n.type === 'expr' && (piece(flat[i - 1]) || piece(flat[i + 1])) && /^\{\{ [\s\S]* \}\}$/.test(printed) && !printed.slice(2, -2).includes('}}')) {
-          return `<ng-container>${printed}</ng-container>`;
-        }
+        const spaces = n.type === 'text' && n.value.length > 0 && !n.value.trim() ? n.value : null;
+        const printed = spaces && afterBlock ? spaceValue(isBlankText(spaces) ? ' ' : spaces) : print(n, i);
+        if (printed) afterBlock = printed.endsWith('}') && !/^\{\{[\s\S]*\}\}$/.test(printed);
         return printed;
       })
       .join('');
+  }
+
+  /** What shows a value as the text React draws for it. */
+  private shown(e: t.Expression): string {
+    const form = drawnForm(e);
+    const value = this.expr(e, 'text');
+    if (form === 'boolean') return `{{ typeof ${value} === 'boolean' ? '' : ${value} }}`;
+    if (form === 'mixed-list') return `@for (item of ${value}; track $index) {{{ typeof item === 'boolean' ? '' : item }}}`;
+    return form ? `{{ ${/^[\w$.[\]()]+$/.test(value) ? value : `(${value})`}${form === 'maybe-list' ? '?.' : '.'}join('') }}` : `{{ ${value} }}`;
   }
 
   node(n: TNode, indent: string): string {
@@ -1629,7 +1923,7 @@ class AngularTemplate {
         return `<!-- antheo-morph: not converted: a call of ${n.name} -->`;
       case 'expr': {
         // `{children ?? 'None'}`, `{children || 'None'}`: the projected content, or the fallback when none is projected
-        const local = t.isLogicalExpression(n.expr) && n.expr.operator !== '&&' ? this.childrenLocal(n.expr.left) : null;
+        const local = childrenOrValue(n.expr, this.comp);
         if (local && t.isLogicalExpression(n.expr)) {
           const right = n.expr.right;
           return this.projectedOr(local, t.isStringLiteral(right) ? [{ type: 'text', value: right.value }] : [{ type: 'expr', expr: right }], indent);
@@ -1638,7 +1932,7 @@ class AngularTemplate {
         // text, with no element of its own
         if (BANK_READS.has(n) || (t.isIdentifier(n.expr) && this.holdsHandedMarkup(n.expr.name))) {
           this.cls.uses.add(MARKUP_NODE);
-          return `<ng-container [morphNode]="${escapeAttr(this.expr(n.expr, 'node'))}" />`;
+          return `<ng-container [morphNode]="${escapeAttr(this.nodeValue(n.expr))}" />`;
         }
         // a value that may hold a parent's markup (`{picture}` of a component that tells markup apart): its template
         // where it holds one, else its text (see markup-values.ts)
@@ -1651,7 +1945,7 @@ class AngularTemplate {
           }
           this.cls.warn('render-prop', `${n.expr.name} may hold a parent's markup, but it is not a value Angular reads as a signal here, so its template cannot be rendered: not converted.`, 'error', n.expr.loc?.start.line);
         }
-        return `{{ ${this.expr(n.expr, 'text')} }}`;
+        return this.shown(n.expr);
       }
       case 'fragment':
         return this.children(n.children, indent).trim();
@@ -1837,7 +2131,7 @@ class AngularTemplate {
       let shown = `{{ ${value} }}`;
       if (BANK_READS.has(n)) {
         this.cls.uses.add(MARKUP_NODE);
-        shown = `<ng-container [morphNode]="${escapeAttr(this.expr(t.identifier(n.prop), 'node'))}" />`;
+        shown = `<ng-container [morphNode]="${escapeAttr(this.nodeValue(t.identifier(n.prop), n.prop))}" />`;
       }
       fallback = n.fallback.length ? `@if (${value} !== undefined) {${shown}} @else {${fallback}}` : shown;
       // and markup a parent passed as a template: rendered where the prop goes
@@ -1849,6 +2143,16 @@ class AngularTemplate {
       }
     }
     return fallback ? `<ng-content${select}>${fallback}</ng-content>` : `<ng-content${select} />`;
+  }
+
+  /**
+   * A value `[morphNode]` draws. A prop that takes a parent's markup as a template too is typed with both, and is read here
+   * only in the branch where it holds no template, which a template's types cannot follow through a call.
+   */
+  private nodeValue(expr: t.Expression, read?: string): string {
+    const both = this.comp.props.some((p) => p.kind === 'node' && this.cls.access.get(p.local)?.kind === 'signal' && takesTemplate(this.comp, p.key) && (p.local === read || readsBinding(expr, p.local, this.comp)));
+    const value = this.expr(expr, 'node');
+    return both ? `$any(${value})` : value;
   }
 
   private forNode(n: Extract<TNode, { type: 'for' }>, indent: string): string {
@@ -1898,7 +2202,11 @@ class AngularTemplate {
               scope.add(p.name);
             } else if (t.isObjectPattern(p)) {
               for (const q of p.properties) if (t.isObjectProperty(q) && t.isIdentifier(q.key)) pick(q.value, `${from}.${q.key.name}`);
-            } else if (t.isArrayPattern(p)) p.elements.forEach((e, i) => e && pick(e, `${from}[${i}]`));
+            } else if (t.isArrayPattern(p)) {
+              // a Set, a Map or a text has no members to read by their place
+              const list = this.cls.isList(p) ? from : `[...${from}]`;
+              p.elements.forEach((e, i) => e && pick(e, `${list}[${i}]`));
+            }
           };
           pick(pattern, source);
           return;
@@ -1960,8 +2268,9 @@ class AngularTemplate {
       }
     }
     if (n.item && t.isArrayPattern(n.item)) {
+      const isList = this.cls.isList(n.item);
       n.item.elements.forEach((e, i) => {
-        if (t.isIdentifier(e)) picks.set(e.name, t.memberExpression(t.identifier(alias), t.numericLiteral(i), true));
+        if (t.isIdentifier(e)) picks.set(e.name, t.memberExpression(isList ? t.identifier(alias) : t.arrayExpression([t.spreadElement(t.identifier(alias))]), t.numericLiteral(i), true));
       });
     }
     const allowed = new Set([alias, ...(n.index ? [n.index] : [])]);
@@ -1978,7 +2287,12 @@ class AngularTemplate {
     }
     const map = new Map(picks);
     const read = picks.size ? (transform(cloneLinked(key, this.comp.refs), (x, parent) => (t.isIdentifier(x) && map.has(x.name) && !(parent && t.isMemberExpression(parent) && parent.property === x && !parent.computed) ? t.cloneNode(map.get(x.name) as t.Expression, true) : null)) as t.Expression) : key;
-    return this.expr(read);
+    // Angular takes the key out of the template into a function of its own, where one written inside of it finds no component
+    let holdsFunction = false;
+    t.traverseFast(read, (x) => void (holdsFunction ||= t.isFunction(x)));
+    if (!holdsFunction) return this.expr(read);
+    const free = templateNames(read, (x) => this.inScope(x));
+    return this.lift(this.cls.rewrite(cloneLinked(read, this.comp.refs), new Set(free)), free, 'trackKey');
   }
 
   /**
@@ -1993,11 +2307,8 @@ class AngularTemplate {
     // typed so by TypeScript
     const at = this.declaredAt.get(tag);
     const type = at ? this.deps.typeOf(at) : this.comp.bindings.has(tag) ? this.cls.infer(tag) : null;
-    let found = false;
-    if (type) t.traverseFast(type, (x) => {
-      if ((t.isTSTypeReference(x) && t.isIdentifier(x.typeName, { name: 'LucideIcon' })) || (t.isTSImportType(x) && t.isIdentifier(x.qualifier, { name: 'LucideIcon' }))) found = true;
-    });
-    return found;
+    // (one of Lucide's or a drawing of the project's own is a component as any other: see componentValue)
+    return !!type && partsOfUnion(type).every(namesLucide);
   }
 
   /** Whether an expression is a Lucide icon of this file: an imported icon, an entry of a map of icons, a choice of them. */
@@ -2152,6 +2463,8 @@ class AngularTemplate {
     }
     const derived = this.comp.items.find((i): i is Extract<ScriptItem, { kind: 'derived' }> => i.kind === 'derived' && t.isIdentifier(i.id, { name: tag }));
     const init = this.localInit.get(tag) ?? (derived && !this.declaredAt.has(tag) ? derived.init : undefined);
+    const types = this.typeOfTag(tag);
+    if (types.length && types.every((one) => isComponentType(one) || namesLucide(one))) return this.componentsAsValues();
     const names: string[] = [];
     const ofThisConversion = (e: t.Expression): boolean => {
       const n = unwrap(e);
@@ -2161,6 +2474,26 @@ class AngularTemplate {
       return false;
     };
     return init && ofThisConversion(init) ? names : null;
+  }
+
+  /** What TypeScript says a local (`Icon`), or a member of one (`tool.Icon`), can be. */
+  private typeOfTag(tag: string): t.TSType[] {
+    const [name = tag, ...path] = tag.split('.');
+    const at = this.declaredAt.get(name);
+    let type = at ? this.deps.typeOf(at) : this.comp.bindings.has(name) ? (this.comp.props.find((p) => p.local === name)?.type ?? this.cls.infer(name)) : null;
+    for (const key of path) type = type && memberType(type, key, this.deps.mod);
+    return type ? partsOfUnion(type) : [];
+  }
+
+  /** The components of the conversion that code holds as values, any of which a component known by its type may be. */
+  private componentsAsValues(): string[] {
+    const names = new Set<string>();
+    const read = (n: t.Node): void => {
+      t.traverseFast(n, (x) => void (t.isIdentifier(x) && this.deps.components.has(x.name) && !this.deps.inline.has(x.name) && names.add(x.name)));
+    };
+    for (const s of this.deps.mod.moduleBody) read(s);
+    for (const item of this.comp.items) for (const v of Object.values(item)) for (const x of Array.isArray(v) ? v : [v]) if (t.isNode(x)) read(x);
+    return [...names];
   }
 
   /**
@@ -2174,7 +2507,7 @@ class AngularTemplate {
       return `<!-- antheo-morph: not converted: <${tag}> -->`;
     };
     if (this.inSvg) return refuse('inside <svg> the component\'s host element is not an SVG element, so the browser draws none of its shapes');
-    const children = n.children.filter((c) => !(c.type === 'text' && !c.value.trim()));
+    const children = n.children.filter((c) => !(c.type === 'text' && isBlankText(c.value)));
     if (children.length) return refuse('the outlet takes no template content as children (only DOM nodes made in code)');
     const inputs: string[] = [];
     for (const a of n.attrs) {
@@ -2182,8 +2515,11 @@ class AngularTemplate {
       const name = key && /^[A-Za-z_$][\w$]*$/.test(key) ? key : key ? `'${key}'` : null;
       if (a.kind === 'static' && name) inputs.push(`${name}: ${printTemplate(t.stringLiteral(a.value))}`);
       else if (a.kind === 'bool' && name) inputs.push(`${name}: true`);
-      else if (a.kind === 'expr' && name) inputs.push(`${name}: ${this.expr(a.expr, a.name)}`);
-      else if (a.kind === 'style') inputs.push(`style: ${this.expr(a.expr, 'style')}`);
+      else if (a.kind === 'expr' && name) {
+        const elsewhere = classes.find((x) => !this.deps.mod.components.some((c) => c.name === x) && this.withChildDefault(a.expr, x, key!) !== a.expr);
+        if (elsewhere) this.cls.warn('angular-dynamic-tag', `<${tag}> may be ${elsewhere} of another file, whose "${key}" has a default: where the value given is undefined, React uses the default and Angular's outlet sets undefined.`, 'warning', a.expr.loc?.start.line);
+        inputs.push(`${name}: ${this.expr(a.expr, a.name)}`);
+      } else if (a.kind === 'style') inputs.push(`style: ${this.expr(a.expr, 'style')}`);
       else if (a.kind === 'event') return refuse(`${a.react} would be an output, and the outlet sets inputs only`);
       else if (a.kind === 'spread') return refuse('a spread passes props the outlet cannot name one by one');
       else if (a.kind === 'slotProp') return refuse(`"${a.name}" holds markup, and an input takes no elements`);
@@ -2195,8 +2531,10 @@ class AngularTemplate {
     // an optional prop with no default may be undefined, where the outlet takes null for "render nothing" (a template's
     // @if does not narrow a signal read)
     const prop = this.comp.props.find((x) => x.local === tag);
-    const value = this.expr(t.identifier(tag));
-    const outlet = `[ngComponentOutlet]="${escapeAttr(prop?.optional && !prop.defaultValue ? `${value} ?? null` : value)}"`;
+    const value = this.expr(tag.split('.').slice(1).reduce<t.Expression>((object, key) => t.memberExpression(object, t.identifier(key)), t.identifier(tag.split('.')[0]!)));
+    // the outlet is typed by one component class: one of several (`ICONS[name]`) is none of them to TypeScript, unless they take the same inputs
+    const given = !prop && classes.length > 1 ? `$any(${value})` : value;
+    const outlet = `[ngComponentOutlet]="${escapeAttr(prop?.optional && !prop.defaultValue ? `${value} ?? null` : given)}"`;
     return inputs.length ? `<ng-container ${outlet} [ngComponentOutletInputs]="${escapeAttr(`{ ${inputs.join(', ')} }`)}" />` : `<ng-container ${outlet} />`;
   }
 
@@ -2310,6 +2648,15 @@ class AngularTemplate {
     return true;
   }
 
+  /** The same for a field that is the component's host element, which takes no directive: the constructor says what it holds. */
+  private controlHost(n: ElementNode): void {
+    const held = n.attrs.flatMap((a) =>
+      a.kind === 'expr' && !a.starts && (a.name === 'checked' || a.name === 'value') ? [t.objectProperty(t.identifier(a.name), this.cls.types(this.cls.rewrite(cloneLinked(a.expr, this.comp.refs))))] : [],
+    );
+    this.cls.controlsHost = true;
+    this.cls.ctor.push(t.expressionStatement(t.callExpression(t.identifier(this.deps.controlField), [t.arrowFunctionExpression([], t.objectExpression(held))])));
+  }
+
   /**
    * `createPortal(children, container)`: the children render here, in one element (the single element child, or a
    * `display: contents` wrapper), which an effect moves into the container once rendered, again when the container
@@ -2331,7 +2678,7 @@ class AngularTemplate {
       t.expressionStatement(t.callExpression(t.identifier('onCleanup'), [t.arrowFunctionExpression([], t.callExpression(t.memberExpression(el, t.identifier('remove')), []))])),
     ]);
     this.cls.ctor.push(t.expressionStatement(t.callExpression(t.identifier(this.cls.api('afterRenderEffect')), [t.arrowFunctionExpression([t.identifier('onCleanup')], body)])));
-    const kids = n.children.flatMap((c) => (c.type === 'fragment' ? c.children : [c])).filter((c) => !(c.type === 'text' && !c.value.trim()));
+    const kids = n.children.flatMap((c) => (c.type === 'fragment' ? c.children : [c])).filter((c) => !(c.type === 'text' && isBlankText(c.value)));
     const only = kids.length === 1 ? kids[0] : undefined;
     if (only?.type === 'element' && !only.component && !only.portal) {
       const printed = this.element(only, indent);
@@ -2365,6 +2712,42 @@ class AngularTemplate {
       return `<${tag}> is an element whose tag name is computed at run time (line ${value.loc?.start.line ?? '?'}); an Angular template names each tag, so the tags it can be need an @switch: not converted.`;
     }
     return `<${tag}> is a component held in a variable or of unknown origin; it is not converted.`;
+  }
+
+  /** Whether a component chosen at run time is given more than an outlet passes on (children, a handler, an object of props), may be the name of an element, or an icon of Lucide's, whose element takes them. */
+  private needsDrawing(n: ElementNode, tag: string): boolean {
+    return !this.inSvg && (this.typeOfTag(tag).some(namesLucide) || (isValueTag(this.comp, tag) && this.deps.tagKind(this.comp, tag) === 'either') || n.attrs.some((a) => a.kind === 'event' || a.kind === 'spread') || n.children.some((c) => !(c.type === 'text' && isBlankText(c.value))));
+  }
+
+  /** An element of any name, or a component, as a value says when the app runs (see drawn.ts). */
+  private drawn(n: ElementNode, tag: string, classes: string[]): string {
+    const { props, why } = this.inSvg ? { props: [], why: 'inside <svg> an element has to be one of a drawing' } : this.asProps(n.attrs);
+    if (why) {
+      this.cls.warn('angular-dynamic-tag', `<${tag}> is an element or a component that is only known at run time; ${why}: not converted.`, 'error');
+      return `<!-- antheo-morph: not converted: <${tag}> -->`;
+    }
+    this.cls.uses.add(DRAWN);
+    for (const name of classes) this.cls.values.add(name);
+    const given = props.length ? ` [drawnProps]="${escapeAttr(this.expr(t.objectExpression(props), `${memberName(tag)}Props`))}"` : '';
+    return `<ng-template [drawn]="${escapeAttr(this.expr(t.identifier(tag)))}"${given}>${this.children(n.children, '').trim()}</ng-template>`;
+  }
+
+  /** The attributes of an element as an object of React's props, for a directive that sets them; `why` an object cannot hold them. */
+  private asProps(attrs: readonly AttrNode[]): { props: (t.ObjectProperty | t.SpreadElement)[]; why: string } {
+    const props: (t.ObjectProperty | t.SpreadElement)[] = [];
+    const put = (name: string, value: t.Expression): void => void props.push(t.objectProperty(/^[A-Za-z_$][\w$]*$/.test(name) ? t.identifier(name) : t.stringLiteral(name), value));
+    let why = '';
+    for (const a of attrs) {
+      const name = 'name' in a ? (a.name === 'class' ? 'className' : a.name) : '';
+      if (a.kind === 'static') put(name, t.stringLiteral(a.value));
+      else if (a.kind === 'bool') put(name, t.booleanLiteral(true));
+      else if (a.kind === 'expr') put(name, a.expr);
+      else if (a.kind === 'style') put('style', a.expr);
+      else if (a.kind === 'event') put(a.react, a.handler);
+      else if (a.kind === 'spread') props.push(t.spreadElement(a.expr));
+      else why ||= a.kind === 'ref' ? 'no ref reaches it' : a.kind === 'slotProp' ? `"${a.name}" holds markup, and an input takes no elements` : 'it is given raw HTML';
+    }
+    return { props, why };
   }
 
   /**
@@ -2401,7 +2784,11 @@ class AngularTemplate {
     };
     const inner = indent + '  ';
     const cases = elements.map(({ value, element }) => `${inner}@case (${printTemplate(t.stringLiteral(value))}) {\n${inner}  ${this.element(element, inner + '  ', body)}\n${inner}}`);
-    return `${template}@switch (${this.expr(choice.subject)}) {\n${cases.join('\n')}\n${indent}}`;
+    // (`` `h${level}` as 'h3' ``: the type says one of what it can be, and a case may be another)
+    const name = t.isIdentifier(choice.subject) ? choice.subject.name : null;
+    const said = this.comp.items.some((item) => item.kind === 'derived' && !!name && item.names.includes(name) && (t.isTSAsExpression(item.init) || t.isTSTypeAssertion(item.init)));
+    const subject = this.expr(choice.subject);
+    return `${template}@switch (${said ? `$any(${subject})` : subject}) {\n${cases.join('\n')}\n${indent}}`;
   }
 
   private element(n: ElementNode, indent: string, body?: (indent: string) => string): string {
@@ -2411,7 +2798,7 @@ class AngularTemplate {
       // H6: a Radix part in it that finds its root through the injector is written inside that root here too
       radixNeedsAt(this.comp, n, inlined, (name) => hostFormOf(this.deps.childOf(name)), (message, line) => this.cls.warn('radix-prop', message, 'error', line), (message, line) => this.cls.warn('radix-ignored', message, 'info', line));
       // the expanded markup exposes exactly the names it prints (its template expressions go through expr())
-      return this.children(expandUse(n, inlined, this.comp.refs), indent).trim();
+      return this.children(expandUse(n, inlined, this.comp.refs, (e) => this.deps.exprType(e)), indent).trim();
     }
     let tag = n.tag;
     let mode: 'dom' | 'component' | 'icon' = n.component ? 'component' : 'dom';
@@ -2420,14 +2807,16 @@ class AngularTemplate {
     let hostForm: HostForm | undefined;
     let plainHost: PlainHost | undefined;
     const attrs: string[] = [];
-    if (n.component && this.deps.icons.has(tag)) {
+    const icon = n.component ? this.deps.icons.get(tag) : undefined;
+    if (icon) {
       this.cls.uses.add(tag);
-      attrs.push(lucideAttr(tag));
+      attrs.push(lucideAttr(icon));
       tag = 'svg';
       mode = 'icon';
     } else if (n.component && tag === this.cls.facts.nextImage) {
       tag = 'img';
       mode = 'dom';
+      n.attrs = n.attrs.filter((a) => !('name' in a) || !NEXT_IMAGE_ONLY.test(a.name));
     } else if (n.component && tag === this.cls.facts.nextLink) {
       tag = 'a';
       mode = 'dom';
@@ -2467,7 +2856,8 @@ class AngularTemplate {
       const choice = body ? null : tagChoice(this.comp, this.deps.mod, tag, (e) => !!this.deps.exprType(e) || this.deps.callable(e));
       if (choice) return this.tagSwitch(n, choice, indent);
       const classes = this.componentValue(tag);
-      if (classes) return this.componentOutlet(n, tag, classes);
+      if (classes && !this.needsDrawing(n, tag)) return this.componentOutlet(n, tag, classes);
+      if (classes || (isValueTag(this.comp, tag) && this.deps.tagKind(this.comp, tag) !== 'component')) return this.drawn(n, tag, classes ?? this.componentsAsValues());
       this.cls.warn('angular-dynamic-tag', this.unconvertedTag(tag), 'error');
       return `<!-- antheo-morph: not converted: <${tag}> -->`;
     } else if (tag === 'style' && !n.component) {
@@ -2476,13 +2866,13 @@ class AngularTemplate {
     } else if (tag === 'script') {
       this.cls.warn('angular-tag', `<${tag}> elements are removed by Angular templates.`, 'error');
     }
-    // Radix's Slot (ir/as-child): React merges this element's attributes onto the child element its caller passes
-    if (n.asChild) {
-      this.cls.warn(
-        'as-child',
-        `<${tag}> becomes a Radix Slot when ${generate(n.asChild).code} holds: its attributes (class, handlers, the rest) are merged onto the one element its caller passes as children. Angular projects that element with <ng-content> and the component cannot reach the projected element's attributes; a directive on it would set them as host bindings, which win over the element's own where Radix lets the element's win. Not converted: the component renders its own <${tag}> either way.`,
-        'error',
-      );
+    // Radix's Slot (ir/as-child): what stands around the one element the caller passes puts these attributes on it
+    if (n.slotted) {
+      // (a ref reaches the component's own element: a caller that asks for the other one is told, see drawsGiven)
+      const { props, why } = this.asProps(n.slotted.filter((a) => a.kind !== 'ref'));
+      if (why) this.cls.warn('as-child', `<${tag}> becomes a Radix Slot: ${why}, so it is not converted.`, 'error');
+      this.cls.uses.add(SLOTTED);
+      attrs.push(`[slottedProps]="${escapeAttr(this.expr(t.objectExpression(props), 'slotProps'))}"`);
     }
     if (n.motion) {
       // Framer's element props: one object for the motion directive; what it cannot play is said by name
@@ -2533,12 +2923,16 @@ class AngularTemplate {
     this.hostDisplay = mode === 'dom' ? this.hostSpacing(n) : mode === 'component' ? this.projectedSpacing(n) : null;
     // a field React controls shows the component's value after every render (the Controlled directive takes [value])
     if (mode === 'dom' && isControlledField(n)) {
-      this.cls.uses.add(CONTROLLED);
-      attrs.push('controlled');
+      if (n === this.comp.template && this.deps.isHostless(this.comp)) this.controlHost(n);
+      else {
+        this.cls.uses.add(CONTROLLED);
+        attrs.push('controlled');
+      }
     }
     // markup written into a data prop of a known child (`items={[{ icon: <Save /> }]}`, an array the child reads as
     // values): no input takes elements, and projecting it would leave the prop unset
     const known = mode === 'component' ? this.deps.childOf(n.tag) : null;
+    if (known) this.sayWhatIsGiven(n, known, attrs);
     const dataSlot = known ? n.attrs.find((a) => a.kind === 'slotProp' && known.props.find((p) => p.key === a.name)?.kind === 'value' && !renderProp(known, a.name)) : undefined;
     if (known && dataSlot && dataSlot.kind === 'slotProp') {
       this.hostDisplay = outer;
@@ -2595,13 +2989,13 @@ class AngularTemplate {
     // a child that takes its children as text (see textChildren): the one text or value inside is its `children` input
     let ownChildren = n.children;
     if (known && textChildren(known)) {
-      const shown = n.children.filter((c) => !(c.type === 'text' && !c.value.trim()));
+      const shown = n.children.filter((c) => !(c.type === 'text' && isBlankText(c.value)));
       const only = shown.length === 1 ? shown[0] : undefined;
       if (only?.type === 'text') attrs.push(`[children]="${escapeAttr(printTemplate(t.stringLiteral(only.value)))}"`);
       else if (only?.type === 'expr') attrs.push(`[children]="${escapeAttr(this.expr(only.expr, 'children'))}"`);
       // several text pieces (`{first} {last}`): React passes them as one array, which a list type takes as it is
       // (a space between two values is a piece of its own; only line breaks of the layout are not)
-      const written = n.children.filter((c) => !(c.type === 'text' && !c.value.trim() && c.value.includes('\n')));
+      const written = n.children.filter((c) => !(c.type === 'text' && isBlankText(c.value) && c.value.includes('\n')));
       const pieces = shown.length > 1 && textChildrenList(known) && written.every((c) => c.type === 'text' || (c.type === 'expr' && !c.markup)) ? written : null;
       if (pieces) attrs.push(`[children]="${escapeAttr(`[${pieces.map((c) => (c.type === 'text' ? printTemplate(t.stringLiteral(c.value)) : c.type === 'expr' ? this.expr(c.expr, 'children') : '')).join(', ')}]`)}"`);
       if (only?.type === 'text' || only?.type === 'expr' || pieces || shown.length) ownChildren = [];
@@ -2717,10 +3111,15 @@ class AngularTemplate {
     // (any other value React's checker says may be undefined: `shape={tier.shape}` of an optional member)
     // (`x={undefined}` is the default itself)
     if (t.isIdentifier(inner, { name: 'undefined' })) return t.cloneNode(childDefault, true);
-    const type = own ? null : this.deps.exprType(e);
+    // (`tone={on ? 'loud' : undefined}`: the side that gives nothing)
+    if (t.isConditionalExpression(inner)) {
+      const [yes, no] = [this.withChildDefault(inner.consequent, tag, key), this.withChildDefault(inner.alternate, tag, key)];
+      return yes === inner.consequent && no === inner.alternate ? e : t.conditionalExpression(inner.test, yes, no);
+    }
+    const type = this.deps.exprType(e) ?? (own ? (this.comp.declared.get(own.key)?.type ?? own.type) : null);
     const optional = own ? this.cls.optionalInputs.has(own.key) : !!type && (t.isTSUndefinedKeyword(type) || (t.isTSUnionType(type) && type.types.some((x) => t.isTSUndefinedKeyword(x))));
     if (!optional) return e;
-    return t.logicalExpression('??', e, t.cloneNode(childDefault, true));
+    return this.orDefault(e, t.cloneNode(childDefault, true), t.isTSUnionType(type) && type.types.some((x) => t.isTSNullKeyword(x)));
   }
 
   /** A child component's default for a prop, when it is a constant this file can write too. */
@@ -2736,10 +3135,30 @@ class AngularTemplate {
     const restChild = mode === 'component' ? this.deps.childOf(n.tag) : null;
     const ownKeys = restChild && restTarget(restChild) && !restChild.bindings.has(REST_INPUT) ? ownInputKeys(restChild) : null;
     const rest: string[] = [];
+    const under = ownKeys ? this.underTheRest(n, ownKeys) : null;
     for (const a of n.attrs) {
+      const over = under?.get(a);
+      if (over) {
+        // `size="default" {...props}`: what a parent gives wins, and the attribute stands where it gave nothing
+        const value = a.kind === 'static' ? printTemplate(t.stringLiteral(a.value)) : a.kind === 'bool' ? 'true' : a.kind === 'expr' ? this.expr(this.withChildDefault(a.expr, n.tag, over.key), a.name) : '';
+        // (null is a value a parent may give, `variant={null}`: `??` would take it for nothing)
+        const read = `${over.member}()`;
+        out.push(`[${over.key}]="${escapeAttr(this.neverNull(over.member) ? `${read} ?? ${value}` : `${read} === undefined ? ${value} : ${read}!`)}"`);
+        continue;
+      }
+      if (ownKeys && a.kind === 'style' && !ownKeys.has('style')) {
+        // on the child's host, which has no box, it would do nothing
+        rest.push(`style: ${this.expr(a.expr, 'style')}`);
+        continue;
+      }
       if (ownKeys && (a.kind === 'static' || a.kind === 'bool' || a.kind === 'expr') && !ownKeys.has(input(a.name))) {
         const value = a.kind === 'static' ? printTemplate(t.stringLiteral(a.value)) : a.kind === 'bool' ? 'true' : this.expr(a.expr, a.name);
         rest.push(`'${input(a.name)}': ${value}`);
+        continue;
+      }
+      if (mode === 'dom' && isGiven(a) && startsOn(a, n.attrs, false, tag)) {
+        this.cls.uses.add(DEFAULT_VALUE);
+        out.push(`[${a.name === 'checked' ? 'defaultChecked' : 'defaultValue'}]="${escapeAttr(this.expr(givenValue(a), a.name))}"`);
         continue;
       }
       switch (a.kind) {
@@ -2774,8 +3193,10 @@ class AngularTemplate {
           // focusin and focusout, which bubble); an event that does not bubble cannot be heard there
           const domName = a.react === 'onDoubleClick' ? 'dblclick' : a.react.slice(2).toLowerCase();
           if (child && child.rest && (child.extendsHtml || inheritsHtml(child.propsHeritage)) && !child.props.some((p) => p.key === a.react) && DOM_EVENT_NAMES.has(domName) && !a.capture) {
-            const dom = domName === 'focus' ? 'focusin' : domName === 'blur' ? 'focusout' : domName;
-            if (NON_BUBBLING.has(dom) && ownKeys) {
+            const dom = domName === 'focus' ? 'focusin' : domName === 'blur' ? 'focusout' : domName === 'change' ? (passedChange(child, n.attrs, this.deps.childOfAny) ?? domName) : domName;
+            // (beside the element that takes the rest props, the component shows others, whose events reach its host too)
+            const aside = !!child && !!ownKeys && !restAtRoot(child, this.deps.childOfAny, (c, name) => iconsOf(c).has(name));
+            if ((NON_BUBBLING.has(dom) || aside) && ownKeys) {
               // heard on the element itself: the spread adds the listener there
               rest.push(`'${a.react}': ${this.functionValue(a.handler, a.react)}`);
               break;
@@ -2784,7 +3205,7 @@ class AngularTemplate {
               this.cls.warn('angular-rest', `${a.react} on <${n.tag}> reaches its element through the rest props; the ${dom} event does not bubble to the component's host, so the listener is not converted.`, 'error', a.handler.loc?.start.line);
               break;
             }
-            out.push(`(${dom})="${escapeAttr(this.handler(a.handler, dom, true, null))}"`);
+            out.push(`(${dom})="${escapeAttr(this.listener(a.handler, dom, true, null))}"`);
             break;
           }
           // React's onFocus and onBlur listen to focusin and focusout, which bubble: an element hears its descendants'
@@ -2797,7 +3218,7 @@ class AngularTemplate {
           const name = bubbling ?? (mode === 'component' ? outputName(a.react) : a.name);
           const carries = child ? callbackCarries(child, a.react) : true;
           // (a bubbling focus handler keeps React's name: `handleFocus`, its event a FocusEvent either way)
-          out.push(`(${name})="${escapeAttr(this.handler(a.handler, bubbling ? a.name : name, carries, mode === 'dom' ? tag : null))}"`);
+          out.push(`(${name})="${escapeAttr((mode === 'dom' ? this.listener(a.handler, bubbling ? a.name : name, carries, tag) : this.handler(a.handler, bubbling ? a.name : name, carries, null, null, !!child && handsFunctions(child, a.react))))}"`);
           if (a.capture) this.cls.warn('angular-capture', `${a.react}Capture listens in the bubble phase: Angular templates have no capture listeners.`);
           break;
         }
@@ -2805,6 +3226,7 @@ class AngularTemplate {
           const e = foldRef(a.expr);
           const name = t.isIdentifier(e) ? (this.comp.refs.get(e) ?? e.name) : null;
           const access = name ? this.cls.access.get(name) : undefined;
+          if (mode === 'component' && drawsGiven(this.deps.childOf(n.tag), n.attrs)) this.cls.warn('as-child', `The ref on <${n.tag} asChild> holds the element given to it in React; on Angular it holds nothing, as the element <${n.tag}> would have drawn is not there.`, 'warning', a.expr.loc?.start.line);
           if (access?.kind === 'viewChild') out.push(`#${access.templateRef ?? access.member}`);
           // the template variable names the instance in the template; the query (a signal) is the member
           else if (access?.kind === 'component') out.push(`#${access.templateRef}`);
@@ -2831,7 +3253,7 @@ class AngularTemplate {
             const value = this.refTarget(merged ?? e, tag);
             if (value) {
               this.cls.uses.add(BIND_REF);
-              out.push(`[bindRef]="${escapeAttr(value)}"`);
+              out.push(`[bindRef]="${escapeAttr(value)}"`, ...this.refDeps(e));
             }
           } else if (mode === 'component' && this.handsInstance(n.tag)) {
             // a ref on a child component whose handle is its own members (useImperativeHandle, or none): the bindRef
@@ -2843,6 +3265,13 @@ class AngularTemplate {
             const handle = this.deps.childOf(n.tag)?.handleType ?? null;
             const held = handle ? this.cls.type(handle) : t.tsTypeReference(t.identifier(n.tag));
             out.push(`#${instance}`, `[bindRef]="${escapeAttr(this.refTarget(e, tag, held))}"`, `[bindRefTo]="${instance}"`);
+          } else if (mode === 'component' && forwardsElement(this.deps.childOf(n.tag)!) && this.deps.components.has(n.tag)) {
+            // a callback ref on a child that hands its ref an element: that is the child's public \`el\`
+            const instance = this.cls.alloc.alloc(`${memberName(n.tag)}Instance`);
+            this.cls.alloc.reserve(instance);
+            this.cls.uses.add(BIND_REF);
+            const element = forwardedElement(this.deps.childOf(n.tag)!)?.node.tag;
+            out.push(`#${instance}`, `[bindRef]="${escapeAttr(this.refTarget(e, element ?? tag))}"`, `[bindRefTo]="${instance}.el()?.nativeElement ?? null"`, ...this.refDeps(e));
           } else this.cls.warn('angular-ref', `The ref on <${tag}> (${printExpr(stripTypes(t.cloneNode(e, true))).slice(0, 60)}) is not converted: an Angular parent reaches a child component through its class, which this ref does not name.`, 'error');
           break;
         }
@@ -2859,10 +3288,15 @@ class AngularTemplate {
           const inner = unwrap(a.expr);
           this.spreadWhy = null;
           if (mode === 'component') {
-            const passed = this.forward(n, inner, a);
+            const passed = this.forward(n, inner, a, ownKeys && under ? { keys: ownKeys, settled: under } : null);
             const forwarded = passed === false ? null : (passed ?? this.spreadConstant(n, inner, a) ?? this.spreadTyped(n, a));
             if (forwarded) {
               out.push(...forwarded);
+              // what a parent gave beyond the names this component knows goes on as it came
+              if (ownKeys && this.cls.restInput && t.isIdentifier(inner) && this.comp.rest === inner.name) {
+                rest.push(`...${this.cls.restInput}()`);
+                this.missedByRest(n, ownKeys, a);
+              }
               break;
             }
           }
@@ -2892,8 +3326,57 @@ class AngularTemplate {
           break;
       }
     }
-    if (rest.length) out.push(`[${REST_INPUT}]="${escapeAttr(`{ ${rest.join(', ')} }`)}"`);
+    const [only] = rest;
+    if (rest.length === 1 && only?.startsWith('...')) out.push(`[${REST_INPUT}]="${escapeAttr(only.slice(3))}"`);
+    else if (rest.length) out.push(`[${REST_INPUT}]="${escapeAttr(`{ ${rest.join(', ')} }`)}"`);
     return out;
+  }
+
+  /** A value, or the default that stands for undefined, and for undefined only: null is a value (`variant={null}`). */
+  private orDefault(value: t.Expression, fallback: t.Expression, mayBeNull: boolean): t.Expression {
+    if (!mayBeNull) return t.logicalExpression('??', value, fallback);
+    return t.conditionalExpression(t.binaryExpression('===', t.cloneNode(value, true), t.identifier('undefined')), fallback, t.tsNonNullExpression(value));
+  }
+
+  /** Whether the written type of an input says it is never null: a keyword, a literal, or a union of those. */
+  private neverNull(member: string): boolean {
+    const plain = (x: t.TSType): boolean => t.isTSStringKeyword(x) || t.isTSNumberKeyword(x) || t.isTSBooleanKeyword(x) || t.isTSUndefinedKeyword(x) || t.isTSLiteralType(x) || (t.isTSUnionType(x) && x.types.every(plain));
+    const m = this.cls.members.find((x) => t.isClassProperty(x.node) && t.isIdentifier(x.node.key, { name: member }));
+    const value = m && t.isClassProperty(m.node) ? m.node.value : null;
+    const type = t.isCallExpression(value) && t.isTSTypeParameterInstantiation(value.typeParameters) ? value.typeParameters.params[0] : undefined;
+    return !!type && plain(type);
+  }
+
+  /**
+   * The attributes written before `{...rest}` on a component, whose name is an input here too: a parent that gives it
+   * wins over the attribute, as React's later spread does. (A parent that gives undefined counts as one that gave nothing.)
+   */
+  private underTheRest(n: ElementNode, takes: ReadonlySet<string>): Map<AttrNode, { key: string; member: string }> {
+    const out = new Map<AttrNode, { key: string; member: string }>();
+    const at = n.attrs.findIndex((a) => a.kind === 'spread' && t.isIdentifier(unwrap(a.expr), { name: this.comp.rest ?? '' }));
+    if (!this.cls.restInput || at < 0) return out;
+    const destructured = new Set(this.comp.props.map((p) => p.key));
+    n.attrs.slice(0, at).forEach((a, i) => {
+      if (a.kind !== 'static' && a.kind !== 'bool' && a.kind !== 'expr') return;
+      const key = a.name === 'class' ? 'className' : a.name;
+      const access = destructured.has(key) ? undefined : this.cls.propsKeys.get(key);
+      // (given once more further on: that one wins over both)
+      if (!takes.has(key) || access?.kind !== 'signal' || n.attrs.slice(i + 1).some((x) => 'name' in x && x.name === a.name)) return;
+      out.set(a, { key, member: access.member });
+    });
+    return out;
+  }
+
+  /**
+   * A component that spreads its rest props on an element in one place and on a component in another
+   * (`asChild ? <Slot {...props}> : <button {...props}>`) has inputs for the element's attributes only: a prop only the
+   * component knows lands among the attributes.
+   */
+  private missedByRest(n: ElementNode, takes: ReadonlySet<string>, a: Extract<AttrNode, { kind: 'spread' }>): void {
+    const child = this.deps.childOf(n.tag);
+    const known = new Set([...this.cls.propsKeys.keys(), ...n.attrs.flatMap((x) => ('name' in x ? [x.name === 'class' ? 'className' : x.name] : []))]);
+    const missed = child ? [...takes].filter((k) => !known.has(k) && !['key', 'ref', 'children', 'style', 'className'].includes(k)) : [];
+    if (missed.length) this.cls.warn('angular-rest', `<${n.tag}> gets the rest props, and takes ${missed.slice(0, 4).join(', ')}${missed.length > 4 ? ` and ${missed.length - 4} more` : ''} by name: this component has no input for ${missed.length > 1 ? 'them' : 'it'}, so what a parent gives there does not reach it.`, 'warning', a.expr.loc?.start.line);
   }
 
   /**
@@ -2972,7 +3455,7 @@ class AngularTemplate {
    * `<Child {...props} />` or `<Child {...rest} />`: Angular has no spreading, so each prop the parent holds and the child
    * takes is bound on its own (values as inputs, callbacks as outputs passed on), except those the element sets itself.
    */
-  private forward(n: ElementNode, spread: t.Expression, attr?: AttrNode): string[] | null | false {
+  private forward(n: ElementNode, spread: t.Expression, attr?: AttrNode, takesRest: { keys: ReadonlySet<string>; settled: ReadonlyMap<AttrNode, unknown> } | null = null): string[] | null | false {
     if (!t.isIdentifier(spread)) return null;
     const binding = this.comp.refs.get(spread);
     const isProps = !!binding && this.comp.bindings.get(binding)?.kind === 'propsObject';
@@ -2987,13 +3470,15 @@ class AngularTemplate {
     // (A6) the keys the child takes: its props type's own and inherited members too (`props: GlowSliderProps` from
     // another file), and never a spread dropped without a word (see forwardRefusal)
     const child = this.deps.childOf(n.tag);
-    const childKeys = child ? new Set([...child.props.map((p) => p.key), ...child.declared.keys(), ...heritageOf(child).keys()]) : null;
-    const refused = attr ? forwardRefusal(n, attr, keys, childKeys, child, (e) => this.knownSpreadKeys(e)) : null;
+    const childKeys = takesRest?.keys ?? (child ? new Set([...child.props.map((p) => p.key), ...child.declared.keys(), ...heritageOf(child).keys()]) : null);
+    // (a child that takes the rest in one input gets there what has no name)
+    const refused = attr && !(takesRest && isRest && this.cls.restInput && !keys.length) ? forwardRefusal(n, attr, keys, childKeys, child, (e) => this.knownSpreadKeys(e)) : null;
     if (refused) {
       this.spreadWhy = refused;
       return false;
     }
-    const before = attr ? setBeforeSpread(n, attr, keys).filter((k) => !childKeys || childKeys.has(k)) : [];
+    const settled = new Set([...(takesRest?.settled.keys() ?? [])].flatMap((a) => ('name' in a ? [a.name === 'class' ? 'className' : a.name] : [])));
+    const before = attr ? setBeforeSpread(n, attr, keys).filter((k) => (!childKeys || childKeys.has(k)) && !settled.has(k)) : [];
     if (before.length) this.cls.warn('angular-spread', `<${n.tag}> gets ${before.slice(0, 4).join(', ')} from an attribute written before the spread, which passes ${before.length > 1 ? 'them' : 'it'} too: React's spread wins where the parent gives ${before.length > 1 ? 'them' : 'it'}, while Angular keeps the attribute (an input cannot tell a prop not given from one given as undefined).`, 'warning', spread.loc?.start.line);
     const out: string[] = [];
     const unbound: string[] = [];
@@ -3019,8 +3504,8 @@ class AngularTemplate {
         if (objectDefault && !isConstant(objectDefault)) unbound.push(key);
         const childDefault = takes?.get(key) ?? this.importedDefault(n.tag, key) ?? objectDefault;
         const read = t.callExpression(t.identifier(access.member), []);
-        const value = childDefault && !this.cls.defaulted.has(key) ? t.logicalExpression('??', read, t.cloneNode(childDefault, true)) : read;
-        this.expose(value);
+        const value = childDefault && !this.cls.defaulted.has(key) ? this.orDefault(read, t.cloneNode(childDefault, true), !this.neverNull(access.member)) : read;
+        this.exposed(value);
         out.push(`[${key}]="${escapeAttr(printExpr(value))}"`);
       }
       else if (access?.kind === 'output') out.push(`(${outputName(key)})="${access.member}.emit($event)"`);
@@ -3090,6 +3575,13 @@ class AngularTemplate {
   }
 }
 
+/** The type a DOM ref holds once it is filled: `useRef<HTMLInputElement | null>(null)` is a ref of an `HTMLInputElement`. */
+function heldElement(type: t.TSType | null | undefined): t.TSType | null {
+  if (!type || !t.isTSUnionType(type)) return type ?? null;
+  const held = type.types.filter((one) => !t.isTSNullKeyword(one) && !t.isTSUndefinedKeyword(one));
+  return held.length === 1 ? held[0]! : held.length ? t.tsUnionType(held) : null;
+}
+
 /** React's style object, as the props of an Angular component take it. */
 function styleRecord(): t.TSType {
   return t.tsTypeReference(t.identifier('Record'), t.tsTypeParameterInstantiation([t.tsStringKeyword(), t.tsUnionType([t.tsStringKeyword(), t.tsNumberKeyword(), t.tsUndefinedKeyword()])]));
@@ -3121,24 +3613,47 @@ export function eventType(event: string): string {
   return 'any';
 }
 
+const bareType = (type: t.TSType): t.TSType => (t.isTSParenthesizedType(type) ? bareType(type.typeAnnotation) : type);
+
+/** React's own names of a function that takes one value: `MouseEventHandler<HTMLButtonElement>`, `Dispatch<string>`. */
+function isReactHandler(type: t.TSType): boolean {
+  if (!t.isTSTypeReference(type)) return false;
+  const name = t.isIdentifier(type.typeName) ? type.typeName.name : type.typeName.right.name;
+  return name === 'Dispatch' || /^(Animation|Change|Clipboard|Composition|Drag|Focus|Form|Input|Keyboard|Mouse|Pointer|Submit|Toggle|Touch|Transition|UI|Wheel)?EventHandler$/.test(name);
+}
+
 /**
  * Callback props the component tests for being passed (`Boolean(onUndo)`, `onClose ? … : …`, `if (!onSave)`): an Angular
- * output always exists, so these stay optional function inputs, read exactly as React reads them.
+ * output always exists, so these stay optional function inputs, read exactly as React reads them. So do the ones it calls while it goes away,
+ * which an output would lose (see markToldWhileLeaving).
  */
 export function testedCallbacks(comp: ComponentIR): Set<string> {
+  return DECLARED_CALLBACKS.get(comp) ?? findTestedCallbacks(comp);
+}
+
+/** What a component was declared with: printing writes its code in the class's words in place, so its callers cannot ask the code any more. */
+const DECLARED_CALLBACKS = new WeakMap<ComponentIR, Set<string>>();
+
+function findTestedCallbacks(comp: ComponentIR): Set<string> {
   const keys = new Map(comp.props.filter((p) => isCallbackKey(p.key)).map((p) => [p.local, p.key]));
   const out = new Set<string>();
   // a callback whose result the component uses (declared to return something) cannot be an output; the props type may
   // be the component's own or one it imports
-  for (const [key, d] of [...comp.declared, ...heritageOf(comp)]) {
+  const own = new Set([...comp.declared.keys(), ...heritageOf(comp).keys()]);
+  for (const [key, d] of [...comp.declared, ...heritageOf(comp), ...comp.props.filter((p) => !own.has(p.key)).map((p) => [p.key, p] as const)]) {
     if (!isCallbackKey(key) || !d.type) continue;
-    const fn = t.isTSUnionType(d.type) ? d.type.types.find((x) => t.isTSFunctionType(x)) : d.type;
+    const parts = t.isTSUnionType(d.type) ? d.type.types.map(bareType) : [bareType(d.type)];
+    const fn = parts.find((x) => t.isTSFunctionType(x));
+    // a type that does not show a function (a name of another file, an interface, a flag named `onTop`): the caller and
+    // the component both keep the value, since what an output would send is not known
+    if (!fn && !parts.some(isReactHandler)) out.add(key);
     const ret = fn && t.isTSFunctionType(fn) ? fn.typeAnnotation?.typeAnnotation : null;
     if (ret && !t.isTSVoidKeyword(ret) && !t.isTSUndefinedKeyword(ret)) out.add(key);
     // an output emits one value: a callback that takes several stays a function, so every argument arrives
     if (fn && t.isTSFunctionType(fn) && fn.parameters.filter((p) => !t.isRestElement(p)).length > 1) out.add(key);
   }
   if (!keys.size) return out;
+  for (const key of comp.toldWhileLeaving ?? []) if (isCallbackKey(key)) out.add(key);
   const nodes: t.Node[] = [...templateExpressions(comp.template)];
   for (const item of comp.items) for (const v of Object.values(item)) if (t.isNode(v)) nodes.push(v);
   // (A6) markup lowering kept as code, which the template bank may write (bank/kept.ts): its tests count too
@@ -3160,6 +3675,11 @@ export function testedCallbacks(comp: ComponentIR): Set<string> {
     });
   };
   const tested = (e: t.Node): void => {
+    // `if (open && onClose)` asks for both
+    if (t.isLogicalExpression(e)) {
+      tested(e.left);
+      tested(e.right);
+    } else if (t.isParenthesizedExpression(e)) tested(e.expression);
     if (!t.isIdentifier(e)) return;
     const name = comp.refs.get(e) ?? e.name;
     const key = keys.get(name);
@@ -3195,7 +3715,19 @@ function readsNodePropOutsideSlot(comp: ComponentIR, key: string): string | null
   return null;
 }
 
+/** Decided once, before the component is printed: printing writes its reads in the class's words in place. */
+const TAKES_TEMPLATE = new WeakMap<ComponentIR, Map<string, boolean>>();
+
 function takesTemplate(comp: ComponentIR, key: string): boolean {
+  const known = TAKES_TEMPLATE.get(comp) ?? new Map<string, boolean>();
+  TAKES_TEMPLATE.set(comp, known);
+  const takes = known.get(key) ?? asksOfTemplate(comp, key);
+  known.set(key, takes);
+  return takes;
+}
+
+/** Whether a component only renders what a prop of markup holds, or asks whether it is there. */
+function asksOfTemplate(comp: ComponentIR, key: string): boolean {
   const prop = comp.props.find((p) => p.key === key);
   if (prop?.kind !== 'node') return false;
   // a branch that tests it (`{art && <div>{art}</div>}`) reads only whether it is there, which a template is too
@@ -3251,12 +3783,13 @@ function takesTemplate(comp: ComponentIR, key: string): boolean {
   walk(comp.template);
   const nodes: t.Node[] = templateExpressions(comp.template).filter((x) => !tests.has(x));
   for (const item of comp.items) for (const v of Object.values(item)) if (t.isNode(v)) nodes.push(v);
-  let read = false;
-  for (const node of nodes)
-    t.traverseFast(node, (x) => {
-      if (t.isIdentifier(x, { name: prop.local })) read = true;
-    });
-  return !read;
+  // (`className={icon ? 'with' : ''}`: whether it is there, wherever that is asked)
+  const isProp = (x: t.Node): boolean => t.isIdentifier(x, { name: prop.local });
+  return nodes.every((node) => {
+    let all = 0;
+    t.traverseFast(node, (x) => void (isProp(x) && all++));
+    return all === 0 || childrenTests(t.isExpression(node) ? t.expressionStatement(node) : node, comp, prop.local, isProp).length === all;
+  });
 }
 
 /**
@@ -3264,9 +3797,48 @@ function takesTemplate(comp: ComponentIR, key: string): boolean {
  * the element's tag, else null. Such a component takes every other attribute and listener a parent writes in one
  * input, `restProps`, which the spread sets on the element as React DOM sets props.
  */
-export function restTarget(comp: ComponentIR): string | null {
+export function restTarget(comp: ComponentIR, above: ReadonlySet<ComponentIR> = new Set()): string | null {
+  if (!comp.rest || !(comp.extendsHtml || inheritsHtml(comp.propsHeritage))) return null;
   const tag = restElement(comp, (name) => iconsOf(comp).has(name));
-  return tag && comp.rest && (comp.extendsHtml || inheritsHtml(comp.propsHeritage)) ? tag : null;
+  if (tag) return tag;
+  const [first] = restReceivers(comp, above);
+  return first ? restTarget(first, new Set([...above, comp])) : null;
+}
+
+/**
+ * The components a component hands its rest props to, when each of them takes what it has no input for in `restProps`
+ * (`function InputGroupInput({ className, ...props }) { return <Input className={…} {...props} /> }`): the component
+ * then has their inputs too, and a `restProps` of its own that it hands on. None when one of them does not: what a
+ * parent gives beyond the names it knows would go nowhere there.
+ */
+function restReceivers(comp: ComponentIR, above: ReadonlySet<ComponentIR> = new Set()): ComponentIR[] {
+  if (above.has(comp)) return [];
+  const inside = new Set([...above, comp]);
+  const children = restComponents(comp, (name) => iconsOf(comp).has(name)).map((n) => childIn(comp, n.tag));
+  const takers = children.filter((c): c is ComponentIR => !!c && !hostFormOf(c) && !c.bindings.has(REST_INPUT) && restTarget(c, inside) !== null);
+  return takers.length === children.length ? [...new Set(takers)] : [];
+}
+
+/** The inputs a component has for the attributes and props its rest props may hold, by key, with the file each type is written in. */
+function restInputs(comp: ComponentIR, above: ReadonlySet<ComponentIR> = new Set()): Map<string, { type: t.TSType | null; file: string }> {
+  const out = new Map<string, { type: t.TSType | null; file: string }>();
+  const put = (key: string, type: t.TSType | null, file: string): void => void (out.has(key) || out.set(key, { type, file }));
+  for (const child of restReceivers(comp, above)) {
+    const heritage = heritageOf(child);
+    for (const [key, d] of child.declared) put(key, d.type, child.file);
+    for (const [key, h] of heritage) put(key, h.type, h.file ?? child.file);
+    const element = restElement(child, (name) => iconsOf(child).has(name));
+    const common = Object.entries((element && HTML_INPUTS[element]) || {});
+    for (const p of child.props) {
+      // (a type no file writes, `React.ComponentProps<typeof Root>['orientation']`, is what React's checker gives the prop)
+      const attribute = common.find(([key]) => key === p.key)?.[1];
+      if (p.kind !== 'children') put(p.key, p.type ?? propType(child, p.local) ?? (attribute ? htmlInputType(attribute) : null), child.file);
+    }
+    for (const [key, kind] of common) put(key, htmlInputType(kind), child.file);
+    for (const [key, given] of restInputs(child, new Set([...above, comp]))) put(key, given.type, given.file);
+  }
+  for (const key of ['key', 'ref', 'children']) out.delete(key);
+  return out;
 }
 
 /** The input that carries the other rest props (see restTarget). */
@@ -3277,6 +3849,7 @@ export function ownInputKeys(comp: ComponentIR): Set<string> {
   const keys = new Set<string>([...comp.props.map((p) => p.key), ...comp.declared.keys(), ...heritageOf(comp).keys(), 'key', 'ref', 'children']);
   const tag = restTarget(comp);
   if (tag) for (const key of Object.keys(HTML_INPUTS[tag] ?? {})) keys.add(key);
+  for (const key of restInputs(comp).keys()) keys.add(key);
   if (comp.rest) {
     const nodes: t.Node[] = [...templateExpressions(comp.template)];
     for (const item of comp.items) for (const v of Object.values(item)) if (t.isNode(v)) nodes.push(v);
@@ -3288,11 +3861,27 @@ export function ownInputKeys(comp: ComponentIR): Set<string> {
   return keys;
 }
 
-/** The members of a component's props types from other files, by key (set for each conversion by emitAngular). */
-let heritageOf: (comp: ComponentIR) => Map<string, { type: t.TSType | null }> = () => new Map();
+const noHeritage = (): Map<string, { type: t.TSType | null; file?: string }> => new Map();
+const noIcons = (): ReadonlySet<string> => new Set();
 
-/** The Lucide icons a component's module imports (set for each conversion by emitAngular). */
-let iconsOf: (comp: ComponentIR) => ReadonlySet<string> = () => new Set();
+/** The members of a component's props types from other files, by key (set by emitAngular while it emits a module). */
+let heritageOf: (comp: ComponentIR) => Map<string, { type: t.TSType | null; file?: string }> = noHeritage;
+
+/** The Lucide icons a component's module imports (set by emitAngular while it emits a module). */
+let iconsOf: (comp: ComponentIR) => ReadonlySet<string> = noIcons;
+
+const noChild = (): ComponentIR | null => null;
+
+/** The component a tag names in another component's module, if it is one of this conversion (set by emitAngular while it emits a module). */
+let childIn: (comp: ComponentIR, tag: string) => ComponentIR | null = noChild;
+
+const noType = (): t.TSType | null => null;
+
+/** The type React's checker gives a prop of a component, by its name in the body (set by emitAngular while it emits a module). */
+let propType: (comp: ComponentIR, local: string) => t.TSType | null = noType;
+const noForm = (): null => null;
+/** What a template would write differently of a value drawn as text (see text-form.ts), set while a module is emitted. */
+let drawnForm: (e: t.Expression) => ReturnType<typeof textForm> = noForm;
 
 /** Whether a component's callback prop is called with a value (its declared function type has a parameter). */
 function callbackCarries(comp: ComponentIR, key: string): boolean {
@@ -3317,7 +3906,8 @@ function namesUndeclaredType(type: t.TSType, mod: ModuleIR): boolean {
   });
   let free = false;
   t.traverseFast(type, (n) => {
-    if (t.isTSTypeReference(n) && t.isIdentifier(n.typeName) && !declared.has(n.typeName.name) && !(n.typeName.name in globalThis)) free = true;
+    // (`as const` reads as a type of that name)
+    if (t.isTSTypeReference(n) && t.isIdentifier(n.typeName) && n.typeName.name !== 'const' && !declared.has(n.typeName.name) && !(n.typeName.name in globalThis)) free = true;
   });
   return free;
 }
@@ -3335,20 +3925,168 @@ function namesUndeclaredType(type: t.TSType, mod: ModuleIR): boolean {
 function childrenReads(e: t.Node, comp: ComponentIR, cls: AngularScope, test: boolean): t.Node {
   const children = new Set(comp.props.filter((p) => p.kind === 'children').map((p) => p.local));
   if (!children.size || textChildren(comp)) return e;
+  const nothing = (x: t.Node): boolean => t.isNullLiteral(x) || t.isIdentifier(x, { name: 'undefined' });
+  const answers = new WeakSet<t.Node>();
+  // only a test has an answer: `children && …`, `!children`, and `!(open ? children : note)`, where only yes or no counts
+  const asked = new Set<t.Node>();
+  const look = (n: t.Node, yesOrNo: boolean): void => {
+    if (t.isIdentifier(n)) {
+      if (yesOrNo) asked.add(n);
+    } else if (t.isConditionalExpression(n)) {
+      look(n.test, true);
+      look(n.consequent, yesOrNo);
+      look(n.alternate, yesOrNo);
+    } else if (t.isLogicalExpression(n) && n.operator !== '??') {
+      look(n.left, yesOrNo || n.operator === '&&');
+      look(n.right, yesOrNo);
+    } else if (t.isBinaryExpression(n) && /^[!=]==?$/.test(n.operator) && (nothing(n.left) || nothing(n.right))) {
+      for (const side of [n.left, n.right]) look(side, t.isIdentifier(side));
+    } else {
+      for (const key of t.VISITOR_KEYS[n.type] ?? []) {
+        const held = childAt(n, key);
+        const test = key === 'test' || (key === 'argument' && t.isUnaryExpression(n, { operator: '!' })) || (yesOrNo && (t.isParenthesizedExpression(n) || t.isTSAsExpression(n) || t.isTSNonNullExpression(n)));
+        for (const c of Array.isArray(held) ? (held as unknown[]) : [held]) if (t.isNode(c)) look(c, test);
+      }
+    }
+  };
+  look(e, test);
   return transform(e, (n, parent) => {
+    // `children != null`: the input's own answer, or its opposite
+    if (t.isBinaryExpression(n) && /^[!=]==?$/.test(n.operator) && (answers.has(n.left) || answers.has(n.right))) {
+      const answer = (answers.has(n.left) ? n.left : n.right) as t.Expression;
+      if (nothing(n.left) || nothing(n.right)) return n.operator.startsWith('!') ? answer : t.unaryExpression('!', answer);
+    }
     if (!t.isIdentifier(n) || !children.has(comp.refs.get(n) ?? '')) return null;
     if (parent && (t.isMemberExpression(parent) || t.isOptionalMemberExpression(parent)) && parent.property === n && !parent.computed) return null;
-    // only a test (`children && …`, `children ? … : …`, `!children`) has an answer: given
-    const tested = parent
-      ? (t.isLogicalExpression(parent) && parent.left === n) || (t.isConditionalExpression(parent) && parent.test === n) || t.isUnaryExpression(parent, { operator: '!' }) || (t.isBinaryExpression(parent) && ['==', '!=', '===', '!=='].includes(parent.operator) && (t.isNullLiteral(parent.right) || t.isIdentifier(parent.right, { name: 'undefined' })))
-      : test;
-    if (!tested) {
+    if (!asked.has(n)) {
       cls.warn('angular-children-value', `The children are read as a value (${generate(parent ?? n).code.slice(0, 60)}); Angular projects content and the class cannot read it: not converted.`, 'error', n.loc?.start.line);
       return t.identifier('undefined');
+    }
+    if (cls.asksForChildren) {
+      const answer = t.callExpression(t.memberExpression(t.thisExpression(), t.identifier(HAS_CHILDREN)), []);
+      answers.add(answer);
+      return answer;
     }
     // no exact form: projected text is not in any content query, and the host holds no projected nodes before render
     cls.warn('angular-children-test', 'A test of whether children were given reads as given: an Angular class cannot tell whether content was projected (a content query sees elements and directives, not text), so what the test guards renders even when nothing is passed.', 'warning', n.loc?.start.line);
     return t.booleanLiteral(true);
+  });
+}
+
+/** The input that says whether a component was given children, where it asks (see asksForChildren). */
+const HAS_CHILDREN = 'hasChildren';
+
+/** The component's own answer handed on (`<Panel>{children}</Panel>`), which is a boolean already. */
+const handedOn = (test: t.Expression): boolean => t.isIdentifier(test) && !test.loc;
+
+const yesOrNo = (test: t.Expression): boolean => t.isUnaryExpression(test, { operator: '!' }) || (t.isBinaryExpression(test) && /^([!=]==?|[<>]=?|in|instanceof)$/.test(test.operator));
+
+/** The children prop's local when `e` names it and Angular projects it (not text, not a render function); else null. */
+function projectedLocal(e: t.Expression, comp: ComponentIR): string | null {
+  if (!t.isIdentifier(e) || textChildren(comp)) return null;
+  const local = markupChildren(comp);
+  return local && comp.refs.get(e) === local ? local : null;
+}
+
+/** A test of whether children were given: `children`, `!!children`, `children != null`, `children !== undefined`. */
+function childrenGiven(test: t.Expression, comp: ComponentIR): string | null {
+  if (t.isUnaryExpression(test, { operator: '!' }) && t.isUnaryExpression(test.argument, { operator: '!' })) return projectedLocal(test.argument.argument, comp);
+  if (t.isBinaryExpression(test) && t.isExpression(test.left)) {
+    const nullish = (t.isNullLiteral(test.right) && test.operator === '!=') || (t.isIdentifier(test.right, { name: 'undefined' }) && (test.operator === '!=' || test.operator === '!=='));
+    return nullish ? projectedLocal(test.left, comp) : null;
+  }
+  return projectedLocal(test, comp);
+}
+
+/** The children or a fallback (`children ? children : <Empty />`), which `<ng-content>` with fallback content is. */
+function childrenOr(n: Extract<TNode, { type: 'if' }>, comp: ComponentIR): { local: string; fallback: TNode[] } | null {
+  const [given, otherwise, ...more] = n.branches;
+  if (!given?.test || !otherwise || otherwise.test !== null || more.length) return null;
+  const local = childrenGiven(given.test, comp);
+  const content = given.children.filter((c) => !(c.type === 'text' && isBlankText(c.value)));
+  const only = content[0];
+  if (!local || content.length !== 1 || only?.type !== 'slot' || only.prop !== local || only.args?.length || only.fallback.length) return null;
+  return { local, fallback: otherwise.children };
+}
+
+/** The same choice written as a value (`{children || 'empty'}`). */
+const childrenOrValue = (e: t.Expression, comp: ComponentIR): string | null => (t.isLogicalExpression(e) && e.operator !== '&&' ? projectedLocal(e.left, comp) : null);
+
+/** Whether a component shows its children always, at times or never (a test of the children themselves aside). */
+function showsChildren(comp: ComponentIR): 'always' | 'sometimes' | 'never' {
+  const local = markupChildren(comp);
+  if (!local || textChildren(comp)) return 'never';
+  const every = (nodes: TNode[]): 'always' | 'sometimes' | 'never' => {
+    const all = nodes.map(one);
+    return all.includes('always') ? 'always' : all.includes('sometimes') ? 'sometimes' : 'never';
+  };
+  const one = (n: TNode): 'always' | 'sometimes' | 'never' => {
+    if (n.type === 'slot') return n.prop === local ? 'always' : 'never';
+    if (n.type === 'if') {
+      if (n.branches[0]?.test && childrenGiven(n.branches[0].test, comp)) return every(n.branches[0].children);
+      const all = n.branches.map((b) => every(b.children));
+      if (all.every((x) => x === 'never')) return 'never';
+      return n.branches.at(-1)?.test === null && all.every((x) => x === 'always') ? 'always' : 'sometimes';
+    }
+    if (n.type === 'for') return every(n.children) === 'never' ? 'never' : 'sometimes';
+    if (n.type === 'element') return every([...n.children, ...n.attrs.flatMap((a) => (a.kind === 'slotProp' ? a.children : []))]);
+    return 'children' in n ? every(n.children) : 'never';
+  };
+  return one(comp.template);
+}
+
+/** What markup holds that is lost when it is taken away and made anew, in words; null when nothing is. */
+function holdsOwnState(nodes: TNode[], comp: ComponentIR, childOfAny: (parent: ComponentIR, tag: string) => ComponentIR | null, seen: Set<ComponentIR> = new Set([comp])): string | null {
+  for (const n of nodes) {
+    let found: string | null = null;
+    if (n.type === 'if') found = holdsOwnState(n.branches.flatMap((b) => b.children), comp, childOfAny, seen);
+    else if (n.type === 'slot') found = holdsOwnState(n.fallback, comp, childOfAny, seen);
+    else if ('children' in n) found = holdsOwnState(n.children, comp, childOfAny, seen);
+    if (found) return found;
+    if (n.type !== 'element') continue;
+    if (/^(input|textarea|select)$/.test(n.tag) && !isControlledField(n) && !n.attrs.some((a) => a.kind === 'static' && a.name === 'type' && /^(button|submit|reset|hidden)$/.test(a.value))) return `<${n.tag}> keeps what was typed or chosen`;
+    if (/^(video|audio|iframe|details)$/.test(n.tag)) return `<${n.tag}> goes on as it was`;
+    const child = /^[A-Z]/.test(n.tag) ? childOfAny(comp, n.tag) : null;
+    if (!child || seen.has(child)) continue;
+    seen.add(child);
+    if (child.items.some((i) => i.kind === 'effect')) return `the effects of <${n.tag}> run while it is not shown`;
+    if (child.items.some((i) => i.kind === 'state' || i.kind === 'reducer')) return `the state of <${n.tag}> stays`;
+    const inside = holdsOwnState([child.template], child, childOfAny, seen);
+    if (inside) return inside;
+  }
+  return null;
+}
+
+/** The tests of a template written as `<ng-content>` with fallback content, which answers them itself. */
+function answeredByProjection(comp: ComponentIR): Set<t.Node> {
+  const out = new Set<t.Node>();
+  const visit = (n: TNode): void => {
+    if (n.type === 'if') {
+      if (childrenOr(n, comp)) out.add(n.branches[0]!.test!);
+      n.branches.forEach((b) => b.children.forEach(visit));
+    } else if (n.type === 'expr') {
+      if (childrenOrValue(n.expr, comp)) out.add(n.expr);
+    } else if (n.type === 'slot') n.fallback.forEach(visit);
+    else if ('children' in n) n.children.forEach(visit);
+    if (n.type === 'element') for (const a of n.attrs) if (a.kind === 'slotProp') a.children.forEach(visit);
+  };
+  visit(comp.template);
+  return out;
+}
+
+/**
+ * Whether a component's class takes `hasChildren`: it asks whether it was given children, or hands its own on to one
+ * that asks. An Angular class cannot see what was projected into it, so whoever writes the element says it.
+ */
+function asksForChildren(comp: ComponentIR, childOfAny: (parent: ComponentIR, tag: string) => ComponentIR | null, seen: Set<ComponentIR> = new Set()): boolean {
+  if (seen.has(comp) || !markupChildren(comp) || textChildren(comp)) return false;
+  if (comp.bindings.has(HAS_CHILDREN) || comp.declared.has(HAS_CHILDREN) || comp.props.some((p) => p.key === HAS_CHILDREN)) return false;
+  seen.add(comp);
+  const asked = questions(comp, answeredByProjection(comp));
+  if (asked.has('truthy') || asked.has('nullish')) return true;
+  return handsChildrenTo(comp).some((n) => {
+    const child = childOfAny(comp, n.tag);
+    return !!child && asksForChildren(child, childOfAny, seen);
   });
 }
 
@@ -3404,9 +4142,28 @@ function textChildrenList(comp: ComponentIR): boolean {
   return !!type && !textType(type, false);
 }
 
+/** Whether the code of a component's file names it as a value, beside where it is drawn (`const ICONS = { up: Up }`). */
+function isHeldAsValue(comp: ComponentIR, mod: ModuleIR | null): boolean {
+  let held = false;
+  const read = (n: t.Node): void => {
+    t.traverseFast(n, (x) => {
+      if (t.isIdentifier(x, { name: comp.name })) held = true;
+    });
+  };
+  for (const s of mod?.moduleBody ?? []) if (!t.isExportNamedDeclaration(s) || s.declaration) read(s);
+  for (const c of mod?.components ?? []) for (const item of c.items) for (const v of Object.values(item)) for (const x of Array.isArray(v) ? v : [v]) if (t.isNode(x)) read(x);
+  return held;
+}
+
 /** Members from props: `input()` for values, `output()` for callbacks; children become `<ng-content>`. */
 function declareProps(comp: ComponentIR, cls: AngularScope, ctx: WebContext, motionNames: ReadonlySet<string>): void {
+  if (cls.asksForChildren) {
+    cls.member(ORDER.input, HAS_CHILDREN, t.callExpression(t.identifier(cls.api('input')), [t.booleanLiteral(true)]), { access: 'public', raw: false });
+    cls.alloc.reserve(HAS_CHILDREN);
+    if (comp.exported) cls.warn('angular-children-input', `${comp.name} asks whether it is given children, which an Angular class cannot see: its input ${HAS_CHILDREN} says it (true when not set). The elements Morph writes set it; write [${HAS_CHILDREN}]="false" where you put nothing between the tags.`, 'info');
+  }
   const tested = testedCallbacks(comp);
+  DECLARED_CALLBACKS.set(comp, tested);
   // members of props types from other files (an imported interface, Omit<...>)
   const heritage = new Map<string, { type: t.TSType | null; optional: boolean; file: string }>();
   // props that inherit only Framer's MotionProps, every prop of their own taken out, and spread the rest on one motion
@@ -3469,8 +4226,9 @@ function declareProps(comp: ComponentIR, cls: AngularScope, ctx: WebContext, mot
   // props that inherit an element's attributes and spread the rest on that element: its common attributes are inputs,
   // so the rest object carries them on (`placeholder`, `defaultValue`)
   const restTag = restElement(comp, (name) => iconsOf(comp).has(name));
-  if (restTag && (comp.extendsHtml || inheritsHtml(comp.propsHeritage))) {
-    cls.htmlRest = restTag;
+  const through = restTag ? null : restTarget(comp);
+  if ((restTag || through) && (comp.extendsHtml || inheritsHtml(comp.propsHeritage))) {
+    cls.htmlRest = restTag ?? through;
     // and every other attribute or listener, in one input the spread sets on the element
     if (restTarget(comp) && !comp.bindings.has(REST_INPUT)) {
       cls.alloc.reserve(REST_INPUT);
@@ -3480,10 +4238,13 @@ function declareProps(comp: ComponentIR, cls: AngularScope, ctx: WebContext, mot
       cls.member(ORDER.input + 0.5, REST_INPUT, call, { access: 'public', raw: false });
       cls.restInput = REST_INPUT;
     }
-    for (const [key, kind] of Object.entries(HTML_INPUTS[restTag] ?? {})) {
-      if (entries.some((e) => e.key === key) || comp.props.some((p) => p.key === key || p.local === key) || comp.bindings.has(key)) continue;
-      entries.push({ key, local: null, defaultValue: null, type: htmlInputType(kind), optional: true, file: null });
+    // (a value of the body named like one, `const [value, setValue]`, takes nothing from it: the member has another name)
+    const taken = (key: string): boolean => entries.some((e) => e.key === key) || comp.props.some((p) => p.key === key);
+    for (const [key, kind] of Object.entries((restTag && HTML_INPUTS[restTag]) || {})) {
+      if (!taken(key)) entries.push({ key, local: null, defaultValue: null, type: htmlInputType(kind), optional: true, file: null });
     }
+    // the rest props go to other components: what those have a name for is an input here too
+    for (const [key, given] of restInputs(comp)) if (!taken(key)) entries.push({ key, local: null, defaultValue: null, type: given.type, optional: true, file: given.file });
   }
   // inherited HTML attributes the code reads off the rest props (`props.className`): inputs too, typed as React types them
   if (comp.rest && (comp.extendsHtml || inheritsHtml(comp.propsHeritage))) {
@@ -3556,7 +4317,8 @@ function declareProps(comp: ComponentIR, cls: AngularScope, ctx: WebContext, mot
         // a default a parent cannot write itself (a constant of this module, a call): a parent's undefined takes it,
         // as React's destructuring default does (`transform: (value) => value ?? DEFAULT_SWATCHES`)
         const options = [...aliasOption];
-        const transformed = !!own && !isConstant(p.defaultValue);
+        // (nor one of a component that code holds as a value, `ICONS[name]`: who sets its inputs does not know which it is)
+        const transformed = !!own && (!isConstant(p.defaultValue) || isHeldAsValue(comp, ctx.moduleOf?.(ctx.sourceFile) ?? null));
         if (own && transformed) {
           const value = Object.assign(t.identifier('value'), { typeAnnotation: t.tsTypeAnnotation(t.tsUnionType([t.cloneNode(own, true), t.tsUndefinedKeyword()])) });
           options.push(t.objectProperty(t.identifier('transform'), t.arrowFunctionExpression([value], t.logicalExpression('??', t.identifier('value'), t.cloneNode(p.defaultValue, true)))));
@@ -3617,8 +4379,10 @@ function readsInputs(node: t.Node, ir: FunctionIR, seen: Set<string> = new Set()
       if (value && readsInputs(value, ir, seen, params)) found = true;
     }
     // (A6) a local hook's result made from the inputs (`ctl = useSliderControl(props)`, then `useRef(ctl.ratio)`):
-    // its members read them too
-    for (const item of ir.items) if (item.kind === 'hook' && item.source === 'local' && item.id && patternNames(item.id).includes(name) && readsInputs(item.call, ir, seen, params)) found = true;
+    // its members read them too, and so do those of a hook that reads a context
+    for (const item of ir.items) if (item.kind === 'hook' && item.source === 'local' && item.id && patternNames(item.id).includes(name) && (FROM_ABOVE.has(item) || readsInputs(item.call, ir, seen, params))) found = true;
+    // a provider above makes its value from inputs of its own, which Angular sets after it has built what is inside
+    if (ir.items.some((item) => item.kind === 'context' && item.name === name)) found = true;
   });
   return found;
 }
@@ -3709,7 +4473,9 @@ function declareItem(item: ScriptItem, ir: FunctionIR, cls: AngularScope): void 
     case 'state': {
       cls.alloc.reserve(item.name);
       cls.access.set(item.name, { kind: 'signal', member: item.name });
-      const type = cls.type(item.type);
+      const said = cls.type(item.type);
+      // `useState<string>()` holds undefined at first, which React adds to the type
+      const type = !said || item.init || (t.isTSUnionType(said) && said.types.some((one) => t.isTSUndefinedKeyword(one))) ? said : t.tsUnionType([t.isTSFunctionType(said) ? t.tsParenthesizedType(said) : said, t.tsUndefinedKeyword()]);
       // a setter passed on as a value takes the state's type (TypeScript's, when React left it to inference)
       if (item.setter) cls.access.set(item.setter, { kind: 'setter', member: item.name, type: type ?? cls.type(cls.infer(item.name)) });
       // React takes the initial value at the first render, when the props are there; a class field runs at
@@ -3742,10 +4508,12 @@ function declareItem(item: ScriptItem, ir: FunctionIR, cls: AngularScope): void 
     case 'reducer': {
       cls.access.set(item.name, { kind: 'signal', member: item.name });
       cls.access.set(item.dispatch, { kind: 'field', member: item.dispatch });
-      cls.member(ORDER.state, item.name, t.callExpression(t.identifier(cls.api('signal')), [item.init]));
-      const action = t.identifier('action');
-      if (t.isIdentifier(item.reducer)) action.typeAnnotation = t.tsTypeAnnotation(t.tsIndexedAccessType(t.tsTypeReference(t.identifier('Parameters'), t.tsTypeParameterInstantiation([t.tsTypeQuery(t.identifier(item.reducer.name))])), t.tsLiteralType(t.numericLiteral(1))));
-      cls.member(ORDER.function, item.dispatch, t.arrowFunctionExpression([action], t.callExpression(t.memberExpression(cls.ref(item.name), t.identifier('update')), [t.arrowFunctionExpression([t.identifier('state')], t.callExpression(item.reducer, [t.identifier('state'), t.identifier('action')]))])));
+      const types = reducerTypes(item);
+      const held = t.callExpression(t.identifier(cls.api('signal')), [item.init]);
+      const holds = cls.type(types.state);
+      if (holds) held.typeParameters = t.tsTypeParameterInstantiation([holds]);
+      cls.member(ORDER.state, item.name, held);
+      cls.member(ORDER.function, item.dispatch, t.arrowFunctionExpression(dispatchParams(types), t.callExpression(t.memberExpression(cls.ref(item.name), t.identifier('update')), [t.arrowFunctionExpression([t.identifier('state')], t.callExpression(item.reducer, reducerArguments(t.identifier('state'), types)))])), { skip: item.name });
       return;
     }
     case 'ref': {
@@ -3774,7 +4542,7 @@ function declareItem(item: ScriptItem, ir: FunctionIR, cls: AngularScope): void 
         if (readByTemplate) cls.alloc.reserve(templateRef);
         cls.access.set(item.name, { kind: 'viewChild', member, templateRef });
         const call = t.callExpression(t.identifier(cls.api('viewChild')), [t.stringLiteral(templateRef)]);
-        call.typeParameters = t.tsTypeParameterInstantiation([t.tsTypeReference(t.identifier(cls.api('ElementRef')), t.tsTypeParameterInstantiation([type ?? t.tsTypeReference(t.identifier('HTMLElement'))]))]);
+        call.typeParameters = t.tsTypeParameterInstantiation([t.tsTypeReference(t.identifier(cls.api('ElementRef')), t.tsTypeParameterInstantiation([heldElement(type) ?? t.tsTypeReference(t.identifier('HTMLElement'))]))]);
         cls.member(ORDER.query, member, call, { access: handed ? 'public' : readByTemplate ? 'protected' : 'private', raw: false });
         return;
       }
@@ -3782,6 +4550,16 @@ function declareItem(item: ScriptItem, ir: FunctionIR, cls: AngularScope): void 
       // React takes a ref's first value at the first render, once the props are there; a class field runs before
       // Angular sets any input. A first value that reads inputs is set in ngOnInit instead, when nothing read it before
       const lazyType = cls.self && item.init && readsInputs(item.init, ir) && !readAtSetup(item.name, ir) ? (type ?? boxValueType(cls.type(cls.infer(item.name)))) : null;
+      // a hook runs while its component is built too, and the parameters it is given read the inputs
+      const hookReads = !cls.self && !!item.init && binding?.refKind !== 'dom' && readsInputs(item.init, ir, new Set(), true);
+      const boxMadeLate = (first: t.Expression, held: t.TSType | null): void => {
+        cls.uses.add('__lazyBox');
+        const made = t.callExpression(t.identifier('lazyBox'), [t.arrowFunctionExpression([], first)]);
+        if (held) made.typeParameters = t.tsTypeParameterInstantiation([held]);
+        cls.member(ORDER.field, item.name, made, { access: 'private', type: held ? t.tsTypeLiteral([t.tsPropertySignature(t.identifier('current'), t.tsTypeAnnotation(t.cloneNode(held, true)))]) : null });
+      };
+      // (its first value is read untracked: a first read inside a computed or an effect does not subscribe it)
+      const untrackedFirst = (): t.Expression => t.callExpression(t.identifier(cls.api('untracked')), [t.arrowFunctionExpression([], item.init!)]);
       if (binding?.escapes || binding?.refKind === 'dom') {
         const startsNull = !item.init || t.isNullLiteral(item.init);
         const inner = binding.refKind === 'dom' || (startsNull && type) ? t.tsUnionType([type ?? t.tsTypeReference(t.identifier('HTMLElement')), t.tsNullKeyword()]) : (type ?? lazyType);
@@ -3794,12 +4572,8 @@ function declareItem(item: ScriptItem, ir: FunctionIR, cls: AngularScope): void 
         // a box whose first value reads inputs, handed on while the component is built (to a hook, whose effects read
         // it): it cannot wait for ngOnInit, so the box is there at once and makes its first value at its first read,
         // once Angular has set the inputs, as React makes it at the first render (`lazyBox`)
-        if (cls.self && item.init && binding.refKind !== 'dom' && readsInputs(item.init, ir)) {
-          cls.uses.add('__lazyBox');
-          const made = t.callExpression(t.identifier('lazyBox'), [t.arrowFunctionExpression([], item.init)]);
-          const held = inner ?? boxValueType(cls.type(cls.infer(item.name)));
-          if (held) made.typeParameters = t.tsTypeParameterInstantiation([held]);
-          cls.member(ORDER.field, item.name, made, { access: 'private', type: held ? t.tsTypeLiteral([t.tsPropertySignature(t.identifier('current'), t.tsTypeAnnotation(t.cloneNode(held, true)))]) : boxType });
+        if (item.init && (hookReads || (cls.self && binding.refKind !== 'dom' && readsInputs(item.init, ir)))) {
+          boxMadeLate(cls.self ? item.init : untrackedFirst(), inner ?? boxValueType(cls.type(cls.infer(item.name))));
           return;
         }
         cls.member(ORDER.field, item.name, box, { access: 'private', type: boxType });
@@ -3812,18 +4586,13 @@ function declareItem(item: ScriptItem, ir: FunctionIR, cls: AngularScope): void 
       // (A6) in a hook, a ref whose first value reads the hook's parameters: the hook runs while its component is built,
       // before Angular sets the inputs it passes, so the value is made at the first read instead (as React makes it at
       // the first render): `const liveRef = (): LiveState => (liveRefValue ??= { … })`, read as `liveRef()`
-      const hookReads = !cls.self && !!item.init && !binding?.escapes && readsInputs(item.init, ir, new Set(), true);
       const hookLazy = hookReads && !refReplaced(item.name, ir) ? (type ?? cls.type(cls.infer(item.name))) : null;
       // (A6, a ref the hook also writes: `latest.current = { … }` in an effect) a box made at once, its first value made
       // at its first read (`lazyBox`), so the writes replace it and the reads see the last one, as React's ref
-      const inferredBox = hookReads && !hookLazy && !type ? cls.type(cls.infer(item.name)) : null;
-      const boxed = hookReads && !hookLazy && item.init ? (type ?? boxValueType(inferredBox) ?? inferredBox) : null;
-      if (boxed && item.init) {
-        cls.uses.add('__lazyBox');
+      if (hookReads && !hookLazy) {
+        const inferredBox = type ? null : cls.type(cls.infer(item.name));
         cls.boxRefs.add(item.name);
-        const made = t.callExpression(t.identifier('lazyBox'), [t.arrowFunctionExpression([], t.callExpression(t.identifier(cls.api('untracked')), [t.arrowFunctionExpression([], item.init)]))]);
-        made.typeParameters = t.tsTypeParameterInstantiation([t.cloneNode(boxed, true)]);
-        cls.member(ORDER.field, item.name, made, { access: 'private', type: t.tsTypeLiteral([t.tsPropertySignature(t.identifier('current'), t.tsTypeAnnotation(t.cloneNode(boxed, true)))]) });
+        boxMadeLate(untrackedFirst(), type ?? boxValueType(inferredBox) ?? inferredBox);
         return;
       }
       if (hookLazy && item.init) {
@@ -3857,7 +4626,7 @@ function declareItem(item: ScriptItem, ir: FunctionIR, cls: AngularScope): void 
           return;
         }
         // a plain read (`const { speed } = fan`) picked by plain names: each name reads its member of it directly
-        const picks = directPicks(pattern, item.init, ir.refs);
+        const picks = t.isObjectPattern(pattern) || cls.isList(pattern) ? directPicks(pattern, item.init, ir.refs) : null;
         if (picks) {
           for (const [name, pick] of picks) {
             const member = cls.has(name) ? cls.alloc.alloc(`${name}Value`) : name;
@@ -4079,7 +4848,7 @@ function declareItem(item: ScriptItem, ir: FunctionIR, cls: AngularScope): void 
       const holder = t.isIdentifier(item.id) ? item.id.name : cls.alloc.alloc(item.hook.replace(/^use/, '').replace(/^./, (c) => c.toLowerCase()) || 'hook');
       cls.alloc.reserve(holder);
       cls.member(ORDER.field, holder, item.call, { access: 'private' });
-      if (t.isIdentifier(item.id)) cls.access.set(item.id.name, { kind: 'holder', member: holder, key: null, call: reactive(item.id.name) });
+      if (t.isIdentifier(item.id)) cls.access.set(item.id.name, reactive(item.id.name) ? { kind: 'signal', member: holder } : { kind: 'holder', member: holder, key: null });
       else if (cls.self && (t.isObjectPattern(item.id) || t.isArrayPattern(item.id))) {
         // `const [active, setActive] = useThing()`: each name a member, as React named it (a computed signal when the
         // hook returns it reactive, else the value itself), instead of `thing[0]` and `thing[1]` in the code
@@ -4089,7 +4858,7 @@ function declareItem(item: ScriptItem, ir: FunctionIR, cls: AngularScope): void 
             if (!t.isObjectProperty(p) || !t.isIdentifier(p.key)) continue;
             if (t.isIdentifier(p.value)) picks.push([p.value.name, p.key.name]);
             // a name with a default is read through the hook's result, as before
-            else if (t.isAssignmentPattern(p.value) && t.isIdentifier(p.value.left)) cls.access.set(p.value.left.name, { kind: 'holder', member: holder, key: p.key.name, call: false });
+            else if (t.isAssignmentPattern(p.value) && t.isIdentifier(p.value.left)) cls.access.set(p.value.left.name, { kind: 'holder', member: holder, key: p.key.name });
           }
         } else item.id.elements.forEach((el, i) => el && t.isIdentifier(el) && picks.push([el.name, String(i)]));
         for (const [local, key] of picks) {
@@ -4107,11 +4876,11 @@ function declareItem(item: ScriptItem, ir: FunctionIR, cls: AngularScope): void 
         for (const p of item.id.properties) {
           if (!t.isObjectProperty(p) || !t.isIdentifier(p.key)) continue;
           const local = t.isIdentifier(p.value) ? p.value.name : t.isAssignmentPattern(p.value) && t.isIdentifier(p.value.left) ? p.value.left.name : null;
-          if (local) cls.access.set(local, { kind: 'holder', member: holder, key: p.key.name, call: false });
+          if (local) cls.access.set(local, { kind: 'holder', member: holder, key: p.key.name });
         }
       } else if (t.isArrayPattern(item.id)) {
         item.id.elements.forEach((el, i) => {
-          if (t.isIdentifier(el)) cls.access.set(el.name, { kind: 'holder', member: holder, key: String(i), call: false });
+          if (t.isIdentifier(el)) cls.access.set(el.name, { kind: 'holder', member: holder, key: String(i) });
         });
       }
       return;
@@ -4124,7 +4893,16 @@ function declareItem(item: ScriptItem, ir: FunctionIR, cls: AngularScope): void 
       const args: t.Expression[] = provides ? [token, t.objectExpression([t.objectProperty(t.identifier('skipSelf'), t.booleanLiteral(true))])] : [token];
       cls.alloc.reserve(item.name);
       cls.access.set(item.name, { kind: 'signal', member: item.name });
-      cls.member(ORDER.inject, item.name, t.callExpression(t.identifier(cls.api('inject')), args), { raw: false });
+      const read = t.callExpression(t.identifier(cls.api('inject')), args);
+      // what is read after the test that a provider is there is there: typed as React's types see it then
+      const type = item.guarded ? cls.type(cls.infer(item.name)) : null;
+      const held = t.isTSUnionType(type) ? type.types.filter((x) => !t.isTSNullKeyword(x) && !t.isTSUndefinedKeyword(x)) : [];
+      const there = t.isTSUnionType(type) && held.length && held.length < type.types.length ? t.tsTypeReference(t.identifier('Signal'), t.tsTypeParameterInstantiation([held.length > 1 ? t.tsUnionType(held) : held[0]!])) : null;
+      if (there) {
+        cls.typeImports.push({ source: '@angular/core', name: 'Signal' });
+        cls.narrowed.add(item.name);
+      }
+      cls.member(ORDER.inject, item.name, there ? t.tsAsExpression(read, there) : read, { raw: false });
       return;
     }
     default:
@@ -4283,6 +5061,30 @@ function declareProviders(comp: ComponentIR, cls: AngularScope, ctx: WebContext)
   });
 }
 
+/** The calls of custom hooks whose result comes from a context (see callsReadingContexts), found before a file is written. */
+const FROM_ABOVE = new WeakSet<ScriptItem>();
+
+/**
+ * A hook's test that a provider is there (`if (!ctx) throw …`), asked while the component that calls it is built. Angular
+ * builds everything a template holds before it sets the first input, so what a provider above gives may not be read yet:
+ * each part of the test that reads a context is decided by whether one is provided, and only the default the context has
+ * without a provider is read: `if (!hasProvider(Tabs, ctx) && !ctx()) throw …`. `denied`: the part stands under a `!`, so
+ * a provider makes it true instead of false.
+ */
+function askedAtSetup(test: t.Expression, ir: FunctionIR, cls: AngularScope, denied = false): t.Expression {
+  const x = unwrap(test);
+  if (t.isLogicalExpression(x) && x.operator !== '??') return t.logicalExpression(x.operator, askedAtSetup(x.left, ir, cls, denied), askedAtSetup(x.right, ir, cls, denied));
+  if (t.isUnaryExpression(x, { operator: '!' }) && t.isLogicalExpression(unwrap(x.argument))) return t.unaryExpression('!', askedAtSetup(x.argument, ir, cls, !denied));
+  const read = ir.items.filter((i): i is Extract<ScriptItem, { kind: 'context' }> => i.kind === 'context' && readsAny(x, ir, new Set([i.name])));
+  let asked = cls.rewrite(test);
+  for (const i of read.reverse()) {
+    cls.uses.add('__hasProvider');
+    const there = t.callExpression(t.identifier('hasProvider'), [t.identifier(i.context), cls.ref(i.name)]);
+    asked = denied ? t.logicalExpression('||', there, asked) : t.logicalExpression('&&', t.unaryExpression('!', there), asked);
+  }
+  return asked;
+}
+
 /** Framer's value hooks, whose value is a motion value (`.get()` reads it, a motion style binds it); useScroll's are too. */
 const MOTION_VALUE_HOOK = /^use(MotionValue|Spring|Transform|MotionTemplate|Velocity|Time|Scroll)$/;
 
@@ -4358,7 +5160,12 @@ function constructorItems(ir: FunctionIR, cls: AngularScope): void {
       // (lowering already said it runs once, at setup: here the constructor, or ngOnInit when it reads an input, which
       // holds no value before Angular sets the inputs; init statements are rewritten where ngOnInit is written)
       if (cls.self && readsInputs(item.node, ir)) cls.init.push(item.node);
-      else cls.ctor.push(cls.types(cls.rewrite(item.node)));
+      else if (item.guard && t.isIfStatement(item.node)) cls.ctor.push(cls.types(t.ifStatement(askedAtSetup(item.node.test, ir, cls), cls.rewrite(item.node.consequent))));
+      // (a hook has no ngOnInit: an effect runs first when the inputs of the component that called it are set)
+      else if (!cls.self && readsInputs(item.node, ir, new Set(), true)) {
+        const once = t.callExpression(t.identifier(cls.api('untracked')), [t.arrowFunctionExpression([], t.blockStatement([cls.types(cls.rewrite(item.node))]))]);
+        cls.ctor.push(t.expressionStatement(t.callExpression(t.identifier(cls.api('effect')), [t.arrowFunctionExpression([], once)])));
+      } else cls.ctor.push(cls.types(cls.rewrite(item.node)));
     } else if (item.kind === 'effect') cls.ctor.push(...effect(item, ir, cls).map((s) => cls.types(s)));
     else if (item.kind === 'hook' && HOOK_PLANS.has(item)) {
       const plan = HOOK_PLANS.get(item);
@@ -4391,13 +5198,13 @@ function constructorItems(ir: FunctionIR, cls: AngularScope): void {
 }
 
 /** `return cleanup` in a React effect: registered as it is when it is a function, else only when there is one. */
-function registerCleanup(value: t.Expression, register: (fn: t.Expression) => t.Expression): t.Statement[] {
+function registerCleanup(value: t.Expression, name: (base: string) => string, register: (fn: t.Expression) => t.Expression): t.Statement[] {
   if (t.isArrowFunctionExpression(value) || t.isFunctionExpression(value)) return [t.expressionStatement(register(value))];
-  const cleanup = t.identifier('cleanup');
+  const cleanup = name('cleanup');
   return [
-    t.variableDeclaration('const', [t.variableDeclarator(cleanup, value)]),
+    t.variableDeclaration('const', [t.variableDeclarator(t.identifier(cleanup), value)]),
     // `typeof`, not truthiness: a call React returned for its effect alone (`return audio.pause()`) is void
-    t.ifStatement(t.binaryExpression('===', t.unaryExpression('typeof', t.identifier('cleanup')), t.stringLiteral('function')), t.expressionStatement(register(t.identifier('cleanup')))),
+    t.ifStatement(t.binaryExpression('===', t.unaryExpression('typeof', t.identifier(cleanup)), t.stringLiteral('function')), t.expressionStatement(register(t.identifier(cleanup)))),
   ];
 }
 
@@ -4423,14 +5230,15 @@ function effect(item: Extract<ScriptItem, { kind: 'effect' }>, ir: FunctionIR, c
     );
   } else body = cls.rewrite(item.body);
   if (item.phase === 'render') return [t.expressionStatement(t.callExpression(t.identifier(cls.api('effect')), [t.arrowFunctionExpression([], body)]))];
+  const name = namesBeside(body);
   if (item.deps !== null && reactiveDeps(item.deps, ir).length === 0) {
     // mount only: after the first render; the cleanup runs when the component is destroyed
-    const cleaned = trimTrailingReturn(replaceReturns(body, (v) => registerCleanup(v, (fn) => t.callExpression(t.memberExpression(cls.destroyRef(), t.identifier('onDestroy')), [fn]))));
+    const cleaned = trimTrailingReturn(replaceReturns(body, (v) => registerCleanup(v, name, (fn) => t.callExpression(t.memberExpression(cls.destroyRef(), t.identifier('onDestroy')), [fn]))));
     return [t.expressionStatement(t.callExpression(t.identifier(cls.api('afterNextRender')), [t.arrowFunctionExpression([], cleaned)]))];
   }
-  const onCleanup = t.identifier('onCleanup');
+  const onCleanup = t.identifier(name('onCleanup'));
   const uses = returnsValue(body);
-  const cleaned = trimTrailingReturn(replaceReturns(body, (v) => registerCleanup(v, (fn) => t.callExpression(t.cloneNode(onCleanup), [fn]))));
+  const cleaned = trimTrailingReturn(replaceReturns(body, (v) => registerCleanup(v, name, (fn) => t.callExpression(t.cloneNode(onCleanup), [fn]))));
   if (item.deps === null) return [t.expressionStatement(t.callExpression(t.identifier(cls.api('afterRenderEffect')), [t.arrowFunctionExpression(uses ? [onCleanup] : [], cleaned)]))];
   // re-run when the listed dependencies change, as useEffect does: read them, run the body untracked
   // a callback listed as a dependency (an output, which never changes) is no read to track
@@ -4452,7 +5260,6 @@ function effect(item: Extract<ScriptItem, { kind: 'effect' }>, ir: FunctionIR, c
     .map((d) => cls.rewrite(d))
     .filter((d) => !t.isFunction(d));
   const plain = reads.filter((d) => memberRead(d) !== null);
-  const declared = new Map<string, string>();
   const tracked: t.Statement[] = plain.map((d): t.Statement => {
     const member = memberRead(d);
     if (!member || taken.has(member)) return t.expressionStatement(d);
@@ -4464,35 +5271,37 @@ function effect(item: Extract<ScriptItem, { kind: 'effect' }>, ir: FunctionIR, c
       return t.identifier(member);
     });
     if (!used) return t.expressionStatement(d);
-    declared.set(member, member);
     return t.variableDeclaration('const', [t.variableDeclarator(t.identifier(member), d)]);
   });
-  // a dependency computed from signals (`Array.isArray(text) ? text.join('\0') : text`): a signal it reads more than
-  // once is read once into a local, as React read one value (TypeScript narrows a local, not a repeated call)
+  // `[toast.id]`: the signal `toast` says that it is another object, React asks whether the id is another one. A computed
+  // value passes on only what is another one. A signal it reads more than once (`Array.isArray(text) ? text.join('\0') : text`)
+  // is read once into a local, as React read one value (TypeScript narrows a local, not a repeated call)
+  const values: t.Statement[] = [];
   for (const d of reads) {
     if (memberRead(d) !== null) continue;
+    if (t.isCallExpression(d) && !d.arguments.length && t.isIdentifier(d.callee)) {
+      tracked.push(t.expressionStatement(d));
+      continue;
+    }
     const counts = new Map<string, number>();
     t.traverseFast(d, (n) => {
       const member = memberRead(n);
       if (member) counts.set(member, (counts.get(member) ?? 0) + 1);
     });
-    for (const [member, count] of counts) {
-      if (count < 2) continue;
-      let local = declared.get(member);
-      if (!local) {
-        local = member;
-        for (let i = 1; taken.has(local); i++) local = i === 1 ? `${member}Value` : `${member}Value${i}`;
-        taken.add(local);
-        declared.set(member, local);
-        tracked.push(t.variableDeclaration('const', [t.variableDeclarator(t.identifier(local), t.callExpression(t.memberExpression(t.thisExpression(), t.identifier(member)), []))]));
-      }
-      const name = local;
-      transform(d, (n) => (memberRead(n) === member ? t.identifier(name) : null));
-    }
-    tracked.push(t.expressionStatement(d));
+    const locals = [...counts].filter(([, count]) => count > 1).map(([member]) => member);
+    for (const member of locals) transform(d, (n) => (memberRead(n) === member ? t.identifier(member) : null));
+    const read = locals.length
+      ? t.blockStatement([...locals.map((member) => t.variableDeclaration('const', [t.variableDeclarator(t.identifier(member), t.callExpression(cls.ref(member), []))])), t.returnStatement(d)])
+      : d;
+    const name = cls.alloc.alloc(dependencyName(d, memberRead));
+    cls.alloc.reserve(name);
+    const value = t.callExpression(t.identifier(cls.api('computed')), [t.arrowFunctionExpression([], read)]);
+    if (cls.self) cls.member(ORDER.derived, name, value, { access: 'private', raw: false });
+    else values.push(t.variableDeclaration('const', [t.variableDeclarator(t.identifier(name), value)]));
+    tracked.push(t.expressionStatement(t.callExpression(cls.ref(name), [])));
   }
   const untracked = t.expressionStatement(t.callExpression(t.identifier(cls.api('untracked')), [t.arrowFunctionExpression([], cleaned)]));
-  return [t.expressionStatement(t.callExpression(t.identifier(cls.api('afterRenderEffect')), [t.arrowFunctionExpression(uses ? [onCleanup] : [], t.blockStatement([...tracked, untracked]))]))];
+  return [...values, t.expressionStatement(t.callExpression(t.identifier(cls.api('afterRenderEffect')), [t.arrowFunctionExpression(uses ? [onCleanup] : [], t.blockStatement([...tracked, untracked]))]))];
 }
 
 /** The props a statement assigns to or updates (by the binding its names resolve to). */
@@ -4509,6 +5318,70 @@ function propsWritten(node: t.Node, ir: FunctionIR): string[] {
 /** `this.open()`, a signal or input read: the member's name, or null */
 function memberRead(n: t.Node): string | null {
   return t.isCallExpression(n) && !n.arguments.length && t.isMemberExpression(n.callee) && t.isThisExpression(n.callee.object) && !n.callee.computed && t.isIdentifier(n.callee.property) ? n.callee.property.name : null;
+}
+
+/**
+ * The refs that hold a value (no element) the template shows. All the template reads are plain fields, which it may read when
+ * not private; what only a listener or a callback ref reads is not shown.
+ */
+function refsShown(comp: ComponentIR, cls: AngularScope): string[] {
+  const read = templateExpressions(comp.template);
+  const acts = new Set<t.Node>();
+  forEachElement(comp, (el) => {
+    for (const a of el.attrs) {
+      if (a.kind === 'event') acts.add(a.handler);
+      else if (a.kind === 'ref') acts.add(a.expr);
+    }
+  });
+  const shown = comp.items.flatMap((i) => (i.kind === 'ref' && comp.bindings.get(i.name)?.refKind !== 'dom' && cls.access.get(i.name)?.kind === 'field' && read.some((e) => readsBinding(e, i.name, comp)) ? [i.name] : []));
+  for (const m of cls.members) if (t.isIdentifier(m.node.key) && shown.includes(m.node.key.name)) m.node.accessibility = 'protected';
+  return shown.filter((name) => read.some((e) => !acts.has(e) && readsBinding(e, name, comp)));
+}
+
+/** The members the template calls to show itself, and those a `computed` among them calls: Angular shows it again when one is new. */
+function readWhileShown(cls: AngularScope, markup: string): Set<string> {
+  const calls = (text: string): string[] => [...text.matchAll(/(?<![\w$.])([\w$]+)\(/g)].map((m) => m[1]!);
+  // what a listener calls is called when the event comes
+  const found = new Set(calls(markup.replace(/\s\([\w.:-]+\)="[^"]*"/g, '')));
+  // (a Set hands out what is added while it is gone through)
+  for (const name of found) {
+    const member = cls.members.find((m) => t.isClassProperty(m.node) && t.isIdentifier(m.node.key, { name }))?.node;
+    const value = t.isClassProperty(member) ? member.value : null;
+    if (!t.isCallExpression(value) || !t.isIdentifier(value.callee, { name: cls.api('computed') })) continue;
+    t.traverseFast(value, (n) => {
+      const read = memberRead(n);
+      if (read) found.add(read);
+    });
+  }
+  return found;
+}
+
+/**
+ *     lines.current.push(text);
+ *     redraw((n) => n + 1);        // const [, redraw] = useState(0)
+ *
+ * React shows the ref again because some state is new, whichever. Angular reads a template again when a signal it read is
+ * new, so a state the template does not read asks for that itself.
+ */
+function drawAgain(comp: ComponentIR, cls: AngularScope, markup: string, shownRefs: string[]): void {
+  if (!shownRefs.length) return;
+  const read = readWhileShown(cls, markup);
+  const unread = comp.items.flatMap((i) => (i.kind === 'state' || i.kind === 'reducer') && cls.access.get(i.name)?.kind === 'signal' && !read.has(i.name) ? [t.callExpression(cls.ref(i.name), [])] : []);
+  const [first] = unread;
+  if (!first) return;
+  const view = cls.alloc.alloc('view');
+  cls.alloc.reserve(view);
+  cls.member(ORDER.inject, view, t.callExpression(t.identifier(cls.api('inject')), [t.identifier(cls.api('ChangeDetectorRef'))]), { access: 'private', raw: false });
+  cls.ctor.push(
+    t.expressionStatement(
+      t.callExpression(t.identifier(cls.api('effect')), [
+        t.arrowFunctionExpression([], t.blockStatement([
+          t.expressionStatement(t.unaryExpression('void', unread.length === 1 ? first : t.arrayExpression(unread))),
+          t.expressionStatement(t.callExpression(t.memberExpression(cls.ref(view), t.identifier('markForCheck')), [])),
+        ])),
+      ]),
+    ),
+  );
 }
 
 /** Rewrites the members taken from the React source, once every binding is known. */
@@ -4558,7 +5431,7 @@ function emitHook(hook: HookIR, cls: AngularScope, typeOf: (name: string) => t.T
     const members = hook.returnShape.members;
     const value = (e: t.Expression, reactive: boolean): t.Expression => {
       // a context the hook checked is there: returned as React's types see it after the check
-      if (guardedContext(hook, e) && t.isIdentifier(e)) {
+      if (guardedContext(hook, e) && t.isIdentifier(e) && !cls.narrowed.has(hook.refs.get(e) ?? e.name)) {
         cls.typeImports.push({ source: '@angular/core', name: 'Signal' });
         const read = t.tsTypeReference(t.identifier('ReturnType'), t.tsTypeParameterInstantiation([t.tsTypeQuery(t.identifier(e.name))]));
         return t.tsAsExpression(t.identifier(e.name), t.tsTypeReference(t.identifier('Signal'), t.tsTypeParameterInstantiation([t.tsTypeReference(t.identifier('NonNullable'), t.tsTypeParameterInstantiation([read]))])));
@@ -4599,7 +5472,7 @@ function emitHook(hook: HookIR, cls: AngularScope, typeOf: (name: string) => t.T
         ret = t.objectExpression(r.elements.map((el, i) => (el && t.isExpression(el) ? (members[i]?.reactive && !t.isFunction(el) ? getter(t.numericLiteral(i), el) : t.objectProperty(t.numericLiteral(i), value(el, false))) : t.objectProperty(t.numericLiteral(i), t.identifier('undefined')))));
       } else {
         r.elements = r.elements.map((el) => (el && t.isExpression(el) ? value(el, false) : el));
-        ret = r;
+        ret = asTuple(r);
       }
     } else if (t.isIdentifier(r) && hook.returnShape.kind !== 'value' && members.length && cls.access.get(hook.refs.get(r) ?? r.name)?.kind === 'signal') {
       // an array or object built by statements (a signal of the whole): read member by member, as the caller
@@ -4650,7 +5523,7 @@ function emitHook(hook: HookIR, cls: AngularScope, typeOf: (name: string) => t.T
  */
 function sinkLoopLets(locals: t.VariableDeclaration[], children: TNode[], key: t.Expression | null): Map<t.VariableDeclarator, { branch: TNode[]; init: t.Expression }> {
   const sunk = new Map<t.VariableDeclarator, { branch: TNode[]; init: t.Expression }>();
-  const shown = children.filter((c) => !(c.type === 'text' && !c.value.trim()));
+  const shown = children.filter((c) => !(c.type === 'text' && isBlankText(c.value)));
   const chain = shown.length === 1 && shown[0]?.type === 'if' ? shown[0] : null;
   if (!chain || chain.branches.length < 2) return sunk;
   const names = (nodes: t.Node[]): Set<string> => {
@@ -4793,7 +5666,7 @@ function bankComponent(mod: ModuleIR, name: string): ComponentIR {
 }
 
 /** Orders classes so a class is declared before any class whose `imports` names it. */
-function dependencyOrder(classes: { name: string; uses: Set<string> }[]): string[] {
+function dependencyOrder(classes: { name: string; uses: Set<string>; controlsHost: boolean }[]): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
   const byName = new Map(classes.map((c) => [c.name, c]));
@@ -4822,10 +5695,10 @@ function heritageMembers(h: t.TSType, file: string, ctx: WebContext): Map<string
   return checked ? new Map([...checked].map(([key, m]) => [key, { type: m.type, optional: m.optional, file }])) : null;
 }
 
-/** The Lucide icons a module imports (`import { Check } from 'lucide-react'`), by local name. */
-function iconImports(mod: ModuleIR): Set<string> {
-  const icons = new Set<string>();
-  for (const decl of mod.imports) if (classifyImport(decl.source.value) === 'icons') for (const s of decl.specifiers) icons.add(s.local.name);
+/** The Lucide icons a module imports (`import { X as Close } from 'lucide-react'`): Lucide's names by the local ones. */
+function iconImports(mod: ModuleIR): Map<string, string> {
+  const icons = new Map<string, string>();
+  for (const decl of mod.imports) if (classifyImport(decl.source.value) === 'icons') for (const s of decl.specifiers) icons.set(s.local.name, t.isImportSpecifier(s) ? (t.isIdentifier(s.imported) ? s.imported.name : s.imported.value) : s.local.name);
   return icons;
 }
 
@@ -4841,18 +5714,39 @@ function motionPropsNames(mod: ModuleIR): Set<string> {
 
 /** Emits one lowered module as an Angular file (components, hooks, module code) or a plain module. */
 export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext): EmittedFile[] {
-  const facts = moduleFacts(mod);
   heritageOf = (c) => {
-    const out = new Map<string, { type: t.TSType | null }>();
+    const out = new Map<string, { type: t.TSType | null; file?: string }>();
     for (const h of c.propsHeritage) for (const [k, v] of heritageMembers(h, c.file, ctx) ?? []) if (!out.has(k)) out.set(k, v);
     return out;
   };
   iconsOf = (c) => {
     const home = c.file === mod.file ? mod : ctx.moduleOf?.(c.file);
-    return home ? iconImports(home) : new Set();
+    return new Set(home ? iconImports(home).keys() : []);
   };
+  childIn = (c, tag) => {
+    const home = c.file === mod.file ? mod : ctx.moduleOf?.(c.file);
+    return home ? childComponent(home, tag, { ...ctx, sourceFile: c.file }) : null;
+  };
+  propType = (c, local) => ctx.oracle?.typeOf(c.file, c.name, local) ?? null;
+  drawnForm = (e) => textForm(e, ctx);
+  try {
+    return emitModule(mod, layout, ctx);
+  } finally {
+    // they hold the conversion's context, and with it the TypeScript program over the whole project's types (hundreds of
+    // MB): left set, that stayed in memory until the next Angular conversion
+    heritageOf = noHeritage;
+    iconsOf = noIcons;
+    childIn = noChild;
+    propType = noType;
+    drawnForm = noForm;
+  }
+}
+
+function emitModule(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext): EmittedFile[] {
+  const facts = moduleFacts(mod);
   // contexts: reads and providers linked to their declarations, each declaration an InjectionToken (see shared/context)
   // a provider under conditions (ProvideDecl.when) is printed too: see declareProviders
+  for (const call of callsReadingContexts(mod, ctx)) FROM_ABOVE.add(call);
   for (const p of resolveContexts(mod, contextLookup(mod, ctx), { conditional: true })) {
     ctx.diagnostics.push({ code: p.code, severity: p.severity, message: p.message, file: ctx.sourceRel, target: ctx.target, ...(p.line ? { line: p.line } : {}) });
   }
@@ -4917,11 +5811,12 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
         return d;
       });
   // A6: markup a component builds in script code (kept values), written through the bank (bank/kept.ts)
-  const keptPlans = namesBefore.has(MARKUP_NODE_TYPE) ? [] : mod.components.flatMap((c) => planKeptValues(mod, c, ctx.oracle ?? null, namesBefore, isGlobal, testedCallbacks(c), layout.inlined) ?? []);
+  const keptPlans = namesBefore.has(MARKUP_NODE_TYPE) ? [] : mod.components.flatMap((c) => planKeptValues(mod, c, ctx.oracle ?? null, namesBefore, isPageGlobal, testedCallbacks(c), layout.inlined) ?? []);
   const bankClassName = (BANKED.has(mod) && mod.markupValues?.length) || bankedHelpers.length || keptPlans.length ? bankName(mod.file, namesBefore) : null;
   // the runtime's value maker and element test, under other names where the file has its own
   const markupFn = namesBefore.has('markup') ? 'bankMarkup' : 'markup';
   if (bankClassName) for (const plan of keptPlans) writeKeptValues(plan, markupFn, bankClassName, MARKUP_NODE_TYPE, facts.reactNames, ctx.diagnostics);
+  const controlFieldFn = namesBefore.has(CONTROL_FIELD) ? 'controlHostField' : CONTROL_FIELD;
   const isMarkupFn = namesBefore.has('isMarkup') ? 'bankIsMarkup' : 'isMarkup';
   const helperUse = { isMarkup: false };
   if (bankClassName && bankedHelpers.length) {
@@ -4947,6 +5842,8 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
   const moduleLocal = new Set(mod.moduleBody.flatMap((s) => Object.keys(t.getOuterBindingIdentifiers(s))));
   for (const h of mod.hooks) moduleLocal.add(h.name);
   const importedLocals = new Set(mod.imports.flatMap((d) => d.specifiers.map((s) => s.local.name)));
+  // the components of the file that have a class: markup may hand one on (`<Stack as={Fancy}>`)
+  const ownClasses = new Set(mod.components.map((c) => c.name).filter((name) => layout.components.has(name)));
   // Angular's names, imported under another name where the file declares the same one (a component named `Component`)
   const taken = new Set([...moduleLocal, ...importedLocals, ...mod.components.map((c) => c.name)]);
   const core = new Map<string, string>();
@@ -5066,6 +5963,10 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
     return out;
   };
   const childOf = (tag: string): ComponentIR | null => mod.components.find((c) => c.name === tag) ?? importedComponents.get(tag) ?? null;
+  const childOfAny = (parent: ComponentIR, tag: string): ComponentIR | null => {
+    const own = parent.file === mod.file ? mod : (ctx.moduleOf?.(parent.file) ?? null);
+    return own === mod ? childOf(tag) : own ? childComponent(own, tag, { ...ctx, sourceFile: parent.file }) : null;
+  };
   const typeImports: TypeImport[] = [...moduleTypeImports];
   const typeOf = sourceTypes(ctx, (type) => rewriteImportTypes(mapReactTypes(type, 'angular', facts.reactNames, typeImports), ctx));
   const constantText = (name: string): boolean =>
@@ -5085,6 +5986,7 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
   };
   const exprType = (e: t.Expression): t.TSType | null => ctx.oracle?.typeOfExpression(ctx.sourceFile, e.loc) ?? null;
   const callable = (e: t.Expression): boolean => ctx.oracle?.functionKind(ctx.sourceFile, e.loc) === 'function';
+  const isList = (p: t.ArrayPattern): boolean => ctx.oracle?.takenApart(ctx.sourceFile, p.loc) === 'list';
   // a destructured parameter of a function the source passes inline (`onSubscribe={({ email }) => …}`): the type the
   // checker gives the function (from the prop it is passed to), parameter by parameter
   const paramType = (fn: t.ArrowFunctionExpression | t.FunctionExpression, index: number): t.TSType | null => {
@@ -5124,12 +6026,16 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
     const no = takesMarkupTemplates(child, () => reactRuntimeReads(child, reactValues(home)).has('isValidElement'), ctx.oracle ? isElementIn(child.file) : null, moduleFnIn(home));
     return no ? `<${tag}> renders ${prop} as text, not as a template (${no})` : null;
   };
-  const deps: TemplateDeps = { mod, inline, receivesMarkup, components: new Set([...own, ...imported]), icons, propsOf, childOf, typeOf, paramType, constantText, spreadKeys, exprType, callable, svg: svgHosts(mod, inline) };
-  const styleUrls = mod.imports.filter((d) => d.source.value.endsWith('.css')).map((d) => d.source.value);
+  const deps: TemplateDeps = { mod, inline, receivesMarkup, components: new Set([...own, ...imported]), icons, propsOf, childOf, childOfAny, typeOf, paramType, constantText, isHostless: (comp) => !hostFormOf(comp) && !deps.svg.hosts.has(comp.name) && !!plainHostFor(comp), controlField: controlFieldFn, spreadKeys, exprType, tagKind: (comp, name) => tagKindOf(comp, ctx, name), callable, svg: svgHosts(mod, inline) };
+  const styleUrls = [...new Set(mod.imports.filter((d) => isSheet(d.source.value)).map((d) => {
+    const file = resolveLocal(ctx.sourceFile, d.source.value, ctx.project);
+    const at = file ? ctx.layoutOf(file) : null;
+    return at ? importPath(outPath, at.modulePath) : d.source.value;
+  }))];
 
   const statements: t.Statement[] = [];
   const helpers = new Set<string>();
-  const classes: { name: string; node: t.Statement; uses: Set<string> }[] = [];
+  const classes: { name: string; node: t.Statement; uses: Set<string>; controlsHost: boolean }[] = [];
   const coreStatements: t.Statement[] = [];
   const foreignTypes: (TypeImport & { imported: string })[] = [];
   const motionFunctions = new Set<string>();
@@ -5137,13 +6043,14 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
 
   // hooks: signal functions at module level
   for (const hook of mod.hooks) {
-    const alloc = new NameAllocator([...hook.bindings.keys(), ...moduleLocal, ...mod.hooks.map((h) => h.name)]);
+    const alloc = new NameAllocator([...hook.bindings.keys(), ...moduleLocal, ...importedLocals, ...mod.hooks.map((h) => h.name), 'hasProvider']);
     const cls = new AngularScope(hook, alloc, facts, false, api, diag, (name) => ctx.oracle?.typeOf(ctx.sourceFile, hook.name, name) ?? null);
+    cls.isList = isList;
     cls.framerReducedMotion = framerReducedMotion;
     statements.push(emitHook(hook, cls, (name) => { const type = ctx.oracle?.typeOf(ctx.sourceFile, hook.name, name) ?? null; return type ? rewriteImportTypes(mapReactTypes(type, 'angular', facts.reactNames, typeImports), ctx) : null; }));
     typeImports.push(...cls.typeImports);
     // the module helpers a hook's code calls (its `useId()` counts on `nextId`), as a component's do
-    for (const h of ['__nextId', '__elementBox', '__live', '__given', '__lazyBox']) if (cls.uses.has(h)) helpers.add(h);
+    for (const h of ['__nextId', '__elementBox', '__live', '__given', '__lazyBox', '__hasProvider']) if (cls.uses.has(h)) helpers.add(h);
   }
 
   // the module's template bank (bank/plan.ts): a component of only `<ng-template>`s, one per markup value of its data,
@@ -5172,10 +6079,11 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
   if (bank) for (const p of pieces) for (const n of p.moduleNames) bank.moduleNames.add(n);
   for (const comp of bank ? [...mod.components, bank] : mod.components) {
     if (inline.has(comp.name)) continue;
-    const alloc = new NameAllocator([...comp.bindings.keys(), ...moduleLocal, ...mod.components.map((c) => c.name), 'toPx', 'toStyle', 'nextId', 'lazyBox']);
+    const alloc = new NameAllocator([...comp.bindings.keys(), ...moduleLocal, ...mod.components.map((c) => c.name), 'toPx', 'toStyle', 'nextId', 'lazyBox', 'hasProvider']);
     // an error about the component with no line of its own points at the component (see sparesUnusedComponents)
     const compDiag = (code: string, message: string, severity: Severity = 'warning', line?: number): void => diag(code, message, severity, line ?? (severity === 'error' ? comp.line : undefined));
     const cls = new AngularScope(comp, alloc, facts, true, api, compDiag, (name) => ctx.oracle?.typeOf(ctx.sourceFile, comp.name, name) ?? null);
+    cls.isList = isList;
     cls.framerReducedMotion = framerReducedMotion;
     // (a Framer DOM hook converted here reads the ref's `.current` only: see motion-hooks.ts)
     const convertedHook = (i: ScriptItem): boolean => i.kind === 'hook' && i.source === 'motion' && typeof motionHookPlan(i.hook, i.call, i.id) === 'object' && motionHookPlan(i.hook, i.call, i.id) !== null;
@@ -5199,6 +6107,7 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
       return escapesOnlyToReaders(comp, rootsOf(comp.items), name, calleeCode);
     };
     forwardingCallbacks(comp);
+    cls.asksForChildren = asksForChildren(comp, childOfAny);
     declareProps(comp, cls, ctx, motionPropsNames(mod));
     cls.forwardEl = comp.items.find((i): i is Extract<ScriptItem, { kind: 'forward' }> => i.kind === 'forward')?.ref ?? null;
     for (const [name, tag] of componentRefs(comp)) {
@@ -5214,7 +6123,7 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
     for (const st of cls.ctor) snapshotIn(st, cls.signals(), cls.queries());
     if (cutLeftoverJsx(cls.ctor) || cls.members.some((m) => t.isClassProperty(m.node) && m.node.value && cutLeftoverJsx([t.expressionStatement(m.node.value)]))) diag('jsx-in-script', `${comp.name} builds elements in script code, which have no form outside a template.`, 'error');
     // render helpers: each call written in place, its values as @let
-    for (const f of writeFragmentsInPlace(comp)) diag('jsx-in-script', f.reason, 'error');
+    for (const f of writeFragmentsInPlace(comp, true)) diag('jsx-in-script', f.reason, 'error');
     // markup the component's own markup holds in a prop's data: an <ng-template> of this template, which the
     // attribute reads by name (see markup-values.ts), or not converted and said why
     const valueNames = (comp.markupValues ?? []).map((v) => v.name);
@@ -5233,21 +6142,22 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
     // a forwarded ref put on child components whose handles this one passes on (passed-handle.ts)
     if (comp !== bank && comp.forwardRef) cls.passed = planPassedHandle(comp, cls, mod, ctx, deps);
     const template = new AngularTemplate(comp, cls, deps);
+    const shownRefs = refsShown(comp, cls);
     template.prepareLets();
     const valueTemplates = template.markupValues(comp.markupValues ?? []);
     const pieceTemplates = comp === bank ? template.bankPieces(pieces) : () => '';
     const body = template.node(comp.template, '');
     declarePassedHandle(cls);
     const markup = template.letBlock() + body + valueTemplates() + pieceTemplates() + template.sharedSlotTemplates();
-    for (const h of ['__toPx', '__toStyle', '__nextId', '__elementBox', '__live', '__given', '__lazyBox']) if (cls.uses.has(h)) helpers.add(h);
+    for (const h of ['__toPx', '__toStyle', '__nextId', '__elementBox', '__live', '__given', '__lazyBox', '__hasProvider']) if (cls.uses.has(h)) helpers.add(h);
     // the style helpers the template calls are module functions: the class exposes them
     if (cls.uses.has('__toPx')) cls.exposed.add('toPx');
     if (cls.uses.has('__toStyle')) cls.exposed.add('toStyle');
     // module names and globals the template reads, as class fields
     for (const name of [...cls.exposed].sort()) {
       if (cls.has(name)) continue;
-      // a name that is no module value, import or global was a value built from elements, which was not converted
-      if (!moduleLocal.has(name) && !importedLocals.has(name) && !isGlobal(name) && name !== 'toPx' && name !== 'toStyle') {
+      // a name that is no module value, component, import or global was a value built from elements, which was not converted
+      if (!moduleLocal.has(name) && !ownClasses.has(name) && !importedLocals.has(name) && !isPageGlobal(name) && name !== 'toPx' && name !== 'toStyle') {
         diag('jsx-in-script', `${comp.name} reads ${name}, which is built from elements and was not converted.`, 'error');
         // a placeholder that renders nothing where the template reads it, so the file still compiles: a function
         // returning null where it is called (`{{ cell(row, col) }}`), an object of nulls where a member is read
@@ -5262,8 +6172,11 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
         } else cls.member(ORDER.exposed, name, t.nullLiteral(), { raw: false, type: nul });
         continue;
       }
+      if (ownClasses.has(name)) cls.values.add(name);
       cls.member(ORDER.exposed, name, t.identifier(name), { raw: false });
     }
+    // a generic component is a generic class (Angular infers T from the bound inputs)
+    const classParams = comp.typeParams ? cls.types(t.cloneNode(comp.typeParams, true)) : null;
     typeImports.push(...cls.typeImports);
     for (const name of cls.motionImports) motionFunctions.add(name);
     if (cls.motionType) motionTypeUsed = true;
@@ -5279,6 +6192,7 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
         if (where) foreignTypes.push({ source: where.source, name, imported: where.imported });
       });
     }
+    drawAgain(comp, cls, markup, shownRefs);
     // the decorator
     const uses = [...cls.uses].filter((u) => !u.startsWith('__'));
     // a component drawn inside SVG content is selected on the SVG <g> its parent writes (see svg-hosts.ts)
@@ -5353,15 +6267,14 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
       // declared first, then each value of the data, which the data names: `const optionsIcon = markup(Bank, …)`
       bankStatements.push(klass, ...valueNames.map((v) => t.variableDeclaration('const', [t.variableDeclarator(t.identifier(v), t.callExpression(t.identifier(markupFn), [t.identifier(comp.name), t.stringLiteral(v), t.objectExpression([])]))])));
     }
-    // a generic component is a generic class (Angular infers T from the bound inputs)
-    if (comp.typeParams) klass.typeParameters = t.cloneNode(comp.typeParams, true);
+    if (classParams) klass.typeParameters = classParams;
     if (cls.init.length) klass.implements = [t.tsExpressionWithTypeArguments(t.identifier(api('OnInit')))];
     const exported = comp.exported || mod.exportedNames.has(comp.name) || mod.defaultExport === comp.name;
     // (a component read as a value is not imported into the decorator, but its class is kept and declared first)
     const declared = exported ? t.exportNamedDeclaration(klass) : klass;
     // (M5: the form a hand-written caller must write, at the class)
     if (plainHost && hostless) t.addComment(declared, 'leading', ` Hostless: this component is its root element; write it as <${plainHost.tag} ${hostAttribute(selectorOf(comp.name))}>, not <${selectorOf(comp.name)}>. `, false);
-    classes.push({ name: comp.name, node: declared, uses: new Set([...cls.uses, ...cls.values]) });
+    classes.push({ name: comp.name, node: declared, uses: new Set([...cls.uses, ...cls.values]), controlsHost: cls.controlsHost });
   }
 
   // module-level helpers the templates use
@@ -5370,14 +6283,20 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
   if (helpers.has('__toStyle')) helperCode.push("/** A React style object as Angular's [style] takes it: numbers get px. */\nfunction toStyle(style: Record<string, unknown> | null | undefined): Record<string, string> {\n  const out: Record<string, string> = {};\n  for (const [key, value] of Object.entries(style ?? {})) if (value != null && value !== false) out[key.startsWith('--') ? key : key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)] = typeof value === 'number' && value !== 0 && !key.startsWith('--') && !/^(opacity|zIndex|fontWeight|lineHeight|flex|flexGrow|flexShrink|order|scale|zoom)$/.test(key) ? `${value}px` : String(value);\n  return out;\n}");
   if (helpers.has('__nextId')) helperCode.push('let nextId = 0;');
   if (helpers.has('__lazyBox')) helperCode.push("/** React's `useRef(first)` for a box handed on while the component is built: its first value is made at its first read, once the inputs are set, as React makes it at the first render. */\nfunction lazyBox<T>(first: () => T): { current: T } {\n  let made = false;\n  let value = undefined as T;\n  return {\n    get current(): T {\n      if (!made) {\n        value = first();\n        made = true;\n      }\n      return value;\n    },\n    set current(next: T) {\n      value = next;\n      made = true;\n    },\n  };\n}");
+  if (helpers.has('__hasProvider')) {
+    for (const name of ['ProviderToken', 'Signal']) typeImports.push({ source: '@angular/core', name });
+    helperCode.push(`/** Whether a component above provides the context. Its value is not read: it may be made from inputs, which Angular sets after it has built everything inside. */\nfunction hasProvider<T>(context: ProviderToken<Signal<T>>, value: Signal<T>): boolean {\n  return value !== ${api('inject')}(${api('EnvironmentInjector')}).get(context);\n}`);
+  }
   if (helpers.has('__live')) helperCode.push('/** An options object whose values are read when asked for, so a hook sees the current inputs, as React passes them on each render. */\nfunction live<T extends object>(read: { [K in keyof T]: () => T[K] }): T {\n  return new Proxy({} as T, {\n    get: (_, key) => (key in read ? read[key as keyof T]() : undefined),\n    has: (_, key) => key in read,\n    ownKeys: () => Reflect.ownKeys(read),\n    getOwnPropertyDescriptor: (_, key) => (key in read ? { value: read[key as keyof T](), enumerable: true, configurable: true } : undefined),\n  });\n}');
   if (helpers.has('__given')) helperCode.push('/** The props a parent gave: an input it left unset is no key, as a prop React was not passed. */\nfunction given<T extends object>(props: T): { [K in keyof T]?: Exclude<T[K], undefined> } {\n  const out: { [K in keyof T]?: Exclude<T[K], undefined> } = {};\n  for (const key of Object.keys(props) as (keyof T)[]) {\n    const value = props[key];\n    if (value !== undefined) out[key] = value as Exclude<T[keyof T], undefined>;\n  }\n  return out;\n}');
   if (helpers.has('__elementBox')) helperCode.push('/** An element query as the `{ current }` object React code passes around (always the element as it is now). */\nfunction elementBox<T>(read: () => T | undefined): { readonly current: T | null } {\n  return {\n    get current() {\n      return read() ?? null;\n    },\n  };\n}');
   const helperBody = helperCode.length ? helperStatements(helperCode.join('\n\n')) : [];
 
-  // a component of the file no template renders and nothing exports (its only use was in markup that was not
+  // a component of the file no template renders, no table names and nothing exports (its only use was in markup that was not
   // converted): no class
-  const rendered = new Set(classes.flatMap((c) => [...c.uses]));
+  const [first, last] = aroundClasses(moduleStatements, [...classes.map((c) => c.name), ...mod.aliases.keys()]);
+  const named = namesIn(last);
+  const rendered = new Set([...classes.flatMap((c) => [...c.uses]), ...classes.map((c) => c.name).filter((name) => named.has(name))]);
   const aliased = new Set(mod.aliases.values());
   const live = classes.filter((c) => t.isExportNamedDeclaration(c.node) || rendered.has(c.name) || aliased.has(c.name) || mod.defaultExport === c.name || [...mod.aliases].some(([alias, name]) => name === c.name && rendered.has(alias)));
   const ordered = dependencyOrder(live).map((name) => live.find((c) => c.name === name)?.node).filter((n): n is t.Statement => !!n);
@@ -5393,7 +6312,7 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
     tail.push(mod.exportedNames.has(alias) ? t.exportNamedDeclaration(decl) : decl);
   }
   // nothing the file declares stays unless the classes read it: a template reads only its class's members
-  const [pruned = []] = pruneUnused([[...bankStatements, ...moduleStatements, ...helperBody, ...coreStatements, ...statements, ...ordered, ...reexports, ...tail]], new Set(), { calls: PURE_CALLS, also: isIdCounter });
+  const [pruned = []] = pruneUnused([[...bankStatements, ...first, ...helperBody, ...coreStatements, ...statements, ...ordered, ...reexports, ...tail, ...last]], new Set(), { calls: PURE_CALLS, also: isIdCounter });
   // types the checker wrote as `import('./x').T` point at the output files
   // Framer Motion's React element prop types (`HTMLMotionProps<'button'>`) have no meaning on Angular: unknown, as
   // React's own element attribute types are (the inputs come from the props the component names)
@@ -5506,7 +6425,8 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
   // (the bank runtime also where the file only declares a bank: its values are made with its `markup`)
   // (and where a UI SDK part binds the element a markup value renders: its directive calls the runtime's markupPart)
   const markupPart = angularUiSdkMarkupPart(mod);
-  const directives = HELPER_DIRECTIVES.filter((d) => classes.some((c) => c.uses.has(d.name)) || ((bank !== null || markupPart) && d.name === MARKUP_NODE));
+  const controlsHost = classes.some((c) => c.controlsHost);
+  const directives = HELPER_DIRECTIVES.filter((d) => classes.some((c) => c.uses.has(d.name)) || ((bank !== null || markupPart) && d.name === MARKUP_NODE) || (controlsHost && d.name === CONTROLLED));
   if (markupPart) set.named(importPath(outPath, MARKUP_NODE_PATH), 'markupPart');
   if (bank) {
     set.named(importPath(outPath, MARKUP_NODE_PATH), 'markup', markupFn);
@@ -5518,14 +6438,17 @@ export function emitAngular(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext
   for (const name of motionFunctions) set.named('motion', name);
   const motionFile = HELPER_DIRECTIVES.find((d) => d.name === MOTION);
   if (motionTypeUsed && motionFile) set.type(importPath(outPath, motionFile.path), 'MotionProps');
-  for (const d of directives) set.named(importPath(outPath, d.path), d.name);
+  for (const d of directives) {
+    set.named(importPath(outPath, d.path), d.name);
+    if (controlsHost && d.name === CONTROLLED) set.named(importPath(outPath, d.path), CONTROL_FIELD, controlFieldFn);
+  }
   // R3 (Radix on Angular): the radix-ng directives the templates use, from their entry points
   // (M3: a directive of morph's own Radix core is imported from its file in the output, radix/cores)
   for (const [name, from] of angularRadixImports(classes.flatMap((c) => [...c.uses]))) set.named(angularRadixSource(from, outPath, ctx.diagnostics, ctx.helperPath), name);
   for (const ti of typeImports) set.type(ti.source, ti.name);
   for (const ti of foreignTypes) if (!set.locals().has(ti.name)) set.type(ti.source, ti.imported, ti.name);
   const used = namesIn(body);
-  const declarations = mergeTypeImports(set.declarations(used).filter((d) => !(d.specifiers.length === 0 && d.source.value.endsWith('.css'))));
+  const declarations = mergeTypeImports(set.declarations(used).filter((d) => !(d.specifiers.length === 0 && isSheet(d.source.value))));
   if (!mod.components.length && !mod.hooks.length && !body.length && !declarations.length) return [{ path: outPath, contents: 'export {};\n', kind: 'module' }];
   const printed = printProgram([...declarations, ...body], { decoratorsBeforeExport: true }) + NL;
   // library calls newer than Angular's default ES2022 `lib`: said, with the setting the project needs

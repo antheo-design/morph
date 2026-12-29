@@ -1,0 +1,7 @@
+[
+  {"name": "open it at the anchor", "action": "click", "target": {"role": "button", "name": "Open"}},
+  {"name": "Escape closes it", "action": "press", "key": "Escape"},
+  {"name": "take the anchor away", "action": "click", "target": {"role": "button", "name": "Take the anchor away"}},
+  {"name": "open it at the trigger", "action": "click", "target": {"role": "button", "name": "Open"}},
+  {"name": "Escape closes it there", "action": "press", "key": "Escape"}
+]

@@ -116,7 +116,8 @@ function oneRequest(url: URL, pinned: ResolvedAddress, maxBytes: number, deadlin
     req.on('response', (res: IncomingMessage) => {
       const status = res.statusCode ?? 0;
       if (status >= 300 && status < 400) {
-        res.resume();
+        // its body is nothing we asked for: read to its end, a server that never ends it would keep sending
+        res.destroy();
         const location = res.headers.location;
         done({ status, location: typeof location === 'string' ? location : null, text: '' });
         return;

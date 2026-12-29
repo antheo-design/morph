@@ -28,11 +28,24 @@ export function annotateIn(root: unknown, file: string, oracle: TypeOracle, seen
     }
     const node = value as { type?: unknown };
     if (typeof node.type === 'string' && (t.isFunction(node as t.Node) || t.isObjectMethod(node as t.Node))) {
-      for (const p of (node as t.Function).params) {
+      const params = (node as t.Function).params;
+      const given: t.Identifier[] = [];
+      for (const p of params) {
         if (!t.isIdentifier(p) || p.typeAnnotation || (p.start == null && !p.loc)) continue;
         // a copied node (a row of a list kept in a local) has its location but no offset
         const type = p.start != null ? oracle.typeAt(file, p.start) : p.loc ? oracle.typeAtLocation(file, p.loc.start.line, p.loc.start.column) : null;
-        if (type) p.typeAnnotation = t.tsTypeAnnotation(type);
+        if (!type) continue;
+        p.typeAnnotation = t.tsTypeAnnotation(type);
+        given.push(p);
+      }
+      // `(next) => …` where `(next?: boolean) => void` is asked for: it may be called without, so the last ones that
+      // take undefined are optional
+      for (const p of [...params].reverse()) {
+        const type = t.isIdentifier(p) && given.includes(p) && t.isTSTypeAnnotation(p.typeAnnotation) ? p.typeAnnotation.typeAnnotation : null;
+        if (!t.isIdentifier(p) || !t.isTSUnionType(type) || !type.types.some((x) => t.isTSUndefinedKeyword(x))) break;
+        const rest = type.types.filter((x) => !t.isTSUndefinedKeyword(x));
+        p.optional = true;
+        p.typeAnnotation = t.tsTypeAnnotation(rest.length === 1 ? rest[0]! : t.tsUnionType(rest));
       }
     }
     for (const [key, v] of Object.entries(value)) {

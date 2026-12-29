@@ -3,13 +3,33 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { analyze, compile } from '../../../src/index.js';
 import { compileAngular } from '../../../src/targets/angular/ngc.js';
+import type { TargetResult } from '../../../src/types.js';
 import { assertAllCompile } from '../../helpers.js';
+import { KIT } from '../../native.js';
 import { SITE_COMPONENTS, SITE_ROOT } from '../site-root.js';
 
 const COMPONENTS = SITE_COMPONENTS;
 const SHINY = join(COMPONENTS, 'buttons', 'shiny-button', 'ShinyButton.tsx');
 const HOLD = join(COMPONENTS, 'interactions', 'hold-morph', 'HoldMorph.tsx');
 const FOIL = join(COMPONENTS, 'effects', 'foil', 'foil-effect.tsx');
+
+/**
+ * React Native output is held to what a phone runs. Either it stands, or it is refused with the errors that say why:
+ * these components use the browser itself, so which of the two it is depends on how much of that morph converts.
+ */
+function assertNativeHonest(result: TargetResult | undefined): void {
+  assert.ok(result);
+  const errors = result.diagnostics.filter((d) => d.severity === 'error');
+  if (result.validated) assertAllCompile('react-native', result.files);
+  else {
+    assert.equal(result.status, 'unsupported');
+    assert.ok(errors.some((d) => d.code.startsWith('rn-')), 'refused, and no error says why');
+  }
+}
+
+/** Whether a name of the browser that is still in the output is an error of the result. */
+const saysOf = (result: TargetResult | undefined, file: string, name: RegExp): boolean =>
+  !name.test(result?.files.find((f) => f.path.endsWith(file))?.contents ?? '') || !!result?.diagnostics.some((d) => d.severity === 'error' && d.message.includes(file) && name.test(d.message));
 
 test('ShinyButton: next/font and cn() across files; Vue and Svelte convert, partial only for the font', async () => {
   const a = await analyze(SHINY);
@@ -18,7 +38,7 @@ test('ShinyButton: next/font and cn() across files; Vue and Svelte convert, part
   assert.ok(a.graph.includes('src/components/buttons/shared/button-core.ts'));
   assert.ok(a.graph.includes('src/lib/utils.ts'));
   const r = await compile(SHINY);
-  for (const t of r.targets) {
+  for (const t of r.targets.filter((x) => x.target !== 'react-native')) {
     assert.ok(t.validated, `${t.target} passes its compiler`);
     assertAllCompile(t.target, t.files);
     assert.equal(t.diagnostics.filter((d) => d.severity === 'error').length, 0, t.target);
@@ -34,7 +54,14 @@ test('ShinyButton: next/font and cn() across files; Vue and Svelte convert, part
   assert.match(core, /className: "font-\['Source_Serif_4',serif\]"|className: 'font-\[\\'Source_Serif_4\\',serif\]'/);
   assert.doesNotMatch(core, /next\/font/);
   const rn = r.targets.find((t) => t.target === 'react-native');
-  assert.ok(rn?.fidelity && rn.fidelity.score < 100, 'the RN port loses web-only styling, and says so');
+  assertNativeHonest(rn);
+  assert.ok(saysOf(rn, 'ShinyButton.tsx', /onAnimationEnd/), 'the glint is taken away by an event no phone has');
+  assert.equal(rn?.status, KIT ? 'clean' : 'partial', 'without a React Native to check the types against, nothing is called clean');
+  const said = (code: string, text: RegExp): boolean => !!rn?.diagnostics.some((d) => d.code === code && text.test(d.message));
+  const star = rn?.files.find((f) => f.path.endsWith('ShinyButton.tsx'))?.contents ?? '';
+  assert.match(star, /<MovingFiltered\s/, 'the star has a size of its own, so its glow is drawn on iOS too');
+  assert.match(star, /filter: 'drop-shadow\(/, 'and the glow is in its style');
+  assert.ok(said('native-hover', /left out/) && said('native-font', /Source Serif 4/), 'what hover did is left out, the font is loaded by the app, and it says so');
 });
 
 test('HoldMorph: converts what it can, reports what it cannot, never emits broken files', async () => {
@@ -42,7 +69,10 @@ test('HoldMorph: converts what it can, reports what it cannot, never emits broke
   assert.equal(a.components[0]?.name, 'HoldMorph');
   assert.ok(a.graph.some((f) => f.includes('morph-core/morph-core.tsx')));
   const r = await compile(HOLD);
-  for (const t of r.targets) {
+  const native = r.targets.find((t) => t.target === 'react-native');
+  assertNativeHonest(native);
+  for (const name of [/document/, /window\.addEventListener/, /querySelector/]) assert.ok(saysOf(native, 'morph-core.tsx', name), String(name));
+  for (const t of r.targets.filter((x) => x.target !== 'react-native')) {
     // a file Angular refuses is not run through its compiler by the pipeline (unsupported either way): compiled here
     if (t.target === 'angular' && t.status === 'unsupported') {
       assert.equal(t.validated, false);
@@ -64,7 +94,7 @@ test('HoldMorph: converts what it can, reports what it cannot, never emits broke
   }
 });
 
-test('FoilEffect: the canvas loop moves into a framework-free core; React Native gets SkSL and an honest verdict', async () => {
+test('FoilEffect: the canvas loop moves into a framework-free core; a phone runs the same shader off its screen', async () => {
   const a = await analyze(FOIL);
   assert.deepEqual(a.components.map((c) => c.name).sort(), ['FoilEffect', 'FoilImage', 'FoilText', 'MaterialSurface']);
   assert.ok(a.features.glsl);
@@ -90,11 +120,15 @@ test('FoilEffect: the canvas loop moves into a framework-free core; React Native
     assert.doesNotMatch(moduleScript, /from 'react'|useEffect|useRef/);
   }
   const rn = r.targets.find((x) => x.target === 'react-native');
-  assert.equal(rn?.status, 'unsupported');
-  assert.ok(rn?.diagnostics.some((d) => d.code === 'rn-canvas'));
+  assertNativeHonest(rn);
+  // without a React Native to check the types against, that is said, and it is all there is to say
+  assert.deepEqual(rn?.diagnostics.filter((d) => d.severity === 'warning' || d.severity === 'error').map((d) => d.code), KIT ? [] : ['rn-not-type-checked']);
+  // the shader is the author's own: a phone runs it in OpenGL, off the screen, and the canvas on the screen draws it
   const shader = rn?.files.find((f) => f.path.endsWith('foil-shader.ts'))?.contents ?? '';
-  assert.match(shader, /float fxHash12\(float2 p\)/);
-  assert.match(shader, /float3 p3 = fract\(float3\(p\.xyx\) \* 0\.1031\);/);
-  assert.doesNotMatch(shader, /\bvec[234]\b/);
-  assert.ok(rn && rn.validated);
+  assert.match(shader, /float fxHash12\(vec2 p\)/);
+  assert.match(rn?.files.find((f) => f.path.endsWith('material-engine.ts'))?.contents ?? '', /offScreenGL|canvas-offscreen/);
+  const effect = rn?.files.find((f) => f.path.endsWith('foil-effect.tsx'))?.contents ?? '';
+  assert.match(effect, /<Canvas2D/);
+  assert.match(effect, /new NativeIntersectionObserver\(/);
+  assert.doesNotMatch(effect, /\bdocument\.|\bwindow\.|<canvas|<div/);
 });

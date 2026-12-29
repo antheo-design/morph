@@ -289,9 +289,11 @@ test('radix: Angular converts the Switch through radix-ng, with its one stated d
 
 test('radix (Vue): the parts whose reka-ui behaviour differs from Radix say so in the map, and no other part does', () => {
   const differs = Object.entries(VUE_RADIX).flatMap(([pkg, parts]) => Object.entries(parts).flatMap(([part, map]) => (map.differs ? [`${pkg} ${part}: ${map.differs}`] : [])));
-  assert.equal(differs.length, 4, differs.join('\n'));
+  assert.equal(differs.length, 6, differs.join('\n'));
   assert.ok(differs.some((s) => /^toggle-group Root: reka-ui renders the group's items as toggle buttons with aria-pressed, where Radix renders a single group as a radiogroup/.test(s)), differs.join('\n'));
-  assert.ok(differs.some((s) => /^dropdown-menu Content: when the menu is opened with Enter or Space, Radix moves focus to its first item, while reka-ui focuses the menu content itself$/.test(s)), differs.join('\n'));
+  assert.ok(differs.some((s) => /^dropdown-menu Content: when the menu is opened with Enter or Space, Radix moves focus to its first item, while reka-ui focuses the menu content itself; after an item is picked with the mouse, Radix's trigger shows its focus ring, while reka-ui's does not$/.test(s)), differs.join('\n'));
   assert.ok(differs.some((s) => /^select ItemIndicator: reka-ui's indicator says data-state="checked" on the chosen item, where Radix's indicator carries no data-state$/.test(s)), differs.join('\n'));
+  assert.ok(differs.some((s) => /^popover Anchor: reka-ui builds the trigger anew once there is an anchor/.test(s)), differs.join('\n'));
+  assert.ok(differs.some((s) => /^popover Content: reka-ui names the open popover by its trigger.*leaves the focus on the trigger/.test(s)), differs.join('\n'));
   assert.ok(differs.some((s) => /^tooltip Content: reka-ui puts data-state on a plain content div and role="tooltip" on a separate visually hidden copy/.test(s)), differs.join('\n'));
 });

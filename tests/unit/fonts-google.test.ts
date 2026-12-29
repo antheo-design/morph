@@ -1,12 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import http from 'node:http';
+import https from 'node:https';
+import { syncBuiltinESMExports } from 'node:module';
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { batch, compile } from '../../src/index.js';
-import { fontFaces, googleCarriedAt, googleFallback, googleUrl, type NextFontData } from '../../src/fonts/google.js';
+import { fontFaces, googleCarriedBy, googleFallback, googleUrl, type NextFontData } from '../../src/fonts/google.js';
 import { googleFontShim } from '../../src/fonts/shim.js';
 import type { WebTarget } from '../../src/types.js';
+import { endlessRedirect, startRegistry } from '../registry-server.js';
 import { PACKAGE_ROOT, tempProject } from '../helpers.js';
 
 /**
@@ -121,14 +125,32 @@ test('fonts (google): verify gives the React page the very files and class the o
     const font = on.targets[0]?.files.find((f) => /next-font\/sans-[0-9a-f]{6}\.ts$/.test(f.path));
     const hash = /sans-([0-9a-f]{6})/.exec(font?.path ?? '')?.[1] ?? '';
     assert.ok(hash);
-    const carried = googleCarriedAt(resolve(p.dir));
-    assert.ok(carried, 'the fonts option recorded what it carried for the project root');
+    const carried = googleCarriedBy(on.analysis);
+    assert.ok(carried, 'the fonts option recorded what the conversion carried');
     const shim = googleFontShim(p.file('Label.tsx'), carried, () => ({ className: 'generic', style: { fontFamily: 'serif' }, variable: '' }));
     // the React page's Figtree(...) looks its call up by the same key the conversion used
     assert.ok(shim.includes(`"Figtree\\u0000{\\"subsets\\":[\\"latin\\"],\\"display\\":\\"swap\\"}"`), shim.slice(0, 300));
     assert.ok(shim.includes(`"className":"__className_${hash}"`));
     assert.ok(shim.includes(`font-family: '__sans_${hash}'`));
     assert.ok(shim.includes(`export const Figtree = (options) => load("Figtree" + '\\0' + JSON.stringify(options), {"className":"generic"`));
+  } finally {
+    p.remove();
+  }
+});
+
+test('fonts (google): each conversion of a project has the fonts of its own files, whatever is converted after it', async () => {
+  const p = project(recorded(FILE_URL));
+  const italic = "Figtree({ subsets: ['latin'], display: 'swap', style: 'italic' })";
+  writeFileSync(p.file('Other.tsx'), `import { Figtree } from 'next/font/google';\nconst other = ${italic};\nexport default function Other() { return <p className={other.className}>Other</p>; }\n`);
+  try {
+    const options = { targets: ['vue' as const], typecheck: false, fonts: { cache: p.cache, offline: true } };
+    const label = await compile(p.file('Label.tsx'), options);
+    const other = await compile(p.file('Other.tsx'), options);
+    const keys = (r: typeof label): string[] => [...(googleCarriedBy(r.analysis)?.keys() ?? [])];
+    assert.deepEqual(keys(label), ['Figtree\0{"subsets":["latin"],"display":"swap"}']);
+    assert.deepEqual(keys(other), ['Figtree\0{"subsets":["latin"],"display":"swap","style":"italic"}']);
+    const without = await compile(p.file('Label.tsx'), { targets: ['vue'], typecheck: false });
+    assert.equal(googleCarriedBy(without.analysis), undefined);
   } finally {
     p.remove();
   }
@@ -179,4 +201,31 @@ test('fonts (google): the faces are rebuilt from checked declarations; the downl
   assert.equal(fontFaces("@font-face { font-family: 'A'; src: url(https://fonts.gstatic.com/x.woff2) format('woff2') } } body { color: red }"), 'holds something other than @font-face rules');
   assert.equal(fontFaces("@font-face { font-family: 'A}'; }"), 'holds a declaration a font face does not take from Google Fonts');
   assert.equal(fontFaces("@font-face { src: url(https://fonts.gstatic.com.evil.example/x.woff2) format('woff2'); }"), 'holds a declaration a font face does not take from Google Fonts');
+});
+
+test('fonts (google): an answer that is not the file is not read to its end: the connection is closed, and the warning says why', { timeout: 60_000 }, async () => {
+  const p = project(null);
+  const endless = endlessRedirect('/elsewhere');
+  const server = await startRegistry({ '/': endless.route });
+  // the one request of this run goes to the server above in place of fonts.googleapis.com
+  const real = https.request;
+  let asked = 0;
+  https.request = ((_url: string, options: http.RequestOptions, on: (res: http.IncomingMessage) => void) => {
+    asked++;
+    return http.request(`${server.base}/`, options, on);
+  }) as typeof real;
+  syncBuiltinESMExports();
+  try {
+    const r = await compile(p.file('Label.tsx'), { targets: ['vue'], typecheck: false, fonts: { cache: p.cache } });
+    assert.equal(asked, 1);
+    assert.ok(r.targets[0]?.diagnostics.some((d) => d.code === 'next-font' && /answered 302 \(a redirect, not followed\)/.test(d.message)), JSON.stringify(r.targets[0]?.diagnostics));
+    const until = Date.now() + 3000;
+    while (!endless.closed() && Date.now() < until) await new Promise((done) => setTimeout(done, 20));
+    assert.equal(endless.closed(), true, `the server is still sending: ${Math.round(endless.sent() / 2 ** 20)} MB so far`);
+  } finally {
+    https.request = real;
+    syncBuiltinESMExports();
+    await server.close();
+    p.remove();
+  }
 });

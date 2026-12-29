@@ -24,7 +24,7 @@ export function vueSlotFiles(conversion: object, path: string): EmittedFile[] {
  * child's (`[slot, child]`, the child's declarations last), and of the other attributes only those the child does not
  * set itself.
  */
-const VUE_SLOT_SOURCE = `import { cloneVNode, Comment, defineComponent, Fragment, isVNode, Text, type VNode } from 'vue';
+const VUE_SLOT_SOURCE = `import { cloneVNode, Comment, defineComponent, Fragment, isVNode, normalizeClass, Text, type VNode } from 'vue';
 
 /** The nodes a slot renders, through fragments (\`v-for\`, \`<template>\`), without comments or blank text. */
 function rendered(nodes: unknown[]): VNode[] {
@@ -51,12 +51,16 @@ export const Slot = defineComponent({
       if (!child || nodes.length > 1 || child.type === Text) return null;
       const own: Record<string, unknown> = child.props ?? {};
       const extra: Record<string, unknown> = {};
+      const classes = normalizeClass([attrs.class, own.class]);
       for (const [key, value] of Object.entries(attrs)) {
-        if (key === 'class' || /^on[A-Z]/.test(key)) extra[key] = value;
+        if (key === 'class') continue;
+        if (/^on[A-Z]/.test(key)) extra[key] = value;
         else if (key === 'style') extra.style = [value, own.style];
         else if (!(key in own)) extra[key] = value;
       }
-      return cloneVNode(child, extra, true);
+      const drawn = cloneVNode(child, extra, true);
+      if (classes) drawn.props = { ...drawn.props, class: classes };
+      return drawn;
     };
   },
 });

@@ -1,0 +1,10 @@
+:root { --ink: #1c1917; --brand: #0d9488; --gap: 12px; }
+.card { background: white; color: var(--ink); border-radius: 12px; padding: var(--gap); }
+.card > h3 { font-size: 18px; margin: 0 0 4px; }
+.card p { color: #57534e; line-height: 1.5; }
+.card p strong { color: var(--ink); }
+.card footer { display: flex; gap: 8px; margin-top: var(--gap); font-size: 13px; }
+.card footer > * + * { color: var(--brand); }
+.card.featured { background: var(--brand); color: white; }
+.card.featured p, .card.featured p strong { color: #ccfbf1; }
+.card.featured footer > * + * { color: inherit; font-weight: bold; }

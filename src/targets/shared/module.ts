@@ -9,6 +9,7 @@ import type { TypeResolver } from '../../ir/types.js';
 import type { TypeOracle } from '../../ir/oracle.js';
 import { mapReactTypes, markReactTypes19, motionTypeAlias, reactAlias, type TypeImport } from './react-types.js';
 import { carryNextFonts } from '../../fonts/index.js';
+import { isCssModule, isSheet } from '../../analyzer/sheets.js';
 
 /** Everything an emitter needs to place imports: the project, the layouts of every compiled file, diagnostics. */
 export interface WebContext {
@@ -28,6 +29,9 @@ export interface WebContext {
   /** where a helper file written once per conversion goes (`motion-action.ts`): its name, unless a file of the output has it */
   helperPath?: (name: string) => string;
 }
+
+/** What next/image takes and an `<img>` has no use for. */
+export const NEXT_IMAGE_ONLY = /^(?:priority|quality|placeholder|blurDataURL|loader|unoptimized|fill|sizes)$/;
 
 /** Per-module facts the emitters share: names imported from react, next/font loaders, next/image and next/link. */
 export interface ModuleFacts {
@@ -146,7 +150,7 @@ export function addOriginalImport(decl: t.ImportDeclaration, set: ImportSet, out
     return;
   }
   const resolved = resolveLocal(ctx.sourceFile, source, ctx.project);
-  const kind = resolved ? (source.endsWith('.css') ? 'css' : 'local') : classifyImport(source);
+  const kind = resolved ? (isSheet(source) ? 'css' : 'local') : classifyImport(source);
   const isType = (s: t.Node): boolean => decl.importKind === 'type' || (t.isImportSpecifier(s) && s.importKind === 'type');
   switch (kind) {
     case 'react':
@@ -159,7 +163,13 @@ export function addOriginalImport(decl: t.ImportDeclaration, set: ImportSet, out
         const layout = ctx.layoutOf(resolved);
         // its rules are in the importing component's own <style>
         if (layout?.kind === 'inlined-style') return;
-        set.side(importPath(outPath, layout?.modulePath ?? source));
+        const path = importPath(outPath, layout?.modulePath ?? source);
+        // the classes of a CSS module, which Vite gives as a default export
+        for (const s of isCssModule(source) ? decl.specifiers : []) {
+          if (t.isImportSpecifier(s)) set.named(path, t.isIdentifier(s.imported) ? s.imported.name : s.imported.value, s.local.name);
+          else set.defaultImport(path, s.local.name);
+        }
+        if (!decl.specifiers.length || !isCssModule(source)) set.side(path);
       } else set.side(source);
       return;
     }
@@ -331,6 +341,8 @@ export function transformModuleBody(stmts: t.Statement[], ctx: WebContext, facts
   // F5: names the module binds, so the import of a carried font takes a free one
   const fontNames = new Set<string>(facts.nextFonts.size ? [...facts.nextFonts.keys(), ...stmts.flatMap((s) => Object.keys(t.getOuterBindingIdentifiers(s)))] : []);
   for (const original of stmts) {
+    // `declare module 'react' { … }` adds to React's own types (a tag of JSX, a property of a style); the output has none of them
+    if (t.isTSModuleDeclaration(original) && t.isStringLiteral(original.id, { value: 'react' })) continue;
     let stmt = t.cloneNode(original, true);
     const taken = containsJSX(stmt) ? (facts.moduleMarkup?.(original) ?? null) : null;
     if (taken && !containsJSX(taken)) stmt = taken;
@@ -454,13 +466,21 @@ export function namesIn(nodes: t.Node[], into: Set<string> = new Set()): Set<str
   return into;
 }
 
-/** Whether a type names only the file's own types, keywords and literals (`SortKey`, `'a' | 'b'`, `Item[]`). */
-export function ownTypeOnly(type: t.TSType, own: Set<string> | undefined): boolean {
+/** Types of the language itself that are made of others. */
+const MADE_OF = new Set(['Record', 'Partial', 'Required', 'Readonly', 'Pick', 'Omit', 'Exclude', 'Extract', 'NonNullable', 'Array', 'ReadonlyArray']);
+const WORDS = /^TS(?:Union|Array|Tuple|Parenthesized|Literal|String|Number|Boolean|Null|Undefined|Any|Unknown|Object|BigInt|IndexedAccess|TypeOperator|NamedTuple)(?:Type|Keyword|Member)?$/;
+
+/**
+ * Whether a type names only the file's own types, keywords and literals (`SortKey`, `'a' | 'b'`, `Item[]`), and with
+ * `values` also those of what the file has at its top (`keyof typeof LABELS`).
+ */
+export function ownTypeOnly(type: t.TSType, own: Set<string> | undefined, values?: ReadonlySet<string>): boolean {
   let ok = true;
   t.traverseFast(type, (n) => {
     if (!ok || !t.isNode(n) || !n.type.startsWith('TS')) return;
-    if (t.isTSTypeReference(n)) ok = t.isIdentifier(n.typeName) && !n.typeParameters && !!own?.has(n.typeName.name);
-    else if (!(t.isTSUnionType(n) || t.isTSArrayType(n) || t.isTSParenthesizedType(n) || t.isTSLiteralType(n) || t.isTSStringKeyword(n) || t.isTSNumberKeyword(n) || t.isTSBooleanKeyword(n) || t.isTSNullKeyword(n) || t.isTSUndefinedKeyword(n))) ok = false;
+    if (t.isTSTypeReference(n)) ok = t.isIdentifier(n.typeName) && (n.typeParameters ? MADE_OF.has(n.typeName.name) : !!own?.has(n.typeName.name));
+    else if (t.isTSTypeQuery(n)) ok = t.isIdentifier(n.exprName) && !n.typeParameters && !!values?.has(n.exprName.name);
+    else ok = t.isTSTypeParameterInstantiation(n) || WORDS.test(n.type);
   });
   return ok;
 }

@@ -34,7 +34,8 @@ test('a state setter returned by name is a setter function on Vue, Svelte and An
     const code = (target: string): string => r.targets.find((x) => x.target === target)?.files.map((f) => f.contents).join('\n') ?? '';
     assert.match(code('vue'), /set: \(next: typeof value\.value \| \(\(previous: typeof value\.value\) => typeof value\.value\)\) =>\s*\(value\.value = typeof next === 'function' \? next\(value\.value\) : next\)/);
     assert.match(code('svelte'), /set: \(next: typeof value \| \(\(previous: typeof value\) => typeof value\)\) =>\s*\(value = typeof next === 'function' \? next\(value\) : next\)/);
-    assert.match(code('angular'), /set: \(next: string\) => value\.set\(next\)/);
+    // (React's setter takes a function of the previous value too, and a caller may hand it one)
+    assert.match(code('angular'), /set: \(next: string \| \(\(previous: string\) => string\)\) =>\s*value\.update\(\(previous\) => \(typeof next === 'function' \? next\(previous\) : next\)\)/);
   } finally {
     p.remove();
   }

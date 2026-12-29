@@ -94,7 +94,7 @@ test('a prop named as a module function, a hook\'s setter given to ref, a callba
     assert.doesNotMatch(file(svelte, /EntryLabel\.svelte$/), /import \{[^}]*\btext\b/);
     assert.match(file(vue, /EntryBox\.vue$/), /import \{ assignRef, text, useWidth \} from '\.\/Entry\.vue';/);
     // a hook's setter given to ref is a callback ref
-    assert.match(file(svelte, /EntryBox\.svelte$/), /\{@attach \(node\) => \{ const set: \(el: HTMLDivElement \| null\) => void = setEl; set\(node\); return \(\) => set\(null\); \}\}/);
+    assert.match(file(svelte, /EntryBox\.svelte$/), /\{@attach \(node\) => \{ const set: \(el: HTMLDivElement \| null\) => void = setEl; untrack\(\(\) => set\(node\)\); return \(\) => set\(null\); \}\}/);
     assert.doesNotMatch(file(svelte, /EntryBox\.svelte$/), /setEl\.current/);
     // ForwardedRef<T>: a callback, a box or null
     assert.match(file(ng, /entry\.ts$/), /ref:\s*\|\s*\(\(instance: T \| null\) => void\)\s*\|\s*\{\s*current: T \| null;\s*\}\s*\|\s*null\s*\|\s*undefined/);

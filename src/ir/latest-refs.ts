@@ -141,10 +141,17 @@ function writes(fn: FunctionIR, name: string, roots: t.Node[]): boolean {
   return found;
 }
 
+/** The reads written here in place of `name.current`: they give the newest value even in code that belongs to an older render. */
+export const LATEST_READS = new WeakSet<t.Node>();
+
 /** Each `name.current` under the items reads `value` instead. */
 function swap(fn: FunctionIR, name: string, value: t.Expression, node: t.Node): t.Node {
   return transform(node, (n) => {
-    if (t.isMemberExpression(n) && !n.computed && t.isIdentifier(n.object) && fn.refs.get(n.object) === name && t.isIdentifier(n.property, { name: 'current' })) return cloneWithRefs(value, fn);
+    if (t.isMemberExpression(n) && !n.computed && t.isIdentifier(n.object) && fn.refs.get(n.object) === name && t.isIdentifier(n.property, { name: 'current' })) {
+      const read = cloneWithRefs(value, fn);
+      LATEST_READS.add(read);
+      return read;
+    }
     return null;
   });
 }

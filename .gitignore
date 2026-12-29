@@ -10,3 +10,4 @@ dist-*/
 .benchmark/
 .typecheck-virtual/
 .ng-virtual/
+.ui-sdk-unit-*/

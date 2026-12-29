@@ -121,7 +121,8 @@ test('headless cores (Angular): the slider under a DirectionProvider (radix-ng\'
 test('headless cores (Angular): shadcn\'s AlertDialog with Button asChild over its parts stays refused, located', async () => {
   const r = await convert('AlertDialog', 'angular');
   const errors = r.diagnostics.filter((d) => d.severity === 'error');
-  assert.ok(errors.some((d) => d.code === 'as-child' && d.line !== undefined), loud(r).join('\n'));
+  // (the Button takes asChild; the part of the dialog that is its own button is what cannot become another element)
+  assert.ok(errors.some((d) => d.code === 'radix-prop' && /asChild/.test(d.message) && d.line !== undefined), loud(r).join('\n'));
   assert.equal(r.status, 'unsupported');
 });
 

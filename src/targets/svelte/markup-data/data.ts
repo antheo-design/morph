@@ -2,6 +2,7 @@ import * as t from '@babel/types';
 import type { ComponentIR, FragmentDef, KeptMarkup, ModuleIR, TNode } from '../../../ir/model.js';
 import { lowerModuleFragments } from '../../../ir/lower.js';
 import type { WebContext } from '../../shared/module.js';
+import { reactValues, runtimeReadsIn } from '../../shared/react-values.js';
 import { MARKUP_ELEMENT_TYPE, MARKUP_TYPE, MARKUP_VIEW, useMarkupHelper } from './helper.js';
 import { markupTypes, planSites } from './sites.js';
 
@@ -141,9 +142,11 @@ export class MarkupData {
 
   /**
    * Names the source declares that the Svelte script does not: render helpers written as snippets or inlined, markup
-   * values, module markup, kept values not written. Code that reads one cannot run as script.
+   * values, module markup, kept values not written, and what React does with its elements (`cloneElement`, `Children`).
+   * Code that reads one cannot run as script.
    */
   private templateOnly(roots: t.Node[]): boolean {
+    if (runtimeReadsIn(roots, reactValues(this.mod)).size) return true;
     const jsx = this.mod.moduleJsx;
     const names = new Set([
       ...this.comp.fragments.map((f) => f.name),

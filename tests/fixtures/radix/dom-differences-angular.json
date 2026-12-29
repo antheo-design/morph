@@ -1374,5 +1374,8 @@
         "actual": "open"
       }
     ]
+  },
+  "Popover": {
+    "differences": []
   }
 }

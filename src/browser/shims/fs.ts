@@ -43,9 +43,18 @@ export function realpathSync(p: string): string {
   return normalizeAbsolute(p);
 }
 
-export function readdirSync(p: string): string[] {
+export interface BrowserEntry {
+  name: string;
+  isFile(): boolean;
+  isDirectory(): boolean;
+}
+
+export function readdirSync(p: string): string[];
+export function readdirSync(p: string, options: { withFileTypes: true }): BrowserEntry[];
+export function readdirSync(p: string, options?: { withFileTypes?: boolean }): string[] | BrowserEntry[] {
   if (!isVfsDir(p)) throw noEntry(p, 'scandir');
-  return listVfsDir(p);
+  const names = listVfsDir(p);
+  return options?.withFileTypes ? names.map((name) => ({ name, isFile: () => isVfsFile(`${p}/${name}`), isDirectory: () => isVfsDir(`${p}/${name}`) })) : names;
 }
 
 export const writeFileSync = (): never => readOnly('writeFileSync');

@@ -1,31 +1,41 @@
 import * as t from '@babel/types';
-import { childAt, setChildAt } from '../../ir/walk.js';
+import { childAt, setChildAt, trimBlank } from '../../ir/walk.js';
+import { childrenTests } from '../shared/markup-tests.js';
 import type { Diagnostic, EmittedFile } from '../../types.js';
+import { readsLiveMember } from '../../ir/hook-reads.js';
 import type { AttrNode, ComponentIR, ContextRef, ElementNode, FunctionIR, HookIR, KeptMarkup, ModuleIR, ScriptItem, TNode } from '../../ir/model.js';
 import { parseSource } from '../../analyzer/parse.js';
 import { resolveLocal } from '../../analyzer/deps.js';
 import { assertPaths, containsJSX, nonNullFacts, patternNames, unwrap } from '../../ir/lower.js';
 import { isDomEventProp } from '../../ir/dom.js';
-import { KEPT_CASTS, bindingsUsed, cloneWithRefs, renameFree, rewrite, stripTypes, transform, writesState } from '../../ir/rewrite.js';
+import { KEPT_CASTS, bindingsUsed, cloneWithRefs, givesNothing, renameFree, rewrite, stripTypes, transform, writesState } from '../../ir/rewrite.js';
+import { textForm } from '../shared/text-form.js';
 import { isStringy, isUnitless, numericLiteral, reactStyleValue, styleKey, unitlessSource } from '../../ir/style.js';
 import { ImportSet, importPath, keepProvidersFiled, type ModuleLayout } from '../shared/layout.js';
+import { dispatchParams, reducerArguments, reducerTypes } from '../shared/reducer.js';
+import { isPageGlobal, moduleNames, throughWindow } from '../shared/page-globals.js';
 import { markupNames, pruneUnused, wordsIn } from '../shared/prune.js';
 import { isElementTest, reactRuntimeReads, reactValues, replaceElementTests, reportReactRuntime } from '../shared/react-values.js';
 import { renderFunction, renderHelperValue } from './render-fn.js';
 import { writeMarkup, type HContext } from './render-fn/h.js';
 import { MARKUP_NODES_SOURCE, buildsModuleElements, planElementBuilders } from './module-builders.js';
-import { expandUse } from '../shared/inline.js';
+import { childrenWhile, givenBothWays } from '../shared/given-children.js';
+import { expandUse, templateExpressions } from '../shared/inline.js';
+import { childNodes } from '../angular/walk.js';
 import { childrenPassedOn, forwardedRefRead } from '../shared/forwarded-values.js';
-import { addOriginalImport, moduleFacts, namesIn, ownTypeOnly, rewriteImportTypes, rewriteReexport, transformModuleBody, type ModuleFacts, type WebContext } from '../shared/module.js';
+import { addOriginalImport, moduleFacts, namesIn, NEXT_IMAGE_ONLY, ownTypeOnly, rewriteImportTypes, rewriteReexport, transformModuleBody, type ModuleFacts, type WebContext } from '../shared/module.js';
 import { bareExpression, holdsMotionValue } from '../shared/motion-hooks.js';
 import { inheritedAttrType, mapReactTypes, type TypeImport } from '../shared/react-types.js';
-import { NameAllocator, buildCore, cutLeftoverJsx, moduleLets, moduleSetters, orNull, reactiveDeps, refHolds, routeModuleWrites, replaceReturns, returnsValue, trimTrailingReturn, typedCall, type CoreModule } from '../shared/script.js';
+import { NameAllocator, asTuple, buildCore, cutLeftoverJsx, moduleLets, moduleSetters, namesBeside, orNull, reactiveDeps, refHolds, routeModuleWrites, replaceReturns, returnsValue, trimTrailingReturn, typedCall, type CoreModule } from '../shared/script.js';
 import { SVG_TAGS, VOID_TAGS, componentStyle, escapeAttr, escapeText, genericsAttr, innerHtmlWarning, printExpr, printProgram } from '../shared/markup.js';
 import { vueMotionAttrs } from './motion.js';
 // M2: the line a bare layout or drag prop is reported at
 import { DRAG_PROPS, elementLine, layoutDragParams } from '../shared/motion-layout.js';
 import { VUE_DRAG, VUE_LAYOUT, VUE_LAYOUT_FILE, useVueLayout } from './motion-layout.js';
 import { VUE_SLOT, VUE_SLOT_FILE, useVueSlot } from './slot.js';
+import { CONTROLLED_FILE, DEFAULT_VALUE_FILE, useFieldFile, type FieldFile } from '../shared/field-helpers.js';
+import { givenValue, heldOf, isGiven, isStill, passedChange, startsOn } from '../shared/fields.js';
+import { VUE_CONTROLLED, VUE_DEFAULT_CHECKED, VUE_DEFAULT_VALUE } from './fields.js';
 import { VUE_MARKUP_ARGS, VUE_MARKUP_ARGS_FILE, useVueMarkupArgs } from './markup-args.js';
 import { PRESS_FOCUS_LISTENER, PRESS_FOCUS_SOURCE, RADIX_PROPS_SOURCE, vueRadixPart, vueRadixRenames, vueRadixRestType } from './radix/index.js';
 import { readsPage } from '../shared/portal.js';
@@ -35,10 +45,10 @@ import { writeFragmentsInPlace } from '../shared/fragments.js';
 import { fragmentSource } from '../../ir/fragment-source.js';
 import { contextModuleBody, defaultName, guardedContext, inlineDefault, linkContexts } from '../shared/context.js';
 import { contextOfRead } from '../../ir/contexts.js';
-import { childComponent, domElementType, forwardedElement, forwardsElement, handleMemberNamesAcross, handleMembers, handleProblem, handleType, handleValue, passesHandle, passesHandleEach, readsReactive } from '../shared/handles.js';
+import { childComponent, domElementType, forwardedElement, forwardsElement, handleMemberNamesAcross, handleMembers, handleProblem, handleType, handleValue, isAlwaysDrawn, passesHandle, passesHandleEach, readsReactive } from '../shared/handles.js';
 import { propWrites } from '../shared/prop-writes.js';
 import { vueDomEvent } from './events.js';
-import { settlesLikeReact } from '../shared/ref-callback.js';
+import { callbackRefDeps, settlesLikeReact } from '../shared/ref-callback.js';
 import { isUiSdkPartTag } from '../../ir/ui-sdk.js';
 
 const VUE_APIS = ['ref', 'computed', 'watch', 'watchEffect', 'watchPostEffect', 'onMounted', 'onUnmounted', 'useAttrs', 'useId', 'useSlots', 'reactive', 'inject', 'provide', 'shallowRef'] as const;
@@ -52,7 +62,7 @@ export const VUE_PROP_RENAMES = new Map([['className', 'class']]);
 /** Script-side emission shared by components and composables. */
 class VueScript {
   readonly vue = new Map<VueApi, string>();
-  readonly helpers = new Set<'toPx' | 'toStyle' | 'slotText' | 'selectDefault' | 'radixProps' | 'focusOnPress' | 'slotChildren' | 'markupChild' | 'markupNodes' | 'domProps'>();
+  readonly helpers = new Set<'listRef' | 'callbackRef' | 'toPx' | 'toStyle' | 'slotText' | 'selectDefault' | 'radixProps' | 'focusOnPress' | 'slotChildren' | 'markupChild' | 'markupNodes' | 'domProps'>();
   readonly typeImports: TypeImport[] = [];
   readonly cores: { module: CoreModule; name: string }[] = [];
   readonly imports = new ImportSet();
@@ -144,19 +154,17 @@ class VueScript {
   private item(item: ScriptItem): t.Statement[] {
     const b = (name: string) => this.ir.bindings.get(name);
     switch (item.kind) {
+      // React state is only ever replaced by its setter, and holds the very object it was given. A `ref` gives back a proxy of
+      // it, so `selected === item` would be false for the item that was selected. (One that is changed in place all the same is
+      // looked into: see ir/changed-in-place)
       case 'state':
-        return [this.constDecl(item.name, typedCall(this.api('ref'), this.type(item.type), item.init ? [this.r(item.init)] : []))];
+        return [this.constDecl(item.name, typedCall(this.api(item.plain || item.deep ? 'ref' : 'shallowRef'), this.type(item.type), item.init ? [this.r(item.init)] : []))];
       case 'reducer': {
-        const action = t.identifier('action');
-        if (t.isIdentifier(item.reducer)) {
-          action.typeAnnotation = t.tsTypeAnnotation(
-            t.tsIndexedAccessType(t.tsTypeReference(t.identifier('Parameters'), t.tsTypeParameterInstantiation([t.tsTypeQuery(t.identifier(item.reducer.name))])), t.tsLiteralType(t.numericLiteral(1))),
-          );
-        }
+        const types = reducerTypes(item);
         const value = t.memberExpression(t.identifier(item.name), t.identifier('value'));
         return [
-          this.constDecl(item.name, t.callExpression(t.identifier(this.api('ref')), [this.r(item.init)])),
-          t.functionDeclaration(t.identifier(item.dispatch), [action], t.blockStatement([t.expressionStatement(t.assignmentExpression('=', value, t.callExpression(this.r(item.reducer), [t.cloneNode(value), t.identifier('action')])))])),
+          this.constDecl(item.name, typedCall(this.api(item.plain || item.deep ? 'ref' : 'shallowRef'), this.type(types.state), [this.r(item.init)])),
+          t.functionDeclaration(t.identifier(item.dispatch), dispatchParams(types), t.blockStatement([t.expressionStatement(t.assignmentExpression('=', value, t.callExpression(this.r(item.reducer), reducerArguments(t.cloneNode(value), types))))])),
         ];
       }
       case 'ref': {
@@ -426,7 +434,7 @@ class VueScript {
       const binding = this.ir.bindings.get(name);
       if (binding && (binding.kind === 'prop' || binding.kind === 'state' || binding.kind === 'reducer' || binding.kind === 'propsObject' || (binding.kind === 'derived' && binding.reactive))) return true;
     }
-    return false;
+    return readsLiveMember(e, this.ir);
   }
 
   /**
@@ -479,16 +487,7 @@ class VueScript {
 
   /** A hook called with reactive values receives them once (composables run once per component). */
   checkHookArgs(call: t.CallExpression, hook: string): void {
-    const reactiveIn = (e: t.Node): boolean => {
-      if (t.isFunction(e)) return false;
-      if (t.isObjectExpression(e)) return e.properties.some((p) => (t.isObjectProperty(p) ? reactiveIn(p.value) : t.isSpreadElement(p) ? reactiveIn(p.argument) : false));
-      for (const name of bindingsUsed(e, this.ir)) {
-        const binding = this.ir.bindings.get(name);
-        if (binding && (binding.kind === 'prop' || binding.kind === 'state' || binding.kind === 'reducer' || binding.kind === 'propsObject' || (binding.kind === 'derived' && binding.reactive))) return true;
-      }
-      return false;
-    };
-    if (call.arguments.some((a) => reactiveIn(a))) {
+    if (call.arguments.some((a) => this.readsReactive(a))) {
       this.warn('hook-args-once', `${hook}() is called with reactive values; a composable reads its arguments once, so later prop or state changes do not reach it.`);
     }
   }
@@ -505,9 +504,14 @@ class VueScript {
       out.push(this.constDecl(source, this.computed(init, null)));
       read = t.memberExpression(t.identifier(source), t.identifier('value'));
     }
-    const simple = (t.isObjectPattern(pattern) && pattern.properties.every((p) => t.isObjectProperty(p) && t.isIdentifier(p.key) && !p.computed && (t.isIdentifier(p.value) || (t.isAssignmentPattern(p.value) && t.isIdentifier(p.value.left))))) || (t.isArrayPattern(pattern) && pattern.elements.every((el) => el === null || t.isIdentifier(el)));
+    const { oracle, sourceFile } = this.ctx;
+    // `a ?? 5` is a default of `a` where it is never null
+    const isDefaulted = (p: t.Node): boolean => t.isAssignmentPattern(p) && t.isIdentifier(p.left) && !!oracle && !oracle.mayBeNull(sourceFile, p.left.loc);
+    const simple = t.isObjectPattern(pattern)
+      ? pattern.properties.every((p) => t.isObjectProperty(p) && t.isIdentifier(p.key) && !p.computed && (t.isIdentifier(p.value) || isDefaulted(p.value)))
+      : t.isArrayPattern(pattern) && pattern.elements.every((el) => el === null || t.isIdentifier(el)) && oracle?.takenApart(sourceFile, pattern.loc) === 'list';
     if (!simple) {
-      // rest, nested or defaulted shapes: each name re-destructures the source
+      // rest, nested or defaulted shapes, and what is no list: each name re-destructures the source
       for (const name of names) {
         const body = t.blockStatement([t.variableDeclaration('const', [t.variableDeclarator(t.cloneNode(pattern, true), t.cloneNode(read))]), t.returnStatement(t.identifier(name))]);
         out.push(this.constDecl(name, this.computed(body, null)));
@@ -551,16 +555,17 @@ class VueScript {
     const deps = item.deps;
     if (item.phase === 'render') return [t.expressionStatement(t.callExpression(t.identifier(this.api('watchEffect')), [t.arrowFunctionExpression([], body)]))];
     if (deps === null) {
-      const onCleanup = t.identifier('onCleanup');
+      const onCleanup = t.identifier(namesBeside(body)('onCleanup'));
+      const name = namesBeside(body, this.alloc);
       // asked before the returns are rewritten into onCleanup calls
       const uses = returnsValue(body);
-      const cleaned = trimTrailingReturn(replaceReturns(body, (v) => cleanupWith(onCleanup, v, this.alloc)));
+      const cleaned = trimTrailingReturn(replaceReturns(body, (v) => cleanupWith(onCleanup, v, name)));
       return [t.expressionStatement(t.callExpression(t.identifier(this.api('watchPostEffect')), [t.arrowFunctionExpression(uses ? [onCleanup] : [], cleaned)]))];
     }
     const sources = reactiveDeps(deps, this.ir).map((d) => t.arrowFunctionExpression([], this.r(d)));
     if (!sources.length) {
       if (!returnsValue(body)) return [t.expressionStatement(t.callExpression(t.identifier(this.api('onMounted')), [t.arrowFunctionExpression([], body)]))];
-      const cleanup = this.alloc.alloc('cleanup');
+      const cleanup = namesBeside(body, this.alloc)('cleanup');
       const decl = t.identifier(cleanup);
       decl.typeAnnotation = t.tsTypeAnnotation(t.tsUnionType([t.tsParenthesizedType(t.tsFunctionType(null, [], t.tsTypeAnnotation(t.tsVoidKeyword()))), t.tsUndefinedKeyword()]));
       const assigned = trimTrailingReturn(replaceReturns(body, (v) => [t.expressionStatement(t.assignmentExpression('=', t.identifier(cleanup), v))]));
@@ -570,9 +575,10 @@ class VueScript {
         t.expressionStatement(t.callExpression(t.identifier(this.api('onUnmounted')), [t.arrowFunctionExpression([], t.optionalCallExpression(t.identifier(cleanup), [], true))])),
       ];
     }
-    const onCleanup = t.identifier('onCleanup');
+    const onCleanup = t.identifier(namesBeside(body)('onCleanup'));
+    const name = namesBeside(body, this.alloc);
     const uses = returnsValue(body);
-    const cb = trimTrailingReturn(replaceReturns(body, (v) => cleanupWith(onCleanup, v, this.alloc)));
+    const cb = trimTrailingReturn(replaceReturns(body, (v) => cleanupWith(onCleanup, v, name)));
     const source = sources.length === 1 && sources[0] ? sources[0] : t.arrayExpression(sources);
     const watchCall = t.callExpression(t.identifier(this.api('watch')), [
       source,
@@ -705,6 +711,15 @@ class VueScript {
         ),
       );
     }
+    if (this.helpers.has('listRef')) {
+      this.imports.named('vue', 'queuePostFlushCb');
+      this.typeImports.push({ source: 'vue', name: 'ComponentPublicInstance' });
+      out.push(...parse(LIST_REF_SOURCE));
+    }
+    if (this.helpers.has('callbackRef')) {
+      this.typeImports.push({ source: 'vue', name: 'Directive' });
+      out.push(...parse(CALLBACK_REF_SOURCE));
+    }
     if (this.helpers.has('radixProps')) out.push(...parse(RADIX_PROPS_SOURCE));
     if (this.helpers.has('focusOnPress')) out.push(...parse(PRESS_FOCUS_SOURCE));
     if (this.helpers.has('slotText')) {
@@ -736,6 +751,44 @@ class VueScript {
   }
 }
 
+/** A callback ref of React that does more than keep its element. Vue calls a function ref at every update of its component. */
+const CALLBACK_REF_SOURCE = `/** React's callback ref with what it depends on: it gets the element when that comes, null when it goes, and both again when what it depends on is another. */
+const vCallbackRef: Directive<any, [take: (element: any) => void, ...on: unknown[]]> = {
+  mounted: (element, { value: [take] }) => take(element),
+  updated(element, { value, oldValue }) {
+    if (!oldValue || value.every((part, i) => Object.is(part, oldValue[i]))) return;
+    oldValue[0](null);
+    value[0](element);
+  },
+  beforeUnmount: (_, { value: [take] }) => take(null),
+};`;
+
+/**
+ * A ref of React on an element a list draws. Vue puts the elements of a list into an array, and calls a function ref while
+ * it draws, so one that comes in an earlier row is there before the one that goes from a later row is taken out.
+ */
+const LIST_REF_SOURCE = `/**
+ * React's ref on an element of a list: the element is put into it when it comes, once those that go are taken out, and before
+ * the effects that read it. Vue would keep an array of the elements.
+ */
+function listRef(put: (instance: Element | ComponentPublicInstance | null) => void) {
+  const there = new WeakSet<object>();
+  return () => {
+    let own: Element | ComponentPublicInstance | null = null;
+    return (instance: Element | ComponentPublicInstance | null) => {
+      if (!instance) {
+        if (own) there.delete(own);
+        put(null);
+        return;
+      }
+      own = instance;
+      if (there.has(instance)) return;
+      there.add(instance);
+      queuePostFlushCb(Object.assign(() => put(instance), { id: -1 }));
+    };
+  };
+}`;
+
 interface Scope {
   rename: Map<string, t.Expression>;
   /** the types of names a row computed in script gives the template (for functions of them) */
@@ -747,6 +800,16 @@ interface Scope {
   /** the tests of the enclosing v-if branches, outermost first: each held (its branch) or failed (an earlier branch) */
   tests?: { test: t.Expression; holds: boolean }[];
 }
+
+/**
+ * Whether Vue would drop a space that React shows. Its compiler takes out white space at either end of an element, and
+ * between two tags on different lines, where the formatter may well put them; a space in an expression stays.
+ */
+function lostSpace(text: string, before: string | undefined, after: string | undefined): boolean {
+  return /^[ \t\r\n\f]+$/.test(text) && (before === undefined || after === undefined || (before.endsWith('>') && after.startsWith('<')));
+}
+
+const quoted = (space: string): string => `'${space.replace(/[\t\r\n\f]/g, (c) => JSON.stringify(c).slice(1, -1))}'`;
 
 /** Prints one component's template, hoisting long handlers and loop locals into the script. */
 class VueTemplate {
@@ -785,6 +848,63 @@ class VueTemplate {
     return local;
   }
 
+  /** the element whose attributes are written may be drawn by Radix's Slot (ElementNode.asChild) */
+  private isSlot = false;
+
+  /** What a callback ref does with an element, run where Vue sets its own refs: first in the flush after the patch; what goes is let go of at once. */
+  private afterPatch(element: string, body: t.Statement[]): t.Statement[] {
+    this.script.imports.named('vue', 'queuePostFlushCb');
+    return [
+      t.variableDeclaration('const', [t.variableDeclarator(t.identifier('run'), t.arrowFunctionExpression([], t.blockStatement(body)))]),
+      t.ifStatement(
+        t.identifier(element),
+        t.expressionStatement(t.callExpression(t.identifier('queuePostFlushCb'), [t.callExpression(t.memberExpression(t.identifier('Object'), t.identifier('assign')), [t.identifier('run'), t.objectExpression([t.objectProperty(t.identifier('id'), t.numericLiteral(-1))])])])),
+        t.expressionStatement(t.callExpression(t.identifier('run'), [])),
+      ),
+    ];
+  }
+
+  /**
+   * <motion.div> is a component in Vue: its template ref is the component, the element is its $el. Gives what the element's
+   * `ref` is bound to, which puts the element into `ref`.
+   */
+  private motionElement(ref: string, listed: boolean): string {
+    const element = `(instance && '$el' in instance ? instance.$el : instance) as typeof ${ref}.value`;
+    if (listed) return this.listRef(`${ref}.value`, element);
+    const setter = this.script.alloc.alloc(`set${ref.charAt(0).toUpperCase()}${ref.slice(1)}`);
+    this.script.typeImports.push({ source: 'vue', name: 'ComponentPublicInstance' });
+    this.hoisted.push(...parseSource(`function ${setter}(instance: Element | ComponentPublicInstance | null) {\n  ${ref}.value = ${element};\n}`, 'helper.ts').program.body);
+    return setter;
+  }
+
+  /** what fills each ref that stands on something inside a list, by what it does */
+  private readonly listRefs = new Map<string, string>();
+
+  /**
+   * A ref on something a list draws, as the value of `:ref`. Vue collects the elements of a list in an array; React puts
+   * them into the ref one by one (see LIST_REF_SOURCE). `place` is where the element goes, `value` what goes there when it is
+   * not the element (or the instance) itself, read from `instance`.
+   */
+  private listRef(place: string, value = `instance as typeof ${place}`): string {
+    const put = `(instance) => (${place} = ${value})`;
+    const known = this.listRefs.get(put);
+    if (known) return `${known}()`;
+    const base = place.replace(/\W.*$/, '');
+    const name = this.script.alloc.alloc(`set${base.charAt(0).toUpperCase()}${base.slice(1)}`);
+    this.script.alloc.reserve(name);
+    this.script.helpers.add('listRef');
+    this.hoisted.push(...parseSource(`const ${name} = listRef(${put});`, 'helper.ts').program.body);
+    this.listRefs.set(put, name);
+    return `${name}()`;
+  }
+
+  /** A directive of a field, from the conversion's file of its own (targets/vue/fields). */
+  private fieldDirective(file: FieldFile, name: string): void {
+    const { ctx, outPath, imports } = this.script;
+    imports.named(importPath(outPath, ctx.helperPath?.(file) ?? file), name);
+    useFieldFile(ctx.diagnostics, file);
+  }
+
   /** The local name of a reka-ui component (ir/radix), imported once; aliased when the file has the name already. */
   private rekaLocals = new Map<string, string>();
   private rekaLocal(name: string): string {
@@ -800,11 +920,11 @@ class VueTemplate {
   /** A private component written where it is used: its markup, with the caller's directives on it. */
   private inlined(n: ElementNode, comp: ComponentIR, indent: string, scope: Scope, extra: string[]): string {
     for (const name of comp.moduleNames) this.inline.used.add(name);
-    const nodes = expandUse(n, comp, this.comp.refs).flatMap((x) => (x.type === 'fragment' ? x.children : [x]));
+    const nodes = expandUse(n, comp, this.comp.refs, (e) => this.script.ctx.oracle?.typeOfExpression(this.script.ctx.sourceFile, e.loc) ?? null).flatMap((x) => (x.type === 'fragment' ? x.children : [x]));
     const only = nodes.length === 1 ? nodes[0] : undefined;
     if (only?.type === 'element') return this.element(only, indent, scope, extra);
     if (extra.length) return `<template ${extra.join(' ')}>${this.children(nodes, indent, scope)}</template>`;
-    return this.children(nodes, indent, scope).trim();
+    return trimBlank(this.children(nodes, indent, scope));
   }
 
   private expr(e: t.Expression, scope: Scope, test = false): string {
@@ -828,15 +948,38 @@ class VueTemplate {
         rename.set(p.local, t.parenthesizedExpression(t.logicalExpression('??', t.identifier(p.local), slotOf(p.key))));
       }
     }
-    const renamed = renameFree(e, rename);
+    const renamed = renameFree(test ? e : this.slotTests(e, scope, valueTest), rename);
     // the helper exists only if an expression that is printed reads the children as text
     t.traverseFast(renamed, (n) => {
       if (t.isCallExpression(n) && t.isIdentifier(n.callee, { name: 'slotText' })) this.script.helpers.add('slotText');
     });
     const holder = t.expressionStatement(rewrite(renamed, { ir: this.comp, mode: 'vue-template', propRenames: VUE_PROP_RENAMES, setterValue: (setter, fn) => this.setterFunction(setter, fn) }));
     if (this.moduleWrites) for (const n of routeModuleWrites([holder], this.moduleWrites.names, new Set(this.comp.bindings.keys()))) this.moduleWrites.written.add(n);
-    this.templateGlobals(holder.expression, scope);
-    return printExpr(stripTypes(holder.expression, true, (type) => ownTypeOnly(type, this.facts.ownTypes) || domTypeOnly(type, this.facts.reactNames)));
+    holder.expression = this.templateGlobals(holder.expression, scope);
+    return printExpr(stripTypes(holder.expression, true, (type) => ownTypeOnly(type, this.facts.ownTypes, this.script.ctx.moduleOf?.(this.script.ctx.sourceFile)?.moduleJsx.moduleNames) || domTypeOnly(type, this.facts.reactNames)));
+  }
+
+  /**
+   * `className={icon ? 'with' : 'plain'}`: a value whose own tests ask for markup the component was given. It came as a
+   * slot, which the prop of that name does not know of.
+   */
+  private slotTests(e: t.Expression, scope: Scope, valueTest: boolean): t.Expression {
+    const given = this.comp.props.filter((p) => (p.kind === 'children' || (p.kind === 'node' && !valueTest) || !!renderSignature(p.type)) && !scope.rename.has(p.local) && !scope.loopNames.has(p.local));
+    if (!given.some((p) => childrenTests(e, this.comp, p.local).length)) return e;
+    const root = t.expressionStatement(cloneWithRefs(e, this.comp));
+    for (const p of given) {
+      for (const at of childrenTests(root, this.comp, p.local)) {
+        const key = p.kind === 'children' ? 'default' : p.key;
+        const slot = t.isValidIdentifier(key, false) ? t.memberExpression(t.identifier('$slots'), t.identifier(key)) : t.memberExpression(t.identifier('$slots'), t.stringLiteral(key), true);
+        const held = childAt(at.holder, at.key);
+        const read = (Array.isArray(held) && at.index !== null ? held[at.index] : held) as t.Expression;
+        // (as in a test of the markup: text comes as the prop, elements as the slot)
+        const asked = p.kind === 'node' && !renderSignature(p.type) ? t.parenthesizedExpression(t.logicalExpression('??', read, slot)) : slot;
+        if (Array.isArray(held) && at.index !== null) held[at.index] = asked;
+        else setChildAt(at.holder, at.key, asked);
+      }
+    }
+    return root.expression;
   }
 
   /**
@@ -844,14 +987,16 @@ class VueTemplate {
    * loop): a Vue template sees only the component and a short list of globals, so each becomes a binding of the setup
    * script that holds the page's own (see VueScript.globalAliases).
    */
-  private templateGlobals(e: t.Expression, scope: Scope): void {
+  private templateGlobals(given: t.Expression, scope: Scope): t.Expression {
     const declared = new Set<string>([...scope.loopNames, ...scope.rename.keys()]);
-    t.traverseFast(e, (n) => {
+    t.traverseFast(given, (n) => {
       const names = t.isFunction(n) ? n.params.flatMap((p) => Object.keys(t.getBindingIdentifiers(p))) : t.isVariableDeclarator(n) ? Object.keys(t.getBindingIdentifiers(n.id)) : t.isCatchClause(n) && n.param ? Object.keys(t.getBindingIdentifiers(n.param)) : [];
       names.forEach((x) => declared.add(x));
     });
-    const mod = this.script.ctx.moduleOf?.(this.script.ctx.sourceFile) ?? null;
-    const moduleNames = new Set<string>([...(mod?.moduleJsx.moduleNames ?? []), ...(mod?.imports.flatMap((d) => d.specifiers.map((s) => s.local.name)) ?? []), ...(mod?.moduleBody.flatMap((s) => Object.keys(t.getOuterBindingIdentifiers(s))) ?? []), ...(mod?.components.map((c) => c.name) ?? []), ...(mod?.hooks.map((h) => h.name) ?? [])]);
+    const mod = this.script.ctx.moduleOf?.(this.script.ctx.sourceFile);
+    const ofModule = mod ? moduleNames(mod) : new Set<string>();
+    const isOwn = (name: string): boolean => declared.has(name) || ofModule.has(name) || this.comp.bindings.has(name);
+    const e = throughWindow(given, isOwn);
     t.traverse(e, (n, ancestors) => {
       if (!t.isIdentifier(n)) return;
       const parent = ancestors[ancestors.length - 1]?.node;
@@ -860,9 +1005,10 @@ class VueTemplate {
       if (parent && (t.isTSTypeReference(parent) || t.isTSQualifiedName(parent))) return;
       if (ancestors.some(({ node }) => t.isTSType(node))) return;
       const name = n.name;
-      if (declared.has(name) || moduleNames.has(name) || this.comp.bindings.has(name) || this.comp.refs.get(n) || VUE_TEMPLATE_GLOBALS.has(name)) return;
-      if ((BROWSER_GLOBALS.has(name) || name in globalThis) && !NODE_ONLY.has(name)) this.script.globalAliases.add(name);
+      if (isOwn(name) || this.comp.refs.get(n) || VUE_TEMPLATE_GLOBALS.has(name)) return;
+      if (isPageGlobal(name)) this.script.globalAliases.add(name);
     });
+    return e;
   }
 
   private attr(name: string, e: t.Expression, scope: Scope): string {
@@ -1547,7 +1693,7 @@ class VueTemplate {
       // a name of the component lowering left out of its bindings resolves only when the code declares it itself (a
       // kept value's own name)
       if (own) return this.comp.bindings.has(own) || helpers.has(own) || (own === id.name && declaredHere.has(own));
-      return known.has(id.name) || (!this.comp.bindings.has(id.name) && (id.name in globalThis || BROWSER_GLOBALS.has(id.name)));
+      return known.has(id.name) || (!this.comp.bindings.has(id.name) && isPageGlobal(id.name));
     };
     let unknown = false;
     const visit = (n: t.Node, parent: t.Node | null): void => {
@@ -1673,7 +1819,8 @@ class VueTemplate {
       // React, where it was written inside the branch): its reads of those paths state it
       const fn = scope.facts?.size ? cloneWithRefs(written, this.comp) : written;
       if (scope.facts?.size) assertPaths(fn.body, scope.facts);
-      const body = t.isBlockStatement(fn.body) ? fn.body : t.blockStatement([t.expressionStatement(fn.body)]);
+      // what a component's callback gives back is the component's to use (`await onCreate(name)`)
+      const body = t.isBlockStatement(fn.body) ? fn.body : t.blockStatement([listener || givesNothing(fn.body, this.comp) || this.isVoid(fn.body) ? t.expressionStatement(fn.body) : t.returnStatement(fn.body)]);
       const decl = t.functionDeclaration(t.identifier(name), fn.params, body, false, fn.async);
       this.hoisted.push(this.script.r(decl));
       return name;
@@ -1681,6 +1828,24 @@ class VueTemplate {
     // a listener that only calls (`() => toggle(row.id)`) is an inline statement in Vue: `@click="toggle(row.id)"`
     if (listener && t.isArrowFunctionExpression(written) && !written.params.length && !written.async && (t.isCallExpression(written.body) || t.isOptionalCallExpression(written.body) || t.isAssignmentExpression(written.body))) return this.expr(written.body, scope);
     return this.expr(e, scope);
+  }
+
+  /** Whether React's types say an expression gives nothing (`void`). */
+  private isVoid(e: t.Expression): boolean {
+    const { oracle, sourceFile } = this.script.ctx;
+    const type = e.loc ? (oracle?.typeOfExpression(sourceFile, e.loc) ?? null) : null;
+    return t.isTSVoidKeyword(type) || t.isTSUndefinedKeyword(type);
+  }
+
+  /** A value as the text React draws for it. */
+  private shown(e: t.Expression, scope: Scope): string {
+    const form = textForm(e, this.script.ctx);
+    const value = this.expr(e, scope);
+    // (in the branch of `typeof count === 'number'` it is no boolean)
+    const isNumber = (scope.tests ?? []).some(({ test, holds }) => holds && t.isBinaryExpression(test, { operator: '===' }) && t.isUnaryExpression(test.left, { operator: 'typeof' }) && t.isStringLiteral(test.right, { value: 'number' }) && t.isNodesEquivalent(unwrap(test.left.argument), unwrap(e)));
+    if (form === 'boolean') return isNumber ? value : `typeof ${value} === 'boolean' ? '' : ${value}`;
+    if (form === 'mixed-list') return `${value}?.filter((x) => typeof x !== 'boolean').join('')`;
+    return form ? `${/^[\w$.[\]()]+$/.test(value) ? value : `(${value})`}${form === 'maybe-list' ? '?.' : '.'}join('')` : value;
   }
 
   private isElementish(n: TNode): boolean {
@@ -1696,7 +1861,8 @@ class VueTemplate {
     if (flat.every((n) => this.isElementish(n))) {
       return flat.map((n) => `\n${inner}${this.node(n, inner, scope)}`).join('') + `\n${indent}`;
     }
-    return flat.map((n) => this.node(n, indent, scope)).join('');
+    const parts = flat.map((n) => this.node(n, indent, scope));
+    return parts.map((part, i) => (flat[i]!.type === 'text' && lostSpace(part, parts[i - 1], parts[i + 1]) ? `{{ ${quoted(part)} }}` : part)).join('');
   }
 
   node(n: TNode, indent: string, scope: Scope, extra: string[] = []): string {
@@ -1727,11 +1893,11 @@ class VueTemplate {
           if (n.markup === 'element') return `<component :is="${value}" />`;
           return `<component :is="${value}" v-if="typeof ${value} === 'function'" /><template v-else>{{ ${this.expr(n.expr, scope)} }}</template>`;
         }
-        return `{{ ${this.expr(n.expr, scope)} }}`;
+        return `{{ ${this.shown(n.expr, scope)} }}`;
       }
       case 'fragment':
         if (extra.length) return `<template ${extra.join(' ')}>${this.children(n.children, indent, scope)}</template>`;
-        return this.children(n.children, indent, scope).trim();
+        return trimBlank(this.children(n.children, indent, scope));
       case 'element':
         return this.element(n, indent, scope, extra);
       case 'if':
@@ -1741,6 +1907,7 @@ class VueTemplate {
       case 'slot':
         return this.slot(n, indent, scope, extra);
       case 'keyed': {
+        if (this.stepIn.delete(n)) return `<template v-if="true">${this.node(n, indent, scope, extra)}</template>`;
         const only = n.children.length === 1 ? n.children[0] : undefined;
         const keyAttr = this.attr('key', n.key, scope);
         if (only && only.type === 'element') return this.element(only, indent, scope, [...extra, keyAttr]);
@@ -1753,6 +1920,20 @@ class VueTemplate {
         return `<AnimatePresence${attrs.length ? ' ' + attrs.join(' ') : ''}${extra.length ? ' ' + extra.join(' ') : ''}>${this.children(n.children, indent, scope)}</AnimatePresence>`;
       }
     }
+  }
+
+  /** keyed parts of a row that Vue would take for the row's own key where they stand (`markRowParts`) */
+  private readonly stepIn = new Set<TNode>();
+
+  /**
+   * The parts of a row that is more than one element. Vue refuses a key on any of them, taking it for the loop's own in
+   * the wrong place, so each that has one goes a step further in.
+   */
+  private markRowParts(parts: TNode[]): void {
+    const all = parts.flatMap(function flat(p): TNode[] {
+      return p.type === 'fragment' ? p.children.flatMap(flat) : [p];
+    });
+    if (all.length > 1) for (const p of all) if (p.type === 'keyed') this.stepIn.add(p);
   }
 
   private carrier(children: TNode[], directive: string, indent: string, scope: Scope): string {
@@ -1785,6 +1966,7 @@ class VueTemplate {
       key = only.key;
       children = only.children;
     }
+    this.markRowParts(children);
     const itemNames = n.item ? patternNames(n.item) : [];
     const loopNames = new Set([...scope.loopNames, ...itemNames, ...(n.index ? [n.index] : [])]);
     if (n.locals.length) {
@@ -1974,7 +2156,7 @@ class VueTemplate {
     if (component && tag === this.facts.nextImage) {
       tag = 'img';
       component = false;
-      n.attrs = n.attrs.filter((a) => !('name' in a) || !/^(priority|quality|placeholder|blurDataURL|loader|unoptimized|fill|sizes)$/.test(a.name));
+      n.attrs = n.attrs.filter((a) => !('name' in a) || !NEXT_IMAGE_ONLY.test(a.name));
     } else if (component && tag === this.facts.nextLink) {
       tag = 'a';
       component = false;
@@ -1994,12 +2176,14 @@ class VueTemplate {
       // Radix's Slot (ir/as-child): the element, or the one element given as children with these attributes merged on
       attrsList.unshift(`:is="${escapeAttr(`${this.expr(n.asChild, scope)} ? ${this.slotHelper()} : '${tag}'`)}"`);
       tag = 'component';
-    } else if (component && (this.isDynamicTag(tag) || scope.rename.has(tag))) {
-      // a tag held in a variable, or picked per row in a loop (`row.Icon`)
-      attrsList.unshift(`:is="${escapeAttr(this.expr(t.identifier(tag), scope))}"`);
+    } else if (component && (this.isDynamicTag(tag.split('.')[0]!) || scope.rename.has(tag) || scope.loopNames.has(tag.split('.')[0]!))) {
+      // a tag held in a variable, or picked per row in a loop (`row.Icon`, `tools.map(({ Icon }) => <Icon />)`)
+      const [object = tag, ...path] = scope.rename.has(tag) ? [tag] : tag.split('.');
+      attrsList.unshift(`:is="${escapeAttr(this.expr(path.reduce<t.Expression>((from, key) => t.memberExpression(from, t.identifier(key)), t.identifier(object)), scope))}"`);
       tag = 'component';
-    } else if (!component && (tag === 'style' || tag === 'script')) {
-      // Vue templates refuse <style> and <script>: render them as dynamic elements
+    } else if (!component && (tag === 'style' || tag === 'script' || tag.includes('-'))) {
+      // Vue templates refuse <style> and <script>, and take the tag of a custom element for a component nobody registered:
+      // render them as dynamic elements
       attrsList.unshift(`is="${tag}"`);
       tag = 'component';
     }
@@ -2043,7 +2227,13 @@ class VueTemplate {
       );
     }
     // (a Radix part's spread is renamed for reka-ui below: attributes are not folded into it)
+    if (heldOf(n)) {
+      this.fieldDirective(CONTROLLED_FILE, VUE_CONTROLLED);
+      attrsList.push('v-controlled');
+    }
+    this.isSlot = !!n.asChild;
     attrsList.push(...this.attrs(n.attrs, n.asChild ? domTag : tag, component, scope, !radix));
+    this.isSlot = false;
     // props spread onto the part arrive under Radix's names: renamed for reka-ui as they pass, and a wrapper's rest props
     // that React typed as this part's props are reka's props of the part (targets/vue/radix)
     const spreadAt = radix ? attrsList.findIndex((a) => a.startsWith('v-bind="')) : -1;
@@ -2068,15 +2258,23 @@ class VueTemplate {
     for (const ev of radix?.events ?? []) if (ev.typeImport) this.script.typeImports.push({ source: 'reka-ui', name: ev.typeImport });
     for (const ev of radix?.events ?? []) attrsList.push(`@${ev.event}="${escapeAttr(this.handler(ev.handler, ev.label, scope, true))}"`);
     const slotProps = n.attrs.filter((a): a is Extract<AttrNode, { kind: 'slotProp' }> => a.kind === 'slotProp' && !(component && this.valueSlot(a, tag, scope, attrsList)));
-    const childNodes: TNode[] = [...n.children];
+    const inside: TNode[] = [...n.children];
+    // the children a use gives only while a test holds, to a component that asks whether it was given some
+    const given = component && !slotProps.some((s) => s.name === 'children') ? childrenWhile(n, this.comp, this.script.childOf(n.tag), this.script.childOfAny) : null;
+    const bothWays = component && !given ? givenBothWays(n, this.comp, this.script.childOf(n.tag), this.script.childOfAny) : null;
+    if (bothWays) this.script.warn('children-both-ways', bothWays, 'warning', n.children.flatMap((c) => (c.type === 'if' ? [c.branches[0]?.test?.loc?.start.line] : []))[0]);
+    if (given) {
+      slotProps.push(given);
+      inside.length = 0;
+    }
     const htmlAttr = n.attrs.find((a) => a.kind === 'html');
     let content = '';
     const inner = indent + '  ';
     if (slotProps.length) {
       const named = slotProps.map((s) => `\n${inner}${this.slotTemplate(s, tag, component, inner, scope)}`).join('');
-      const rest = childNodes.length ? `\n${inner}<template #default>${this.children(childNodes, inner, scope)}</template>` : '';
+      const rest = inside.length ? `\n${inner}<template #default>${this.children(inside, inner, scope)}</template>` : '';
       content = named + rest + `\n${indent}`;
-    } else if (!htmlAttr) content = this.children(childNodes, indent, scope);
+    } else if (!htmlAttr) content = this.children(inside, indent, scope);
     const head = attrsList.length ? ` ${attrsList.join(' ')}` : '';
     const wrapped = head.length > 100 ? `\n${inner}${attrsList.join(`\n${inner}`)}\n${indent}` : head;
     const selfClose = !content && (VOID_TAGS.has(tag) || component || SVG_TAGS.has(n.tag) || tag === 'component');
@@ -2146,7 +2344,7 @@ class VueTemplate {
       }
       return `<template #render="${escapeAttr(`{ props: ${uiSdk} }`)}">${this.children(s.children, indent, inner)}</template>`;
     }
-    if (!s.render) return `<template${when} #${s.name}>${this.children(s.children, indent, scope)}</template>`;
+    if (!s.render) return `<template${when} #${slotName(s.name)}>${this.children(s.children, indent, scope)}</template>`;
     const child = component ? this.script.childOf(tag) : null;
     const signature = child ? renderPropOf(child, s.name) : null;
     const params = s.render.params;
@@ -2190,15 +2388,17 @@ class VueTemplate {
    * React gives an element the last of its `className` / `style` and a spread that holds the same key (`{...rest}`
    * after `className={…}`, or before it): one replaces the other. Vue merges `class` and `style` from a separate
    * attribute and `v-bind="object"` (both apply). Where a spread on the element may hold the key, the attribute is
-   * written into the one spread object at its place, so the object's own JavaScript order decides as in React.
+   * written into the one spread object at its place, so the object's own JavaScript order decides as in React. A handler
+   * is the same: Vue would call its own and the one in the object (`<button {...props} onClick={…}>`), React the last.
    * Returns the attributes with each such one folded into the (first) spread; unchanged when no spread may hold one.
    */
-  private foldIntoSpread(attrs: AttrNode[], scope: Scope): AttrNode[] {
+  private foldIntoSpread(attrs: AttrNode[], scope: Scope, tag: string, component: boolean): AttrNode[] {
     // (a UI SDK part's props: Vue joins classes and merges styles across v-bind and the attributes after it, as React does)
     const spreads = attrs.filter((a): a is Extract<AttrNode, { kind: 'spread' }> => a.kind === 'spread' && !a.uiSdk);
     if (!spreads.length) return attrs;
     const reactKey = (a: AttrNode): string | null => {
       if (a.kind === 'style') return 'style';
+      if (a.kind === 'event') return `${a.react}${a.capture ? 'Capture' : ''}`;
       if ((a.kind === 'static' || a.kind === 'expr') && (a.name === 'class' || a.name === 'style')) return a.name === 'class' ? 'className' : 'style';
       return null;
     };
@@ -2210,7 +2410,25 @@ class VueTemplate {
     const props: (t.ObjectProperty | t.SpreadElement)[] = [];
     for (const a of attrs) {
       if (a.kind === 'spread') props.push(t.spreadElement(a.expr));
-      else if (folded.has(a)) {
+      else if (a.kind === 'event' && folded.has(a)) {
+        const h = this.handler(component ? a.handler : elementEventReads(a.handler, a.name, tag, this.comp), component ? a.name.slice(2) : a.name, scope, false);
+        const passed = component ? this.passedDomListener(tag, a.name, a.capture, attrs) : null;
+        const dom = vueDomEvent(a.name);
+        const [event = '', ...modifiers] = (passed ?? `${dom.event}${a.capture ? '.capture' : ''}${dom.passive ? '.passive' : ''}`).split('.');
+        const upper = (s: string): string => `${s.charAt(0).toUpperCase()}${s.slice(1)}`;
+        const key = component && !passed ? a.name : `on${upper(event)}${modifiers.includes('passive') ? 'Passive' : ''}${modifiers.includes('capture') ? 'Capture' : ''}`;
+        const add = (name: string, text: string): void => {
+          const prop = t.objectProperty(t.identifier(name), t.nullLiteral());
+          this.foldedText.set(prop, text);
+          props.push(prop);
+        };
+        // a caller's `onFocus` comes in under that name and is heard as `focusin` here: it is the same one to React
+        const other = !component && !a.capture && /^on(Focus|Blur)$/.test(a.react) ? a.react : null;
+        const later = attrs.slice(attrs.indexOf(a)).some((x) => x.kind === 'spread');
+        if (other && !later) add(other, 'undefined');
+        // (nothing inside a field or a button takes the focus, so the two are the same event there)
+        add(other && later && /^(input|textarea|select|button)$/.test(tag) ? other : key, h);
+      } else if (folded.has(a)) {
         const key = a.kind === 'static' || a.kind === 'expr' ? a.name : 'style';
         const prop = t.objectProperty(t.identifier(key), t.nullLiteral());
         // the value as the attribute would print it (a style with React's px added)
@@ -2287,7 +2505,9 @@ class VueTemplate {
    * which never fires), so the caller writes the listener as Vue's own (`@pointerenter`, attrs key `onPointerenter`).
    * The listener as written (`pointerenter.capture`), or null to pass the prop as it is.
    */
-  private passedDomListener(tag: string, name: string, capture: boolean): string | null {
+  private passedDomListener(tag: string, name: string, capture: boolean, attrs: readonly AttrNode[]): string | null {
+    // (a text field at the end of it listens to each letter, as React's onChange does)
+    if (name === 'onChange' && passedChange(this.script.childOf(tag), attrs, this.script.childOfAny) === 'input') return `input${capture ? '.capture' : ''}`;
     if (!/^on[A-Z][a-z]+[A-Z]/.test(name) || /^on(Got|Lost)PointerCapture$/.test(name)) return null;
     const child = this.script.childOf(tag);
     if (!child || !child.rest || child.props.some((p) => p.key === name)) return null;
@@ -2303,7 +2523,7 @@ class VueTemplate {
 
   attrs(attrs: AttrNode[], tag: string, component: boolean, scope: Scope, fold = true): string[] {
     const out: string[] = [];
-    if (fold) attrs = this.foldIntoSpread(attrs, scope);
+    if (fold) attrs = this.foldIntoSpread(attrs, scope, tag, component);
     if (fold && !component) attrs = this.domSpreads(attrs, tag);
     // Vue allows one v-bind="object" per element: several JSX spreads merge into one, in order
     const spreads = attrs.filter((a): a is Extract<AttrNode, { kind: 'spread' }> => a.kind === 'spread');
@@ -2313,6 +2533,12 @@ class VueTemplate {
       attrs = attrs.flatMap((a, i): AttrNode[] => (a.kind === 'spread' ? (i === first ? [merged] : []) : [a]));
     }
     for (const a of attrs) {
+      if (isGiven(a) && startsOn(a, attrs, true, attrs.every(isStill) ? tag : '')) {
+        const [directive, name] = a.name === 'checked' ? [VUE_DEFAULT_CHECKED, 'v-default-checked'] : [VUE_DEFAULT_VALUE, 'v-default-value'];
+        this.fieldDirective(DEFAULT_VALUE_FILE, directive);
+        out.push(`${name}="${escapeAttr(this.expr(givenValue(a), scope))}"`);
+        continue;
+      }
       switch (a.kind) {
         case 'static':
           out.push(`${a.name}="${escapeAttr(a.value)}"`);
@@ -2373,7 +2599,7 @@ class VueTemplate {
         }
         case 'event': {
           const h = this.handler(component ? a.handler : elementEventReads(a.handler, a.name, tag, this.comp), component ? a.name.slice(2) : a.name, scope, !component);
-          const passed = component ? this.passedDomListener(tag, a.name, a.capture) : null;
+          const passed = component ? this.passedDomListener(tag, a.name, a.capture, attrs) : null;
           if (passed) out.push(`@${passed}="${escapeAttr(h)}"`);
           else if (component) out.push(`:${a.name}="${escapeAttr(h)}"`);
           else {
@@ -2395,62 +2621,122 @@ class VueTemplate {
           const e = unwrap(a.expr);
           const b = t.isIdentifier(e) ? this.comp.bindings.get(e.name) : undefined;
           const picked = !component && t.isConditionalExpression(e) ? conditionalRef(e, this.comp) : null;
+          const listed = scope.depth > 0;
+          // the name the element comes in by, which nothing the callback reads may have (`const [el, setEl] = useState(null)`)
+          const given = ['el', 'node', 'element'].find((name) => !this.comp.bindings.has(name) && !scope.loopNames.has(name)) ?? 'refElement';
+          const child = component && !(t.isIdentifier(e) && (b?.kind === 'ref' || b?.kind === 'prop' || e.name === this.comp.forwardRef)) ? this.script.childOf(tag) : null;
+          const takesElement = child && forwardsElement(child) && !tag.startsWith('motion.') ? child : null;
           if ((t.isArrowFunctionExpression(e) || t.isFunctionExpression(e)) && t.isIdentifier(e.params[0]) && !settlesLikeReact(e)) {
             this.script.warn('ref-callback', `The callback ref on <${tag}> is a new function on every render, so React calls it with null and then again with the ${component ? 'handle' : 'element'} each time this component re-renders${component ? ' (and whenever the child rebuilds its handle)' : ''}; Vue calls it again with the ${component ? 'handle' : 'element'} only when this component re-renders in Vue, and with null only on unmount, and this body does not end in the same state both ways (it is not a plain store, map set/delete or write to the element).`, 'warning', e.loc?.start.line);
           }
           if (t.isIdentifier(e) && b?.refKind === 'dom' && (b.kind === 'ref' || b.kind === 'hook') && tag.startsWith('motion.')) {
-            // <motion.div> is a component in Vue: its template ref is the component, the element is its $el
-            const setter = this.script.alloc.alloc(`set${e.name.charAt(0).toUpperCase()}${e.name.slice(1)}`);
-            this.script.typeImports.push({ source: 'vue', name: 'ComponentPublicInstance' });
-            this.hoisted.push(...parseSource(`function ${setter}(instance: Element | ComponentPublicInstance | null) {\n  ${e.name}.value = (instance && '$el' in instance ? instance.$el : instance) as typeof ${e.name}.value;\n}`, 'helper.ts').program.body);
-            out.push(`:ref="${setter}"`);
+            out.push(`:ref="${escapeAttr(this.motionElement(e.name, listed))}"`);
           } else if (!component && t.isIdentifier(e) && b?.kind === 'ref' && b.refKind !== 'dom' && b.escapes) {
             // a ref object the setup declares as a plain `{ current }` (it escapes: `inputRef={all}` on a component
             // written in place here), on an element: Vue fills a template ref only when it is a Vue ref, so the element
             // is stored in `.current` as React stores it, and emptied when it goes
-            const cast = t.tsAsExpression(t.identifier('el'), t.tsUnionType([domElementType(tag), t.tsNullKeyword()]));
+            if (listed) {
+              out.push(`:ref="${this.listRef(`${e.name}.current`)}"`);
+              break;
+            }
+            const cast = t.tsAsExpression(t.identifier(given), t.tsUnionType([domElementType(tag), t.tsNullKeyword()]));
             KEPT_CASTS.add(cast);
-            const fill = t.arrowFunctionExpression([t.identifier('el')], t.assignmentExpression('=', t.memberExpression(t.identifier(e.name), t.identifier('current')), cast));
+            const fill = t.arrowFunctionExpression([t.identifier(given)], t.assignmentExpression('=', t.memberExpression(t.identifier(e.name), t.identifier('current')), cast));
             out.push(this.attr('ref', fill, scope));
-          } else if (t.isIdentifier(e) && b && (b.kind === 'ref' || b.kind === 'hook')) {
+          } else if (!component && callbackRefDeps(e, this.comp)) {
+            this.script.helpers.add('callbackRef');
+            const deps = callbackRefDeps(e, this.comp) ?? [];
+            out.push(`v-callback-ref="${escapeAttr(`[${[e, ...deps].map((part) => this.expr(part, scope)).join(', ')}]`)}"`);
+          } else if (t.isIdentifier(e) && b && (b.kind === 'ref' || (b.kind === 'hook' && !b.hookFunction))) {
             // a child that hands its ref one of its elements exposes { el, focus, blur }: anything else read through
             // the ref reads the handle, not the element
             const child = component ? this.script.childOf(tag) : null;
-            const other = child && forwardsElement(child) ? elementReads(this.comp, e.name).filter((m) => m !== 'el' && m !== 'focus' && m !== 'blur') : [];
-            // the child forwards its root element, always there (`forwardRef((p, ref) => <div ref={ref}>…`): the ref holds
+            const reads = child && forwardsElement(child) ? elementReads(this.comp, e.name).filter((m) => m !== 'el' && m !== 'focus' && m !== 'blur') : [];
+            // (a ref that is handed to a hook is read there)
+            const other = child && forwardsElement(child) && b.escapes && !reads.length ? [WHOLE_ELEMENT] : reads;
+            // the child forwards an element that is always there (`forwardRef((p, ref) => <div ref={ref}>…`): the ref holds
             // that element as React's does, read from the handle when Vue fills the ref (and null when it goes)
-            const root = child && other.length && b.kind === 'ref' && b.refKind === 'dom' && !b.escapes ? forwardedElement(child) : null;
-            if (root && root.node === child?.template && !root.node.component) {
+            const root = child && other.length && b.kind === 'ref' && b.refKind === 'dom' ? forwardedElement(child) : null;
+            if (child && root && !root.node.component && isAlwaysDrawn(child, root.node)) {
               const cast = t.tsAsExpression(t.identifier('instance'), t.tsUnionType([t.tsTypeLiteral([Object.assign(t.tsPropertySignature(t.identifier('el'), t.tsTypeAnnotation(t.tsUnionType([domElementType(root.node.tag), t.tsNullKeyword()]))), { optional: true })]), t.tsNullKeyword()]));
               KEPT_CASTS.add(cast);
               const read = t.logicalExpression('??', t.optionalMemberExpression(t.parenthesizedExpression(cast), t.identifier('el'), false, true), t.nullLiteral());
-              out.push(`:ref="${escapeAttr(`(instance) => (${e.name} = ${printExpr(read)})`)}"`);
+              if (listed) out.push(`:ref="${this.listRef(`${e.name}.value`, printExpr(read))}"`);
+              else out.push(`:ref="${escapeAttr(`(instance) => (${e.name} = ${printExpr(read)})`)}"`);
               break;
             }
-            if (other.length) this.script.warn('forward-ref', `${e.name} is put on <${tag}>, which exposes its element as \`el\` with focus() and blur(): ${e.name}.current.${other[0]} reads that handle, not the element (read ${e.name}.value?.el.${other[0]}).`, 'warning', e.loc?.start.line);
-            out.push(`ref="${e.name}"`);
+            if (other.length) this.script.warn('forward-ref', `${e.name} is put on <${tag}>, which exposes its element as \`el\` with focus() and blur(): ${e.name}.current${other[0] === WHOLE_ELEMENT ? '' : `.${other[0]}`} is that handle, not the element (read ${e.name}.value?.el${other[0] === WHOLE_ELEMENT ? '' : `.${other[0]}`}).`, 'warning', e.loc?.start.line);
+            out.push(listed ? `:ref="${this.listRef(`${e.name}.value`)}"` : `ref="${e.name}"`);
           }
           else if (t.isIdentifier(e) && this.comp.forwardRef === e.name) {
             // the forwarded ref: a template ref of this component's own, exposed to the parent as `el`
             const passed = component ? this.script.passedHandle(tag) : null;
-            if (passed) out.push(`ref="${passed}"`);
+            const own = (name: string): string => (listed ? `:ref="${this.listRef(`${name}.value`)}"` : `ref="${name}"`);
+            if (passed) out.push(own(passed));
             else if (component) this.script.warn('forward-ref', `The ref is forwarded to <${tag}>, another component: ${this.script.forwardProblem(tag)}`);
-            else out.push(`ref="${this.script.forwardTarget(tag)}"`);
+            // the parent calls `focus()` on what it gets: the element, not the component of motion-v or the Slot
+            else if (tag.startsWith('motion.') || this.isSlot) out.push(`:ref="${escapeAttr(this.motionElement(this.script.forwardTarget(tag), listed))}"`);
+            else out.push(own(this.script.forwardTarget(tag)));
           } else if (t.isIdentifier(e) && b?.kind === 'prop') out.push(this.attr('ref', a.expr, scope));
           else if ((t.isIdentifier(e, { name: 'undefined' }) && !b) || t.isNullLiteral(e)) {
             // `ref={undefined}` (a component written in place whose caller passes no ref prop): React attaches no ref,
             // and neither does Vue without the attribute
+          } else if (takesElement) {
+            // `<Field ref={take} />` on a component that hands its ref an element: Vue gives the callback the component,
+            // whose `el` it is once Vue has filled the refs of the same flush
+            const element = domElementType(forwardedElement(takesElement)?.node.tag ?? '');
+            const held = t.tsTypeLiteral([Object.assign(t.tsPropertySignature(t.identifier('el'), t.tsTypeAnnotation(t.tsUnionType([element, t.tsNullKeyword()]))), { optional: true })]);
+            const cast = printExpr(t.tsAsExpression(t.identifier('instance'), t.tsUnionType([held, t.tsNullKeyword()])));
+            const take = this.expr(a.expr, scope);
+            const deps = callbackRefDeps(e, this.comp);
+            if (deps && !listed) {
+              const holder = this.script.alloc.alloc(`${tag.charAt(0).toLowerCase()}${tag.slice(1).replace(/\W/g, '')}Ref`);
+              for (const name of ['shallowRef', 'watch']) this.script.imports.named('vue', name);
+              const on = deps.map((dep) => `, () => ${printExpr(this.script.r(dep))}`).join('');
+              this.hoisted.push(
+                ...parseSource(
+                  `const ${holder} = shallowRef<${printExpr(held)} | null>(null);\nwatch([() => ${holder}.value?.el ?? null${on}], ([element], _, onCleanup) => {\n  if (!element) return;\n  ${take}(element);\n  onCleanup(() => ${take}(null));\n}, { flush: 'post' });`,
+                  'helper.ts',
+                ).program.body,
+              );
+              out.push(`ref="${holder}"`);
+              break;
+            }
+            this.script.imports.named('vue', 'queuePostFlushCb');
+            out.push(`:ref="${escapeAttr(`(instance) => { const run = () => { (${take})((${cast})?.el ?? null); }; if (instance) queuePostFlushCb(run); else run(); }`)}"`);
           } else if (!component && (t.isIdentifier(e) || t.isMemberExpression(e)) && b?.kind !== 'ref') {
             // a callback ref (`ref={take}`, typed for its element in React): Vue hands any element or instance, which on
             // this element is the element React promised
-            const el = t.identifier('el');
-            const cast = t.tsAsExpression(t.identifier('el'), t.tsUnionType([domElementType(tag), t.tsNullKeyword()]));
+            const el = t.identifier(given);
+            const cast = t.tsAsExpression(t.identifier(given), t.tsUnionType([domElementType(tag), t.tsNullKeyword()]));
             KEPT_CASTS.add(cast);
             out.push(this.attr('ref', t.arrowFunctionExpression([el], t.callExpression(a.expr, [cast])), scope));
           } else if (!component && (t.isArrowFunctionExpression(e) || t.isFunctionExpression(e)) && e.params.length === 1 && t.isIdentifier(e.params[0])) {
             // an inline callback ref (`ref={(el) => { refs.current[i] = el; }}`): its element, as React typed it
             const param = e.params[0].name;
-            if (t.isBlockStatement(e.body) && !(e.body.body.length === 1 && t.isExpressionStatement(e.body.body[0]))) {
+            const single = t.isExpression(e.body) ? e.body : e.body.body.length === 1 && t.isExpressionStatement(e.body.body[0]) ? e.body.body[0].expression : null;
+            // every row stores its element in the same place (`ref={(el) => { field.current = el; }}`): what goes empties it
+            // before what comes is put there, whichever row Vue draws first
+            const onePlace = listed && !!single && settlesLikeReact(e) && t.isAssignmentExpression(unwrap(single)) && ![...namesIn([single])].some((name) => scope.loopNames.has(name) || scope.rename.has(name));
+            // Vue's compiler cannot read a cast in what is assigned to a `let` of the script, so the cast gets a const
+            const isLet = !!single && t.isAssignmentExpression(single) && t.isMemberExpression(single.left) && t.isIdentifier(single.left.object) && this.comp.bindings.get(single.left.object.name)?.kind === 'ref';
+            if (isLet && !this.usesLoopNames(e, scope)) {
+              // `let` in the script, which only the script can type: the callback is a function of it
+              const name = this.script.alloc.alloc(`keep${tag.charAt(0).toUpperCase()}${tag.slice(1).replace(/\W/g, '')}`);
+              const element = domElementType(tag);
+              const typed = Object.assign(t.identifier(param), { typeAnnotation: t.tsTypeAnnotation(t.tsUnionType([element, t.tsNullKeyword()])) });
+              const written = this.script.r(t.arrowFunctionExpression([t.identifier(param)], cloneWithRefs(e.body, this.comp)), new Set([param]));
+              if (t.isArrowFunctionExpression(written)) {
+                written.params = [typed];
+                if (onePlace) written.body = t.blockStatement(this.afterPatch(param, t.isBlockStatement(written.body) ? written.body.body : [t.expressionStatement(written.body)]));
+              }
+              this.hoisted.push(t.variableDeclaration('const', [t.variableDeclarator(t.identifier(name), written)]));
+              const cast = t.tsAsExpression(t.identifier(given), t.tsUnionType([element, t.tsNullKeyword()]));
+              KEPT_CASTS.add(cast);
+              out.push(this.attr('ref', t.arrowFunctionExpression([t.identifier(given)], t.callExpression(t.identifier(name), [cast])), scope));
+              break;
+            }
+            if (!single || onePlace || isLet) {
               // statements that test the element (`if (el) map.set(k, el)`): the element is a const of the body, typed
               // once, so the tests narrow it as they did in React
               const words = new Set<string>();
@@ -2463,20 +2749,14 @@ class VueTemplate {
               // a ref that acts on its element (`el.focus()`): React calls it once the whole commit is in the DOM; Vue
               // calls a function ref while it patches, before the parent's attributes (an ancestor's `inert`, say), so
               // it runs where Vue sets its own refs, first in the flush after the patch (Vue's setRef does so too)
-              let acts = false;
+              let acts = onePlace;
               t.traverseFast(e.body, (n) => {
                 if ((t.isCallExpression(n) || t.isOptionalCallExpression(n)) && (t.isMemberExpression(n.callee) || t.isOptionalMemberExpression(n.callee)) && t.isIdentifier(n.callee.object, { name: param })) acts = true;
               });
-              const body = cloneWithRefs(e.body, this.comp).body;
+              const copied = cloneWithRefs(e.body, this.comp);
+              const body = t.isBlockStatement(copied) ? copied.body : [t.expressionStatement(copied)];
               if (acts) {
-                this.script.imports.named('vue', 'queuePostFlushCb');
-                const run = t.variableDeclaration('const', [t.variableDeclarator(t.identifier('run'), t.arrowFunctionExpression([], t.blockStatement(body)))]);
-                const later = t.ifStatement(
-                  t.identifier(param),
-                  t.expressionStatement(t.callExpression(t.identifier('queuePostFlushCb'), [t.callExpression(t.memberExpression(t.identifier('Object'), t.identifier('assign')), [t.identifier('run'), t.objectExpression([t.objectProperty(t.identifier('id'), t.numericLiteral(-1))])])])),
-                  t.expressionStatement(t.callExpression(t.identifier('run'), [])),
-                );
-                out.push(this.attr('ref', t.arrowFunctionExpression([t.identifier(raw)], t.blockStatement([own, run, later])), scope));
+                out.push(this.attr('ref', t.arrowFunctionExpression([t.identifier(raw)], t.blockStatement([own, ...this.afterPatch(param, body)])), scope));
                 break;
               }
               out.push(this.attr('ref', t.arrowFunctionExpression([t.identifier(raw)], t.blockStatement([own, ...body])), scope));
@@ -2526,10 +2806,16 @@ class VueTemplate {
           } else if (picked) {
             // a ref given only while a test holds (`ref={after ? afterEl : undefined}`): React fills it while the test
             // holds and empties it when it stops; a callback ref there does the same (Vue calls the one it drops with null)
-            const cast = t.tsAsExpression(t.identifier('el'), t.tsUnionType([domElementType(tag), t.tsNullKeyword()]));
+            const cast = t.tsAsExpression(t.identifier(given), t.tsUnionType([domElementType(tag), t.tsNullKeyword()]));
             KEPT_CASTS.add(cast);
-            const fill = t.arrowFunctionExpression([t.identifier('el')], t.assignmentExpression('=', t.memberExpression(t.identifier(picked.name), t.identifier('current')), cast));
+            const fill = t.arrowFunctionExpression([t.identifier(given)], t.assignmentExpression('=', t.memberExpression(t.identifier(picked.name), t.identifier('current')), cast));
             const none = t.identifier('undefined');
+            if (listed) {
+              const test = this.expr(picked.test, scope, true);
+              const set = this.listRef(`${picked.name}.current`);
+              out.push(`:ref="${escapeAttr(picked.whenTrue ? `${test} ? ${set} : undefined` : `${test} ? undefined : ${set}`)}"`);
+              break;
+            }
             out.push(this.attr('ref', picked.whenTrue ? t.conditionalExpression(picked.test, fill, none) : t.conditionalExpression(picked.test, none, fill), scope));
           } else out.push(this.attr('ref', a.expr, scope));
           break;
@@ -2678,6 +2964,36 @@ function restOnlySpread(comp: ComponentIR, rest: string): boolean {
   return !other;
 }
 
+/** Whether code reads the rest for something other than a declared prop: a member no one declared, or all of it (`{ className, ...others } = rest`). */
+function readBeyond(comp: ComponentIR, rest: string, declared: ReadonlySet<string>): boolean {
+  let beyond = false;
+  const isRest = (n: unknown): boolean => t.isIdentifier(n as t.Node) && comp.refs.get(n as t.Identifier) === rest;
+  const known = new Set<t.Node>();
+  const visit = (value: unknown): void => {
+    if (beyond || !value || typeof value !== 'object') return;
+    if (Array.isArray(value)) return value.forEach(visit);
+    if (t.isNode(value)) {
+      t.traverseFast(value, (n) => {
+        if ((t.isMemberExpression(n) || t.isOptionalMemberExpression(n)) && isRest(n.object)) {
+          const key = !n.computed && t.isIdentifier(n.property) ? n.property.name : t.isStringLiteral(n.property) ? n.property.value : null;
+          if (key !== null && declared.has(key === 'className' ? 'class' : key)) known.add(n.object);
+        }
+        if (isRest(n) && !known.has(n)) beyond = true;
+      });
+      return;
+    }
+    if (Reflect.get(value, 'kind') === 'spread') {
+      const expr: unknown = Reflect.get(value, 'expr');
+      if (isRest(expr)) known.add(expr as t.Node);
+    }
+    Object.values(value).forEach(visit);
+  };
+  visit(comp.items);
+  visit(comp.template);
+  visit(comp.fragments);
+  return beyond;
+}
+
 function propsDeclaration(comp: ComponentIR, script: VueScript): { statements: t.Statement[]; restSpread: string } {
   const members: t.TSPropertySignature[] = [];
   // a prop whose markup the component renders as a named slot (the prop its fallback): a caller converted to Vue hands
@@ -2765,7 +3081,8 @@ function propsDeclaration(comp: ComponentIR, script: VueScript): { statements: t
     const parts = type && t.isTSUnionType(type) ? type.types : type ? [type] : [];
     if (key && m.optional && parts.some((x) => t.isTSBooleanKeyword(x) || (t.isTSLiteralType(x) && t.isBooleanLiteral(x.literal)))) booleans.add(key);
   }
-  let restSpread = 'attrs';
+  let attrsName = 'attrs';
+  let restSpread: string | null = null;
   let restDeclaration: t.VariableDeclaration | null = null;
   if (comp.propsStyle === 'object' && comp.propsObject) {
     const keep = [...booleans].map((key) => t.objectProperty(/^[A-Za-z_$][\w$]*$/.test(key) ? t.identifier(key) : t.stringLiteral(key), t.identifier('undefined')));
@@ -2792,6 +3109,7 @@ function propsDeclaration(comp: ComponentIR, script: VueScript): { statements: t
     // every declared prop is destructured by name and the rest is only spread on markup: it holds attributes alone
     const memberKeys = members.map((m) => (t.isIdentifier(m.key) ? m.key.name : t.isStringLiteral(m.key) ? m.key.value : ''));
     const attrsOnly = !!comp.rest && memberKeys.every((k) => named.has(k)) && restOnlySpread(comp, comp.rest);
+    if (comp.rest && attrsOnly && comp.rest !== 'attrs') attrsName = script.alloc.alloc('attrs');
     if (comp.rest && !attrsOnly) {
       for (const key of booleans) {
         if (named.has(key) || !/^[A-Za-z_$][\w$]*$/.test(key)) continue;
@@ -2799,10 +3117,14 @@ function propsDeclaration(comp: ComponentIR, script: VueScript): { statements: t
         restBooleans.push([key, local]);
         props.push(t.objectProperty(t.identifier(key), t.assignmentPattern(t.identifier(local), t.identifier('undefined')), false, local === key));
       }
+      // a rest that is called `attrs` itself, or anything else the component calls so, keeps its name
+      attrsName = script.alloc.alloc('attrs');
       declaredRest = script.alloc.alloc(`${comp.rest}Declared`);
       props.push(t.restElement(t.identifier(declaredRest)));
       // the rest keeps the name the component gave it (`...props`): its code reads it by that name
-      restSpread = `{ ...${comp.rest}, ...attrs }`;
+      // code that looks for more in the rest than the declared props gets the attributes too, as React's rest has them
+      const holdsAttributes = readBeyond(comp, comp.rest, new Set(memberKeys));
+      restSpread = holdsAttributes ? comp.rest : `{ ...${comp.rest}, ...${attrsName} }`;
       const all = restBooleans.length
         ? t.objectExpression([t.spreadElement(t.identifier(declaredRest)), ...restBooleans.map(([key, local]) => t.objectProperty(t.identifier(key), t.identifier(local), false, key === local))])
         : t.identifier(declaredRest);
@@ -2814,7 +3136,11 @@ function propsDeclaration(comp: ComponentIR, script: VueScript): { statements: t
       const restType = omitted.length
         ? t.tsTypeReference(t.identifier('Omit'), t.tsTypeParameterInstantiation([t.tsTypeReference(t.identifier(propsName)), t.tsUnionType(omitted.map((k) => t.tsLiteralType(t.stringLiteral(k))))]))
         : t.tsTypeReference(t.identifier(propsName));
-      const filtered = t.tsAsExpression(t.callExpression(t.memberExpression(t.identifier('Object'), t.identifier('fromEntries')), [kept]), restType);
+      const passed = t.callExpression(t.memberExpression(t.identifier('Object'), t.identifier('fromEntries')), [kept]);
+      const anything = t.tsTypeReference(t.identifier('Record'), t.tsTypeParameterInstantiation([t.tsStringKeyword(), t.tsAnyKeyword()]));
+      const filtered = holdsAttributes
+        ? t.tsAsExpression(t.objectExpression([t.spreadElement(passed), t.spreadElement(t.identifier(attrsName))]), t.tsIntersectionType([restType, anything]))
+        : t.tsAsExpression(passed, restType);
       restDeclaration = t.variableDeclaration('const', [t.variableDeclarator(t.identifier(comp.rest), t.callExpression(t.identifier(script.api('computed')), [t.arrowFunctionExpression([], filtered)]))]);
       t.addComment(restDeclaration, 'leading', ' the props that were passed, as the React rest holds them', true);
     }
@@ -2826,10 +3152,10 @@ function propsDeclaration(comp: ComponentIR, script: VueScript): { statements: t
     statements.unshift(t.expressionStatement(t.callExpression(t.identifier('defineOptions'), [t.objectExpression([t.objectProperty(t.identifier('inheritAttrs'), t.booleanLiteral(false))])])));
     // what a parent set beyond the declared props: any attribute, whatever its value (the declared ones, `class`
     // among them, keep their own types)
-    const attrs = t.identifier('attrs');
+    const attrs = t.identifier(attrsName);
     attrs.typeAnnotation = t.tsTypeAnnotation(t.tsTypeReference(t.identifier('Record'), t.tsTypeParameterInstantiation([t.tsStringKeyword(), t.tsUnknownKeyword()])));
     statements.push(t.variableDeclaration('const', [t.variableDeclarator(attrs, t.callExpression(t.identifier(script.api('useAttrs')), []))]));
-    script.alloc.reserve('attrs');
+    script.alloc.reserve(attrsName);
   }
   // a ref forwarded to nothing (handed to useImperativeHandle, or unused) needs nothing; one forwarded to an element is
   // exposed as `el` (see shared/handles)
@@ -2856,10 +3182,25 @@ function propsDeclaration(comp: ComponentIR, script: VueScript): { statements: t
     const read = scriptReadOf(comp, p.local);
     if (read) script.warn('slot-in-script', `"${p.key}" is read in script code; in Vue markup passed for it arrives as a slot, which that code does not see (it sees undefined where React sees the element; text passed for it reads the same).`, 'warning', read.loc?.start.line);
   }
-  return { statements, restSpread };
+  return { statements, restSpread: restSpread ?? attrsName };
 }
 
 const NL = String.fromCharCode(10);
+
+/** The name Vue gives a component by its file (`FNode.vue` is `FNode`), under which its own template finds it. */
+const fileName = (path: string): string => path.slice(path.lastIndexOf('/') + 1).replace(/\.vue$/, '');
+
+/** A setup whose component is known by `name`: the name joins the options the setup states already, or states them. */
+function namedItself(body: t.Statement[], name: string): t.Statement[] {
+  const named = t.objectProperty(t.identifier('name'), t.stringLiteral(name));
+  for (const s of body) {
+    if (!t.isExpressionStatement(s) || !t.isCallExpression(s.expression) || !t.isIdentifier(s.expression.callee, { name: 'defineOptions' })) continue;
+    const [options] = s.expression.arguments;
+    if (t.isObjectExpression(options)) options.properties.unshift(named);
+    return body;
+  }
+  return [t.expressionStatement(t.callExpression(t.identifier('defineOptions'), [t.objectExpression([named])])), ...body];
+}
 
 /** Whether code awaits in its own body (an `await` inside a function it declares is that function's). */
 function awaitsInPlace(node: t.Node): boolean {
@@ -3092,6 +3433,7 @@ export function emitVue(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext): E
     const decl = t.isExportNamedDeclaration(s) ? s.declaration : s;
     return t.isTSInterfaceDeclaration(decl) || t.isTSTypeAliasDeclaration(decl) || t.isTSEnumDeclaration(decl) ? [decl.id.name] : Object.keys(t.getOuterBindingIdentifiers(s));
   }));
+  const importedLocals = mod.imports.flatMap((d) => d.specifiers.map((s) => s.local.name));
   const mutableModuleNames = moduleLets(mod.moduleBody);
   // React's element test is the one the templates use (markup held as a value is a functional component, a function), and other React runtime values are reported
   const rv = reactValues(mod);
@@ -3156,7 +3498,7 @@ export function emitVue(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext): E
     const typeImports: TypeImport[] = [];
     for (const hook of mod.hooks) {
       // a Vue API keeps one local name across the file: the hooks avoid every name a component binds too
-      const alloc = new NameAllocator([...hook.bindings.keys(), ...moduleLocal, ...mod.hooks.map((h) => h.name), ...mod.components.flatMap((c) => [...c.bindings.keys()])]);
+      const alloc = new NameAllocator([...hook.bindings.keys(), ...moduleLocal, ...importedLocals, ...mod.hooks.map((h) => h.name), ...mod.components.flatMap((c) => [...c.bindings.keys()])]);
       // a ref the hook returns may be put on an element by its caller (`ref="canvas"`): Vue fills only a real ref,
       // so it is one (`ref<El | null>(null)`, read through .value), not a { current } object
       // Only a ref returned as itself (`return ref`, `{ ref }`, `[ref, …]`) and starting empty, as element refs do: a
@@ -3214,7 +3556,8 @@ export function emitVue(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext): E
   const importsFor = (outPath: string, used: Set<string>, self: string, isMain: boolean): ImportSet => {
     const set = new ImportSet();
     for (const decl of mod.imports) addOriginalImport(decl, set, outPath, ctx);
-    for (const [name, file] of layout.components) if (name !== self && used.has(name)) set.defaultImport(importPath(outPath, file), name);
+    // (a component that draws itself is known in its own file by what the file is called)
+    for (const [name, file] of layout.components) if (used.has(name) && (name !== self || !file.endsWith(`/${name}.vue`) && file !== `${name}.vue`)) set.defaultImport(importPath(outPath, file), name);
     if (isMain) return set;
     const main = importPath(outPath, layout.modulePath);
     for (const name of moduleLocal) {
@@ -3280,7 +3623,7 @@ export function emitVue(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext): E
   const emitComponent = (comp: ComponentIR, outPath: string, isMain: boolean): EmittedFile => {
     // the forwarded ref's own name never reaches the output unless script code reads it (it becomes `el`, or a handle)
     const forwardName = comp.forwardRef && !itemsRead(comp, comp.forwardRef) ? comp.forwardRef : null;
-    const alloc = new NameAllocator([...[...comp.bindings.keys()].filter((n) => n !== forwardName), ...moduleLocal, ...mod.components.map((c) => c.name), ...mod.hooks.map((h) => h.name)]);
+    const alloc = new NameAllocator([...[...comp.bindings.keys()].filter((n) => n !== forwardName), ...moduleLocal, ...importedLocals, ...mod.components.map((c) => c.name), ...mod.hooks.map((h) => h.name)]);
     const script = new VueScript(comp, alloc, ctx, facts, outPath);
     script.childOf = (tag) => childComponent(mod, tag, ctx);
     script.childOfAny = (parent, tag) => {
@@ -3370,7 +3713,7 @@ export function emitVue(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext): E
     }
     // canvas and animation loops, framework-free, at the top of the file that runs them
     for (const core of script.cores) moduleScript.push(...core.module.statements.map((st) => rewriteImportTypes(mapReactTypes(st, 'vue', facts.reactNames, extraTypes), ctx)));
-    const generic = comp.typeParams ? ` generic="${genericsAttr(comp.typeParams)}"` : '';
+    const generic = comp.typeParams ? ` generic="${genericsAttr(comp.typeParams, (type) => mapReactTypes(type, 'vue', facts.reactNames, extraTypes))}"` : '';
     // nothing the file declares stays unless the script or the template reads it
     const templateNames = wordsIn(generic, markupNames(markup, 'vue'));
     const pureCalls = new Set([...script.vue].filter(([api]) => api === 'ref' || api === 'computed' || api === 'useId' || api === 'useAttrs' || api === 'reactive' || api === 'inject' || api === 'shallowRef').map(([, local]) => local));
@@ -3380,6 +3723,11 @@ export function emitVue(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext): E
     // a name the component declares itself shadows the module's: never import it into the component
     const used = namesIn(body);
     namesIn(moduleScript, used);
+    const own = !comp.bindings.has(comp.name) && fileName(outPath) !== comp.name;
+    // a component that renders itself finds its own tag by the file's name, or by the name its options give; its script
+    // (a render function) reads itself as any other component file
+    if (own && templateNames.has(comp.name)) body = namedItself(body, comp.name);
+    const readsItself = own && used.has(comp.name);
     // names only the markup reads (components, motion) appear in no script statement
     for (const name of templateNames) used.add(name);
     // (the markup reads the component's own names too: a prop or a local of a module function's name, `text`, is the
@@ -3387,6 +3735,7 @@ export function emitVue(mod: ModuleIR, layout: ModuleLayout, ctx: WebContext): E
     for (const name of [...comp.bindings.keys(), ...(comp.props ?? []).map((p) => p.local)]) if (!comp.moduleNames.has(name) && name !== forwardName) used.delete(name);
     // one import set for the whole SFC: Vue merges both script blocks into one module, so nothing may be imported twice
     const imports = importsFor(outPath, used, comp.name, isMain);
+    if (readsItself) imports.defaultImport(importPath(outPath, outPath), comp.name);
     for (const d of script.imports.declarations()) addDeclaration(imports, d);
     for (const set of moduleSets) for (const d of set.declarations()) addDeclaration(imports, d);
     vueImport(imports, script.vue);
@@ -3486,7 +3835,7 @@ function emitHook(hook: HookIR, script: VueScript): t.Statement {
   if (hook.returns) body.push(t.returnStatement(composableReturn(hook, script, hook.returns)));
   if (cutLeftoverJsx(body) + cut) script.warn('jsx-in-script', `${hook.name} returns or builds elements, which have no form outside a template.`, 'error');
   const fn = t.functionDeclaration(t.identifier(hook.name), params, t.blockStatement(body));
-  if (hook.typeParams) fn.typeParameters = t.cloneNode(hook.typeParams, true);
+  if (hook.typeParams) fn.typeParameters = mapReactTypes(t.cloneNode(hook.typeParams, true), 'vue', script.facts.reactNames, script.typeImports);
   return hook.exported ? t.exportNamedDeclaration(fn) : fn;
 }
 
@@ -3506,7 +3855,7 @@ function composableReturn(hook: HookIR, script: VueScript, ret: t.Expression): t
     const reads = [...bindingsUsed(e, hook)].some((n) => {
       const b = hook.bindings.get(n);
       return b && (b.reactive || b.kind === 'state' || b.kind === 'reducer');
-    });
+    }) || readsLiveMember(e, hook);
     const rewritten = script.r(e);
     return reads ? t.callExpression(t.identifier(script.api('computed')), [t.arrowFunctionExpression([], rewritten)]) : rewritten;
   };
@@ -3532,8 +3881,7 @@ function composableReturn(hook: HookIR, script: VueScript, ret: t.Expression): t
   }
   if (t.isArrayExpression(r)) {
     r.elements = r.elements.map((el) => (el && t.isExpression(el) ? value(el) : el));
-    // `[value, setValue] as const` stays a tuple, so a caller's destructured names keep their own types
-    return t.isTSAsExpression(ret) && t.isTSTypeReference(ret.typeAnnotation) && t.isIdentifier(ret.typeAnnotation.typeName, { name: 'const' }) ? t.tsAsExpression(r, ret.typeAnnotation) : r;
+    return asTuple(r);
   }
   return value(r);
 }
@@ -3629,46 +3977,40 @@ function nativeEventParams(statements: t.Statement[]): t.Statement[] {
  * An effect's returned cleanup, handed to Vue's onCleanup. A function written in place goes as it is; anything else (a
  * core's return value, which may be nothing) goes only when it is a function.
  */
-function cleanupWith(onCleanup: t.Identifier, value: t.Expression, alloc: NameAllocator): t.Statement[] {
+function cleanupWith(onCleanup: t.Identifier, value: t.Expression, name: (base: string) => string): t.Statement[] {
   if (t.isArrowFunctionExpression(value) || t.isFunctionExpression(value)) return [t.expressionStatement(t.callExpression(t.cloneNode(onCleanup), [value]))];
-  const stop = alloc.alloc('stop');
+  const stop = name('stop');
   return [
     t.variableDeclaration('const', [t.variableDeclarator(t.identifier(stop), value)]),
     t.ifStatement(t.binaryExpression('===', t.unaryExpression('typeof', t.identifier(stop)), t.stringLiteral('function')), t.expressionStatement(t.callExpression(t.cloneNode(onCleanup), [t.identifier(stop)]))),
   ];
 }
 
-/** The members script code reads on a ref's element (`x.current.value`, `x.current?.focus()`). */
+/** What reads the element a ref holds as a whole (`observer.observe(x.current)`), among the members elementReads gives. */
+const WHOLE_ELEMENT = '';
+
+/** The members a component's code reads on a ref's element (`x.current.value`, `x.current?.focus()`), in its script and in its markup. */
 function elementReads(comp: ComponentIR, name: string): string[] {
   const out = new Set<string>();
   // the ref's box read as React wrote it (`ref.current`) or as the setup script already rewrote it (`ref.value`, a new
   // identifier of the same name that no longer maps to the binding)
-  const boxRead = (p: t.Node): boolean => t.isIdentifier(p, { name: 'current' }) || t.isIdentifier(p, { name: 'value' });
-  const isRef = (id: t.Identifier): boolean => (comp.refs.get(id) ?? id.name) === name;
+  const isBox = (n: t.Node | null | undefined): boolean =>
+    (t.isMemberExpression(n) || t.isOptionalMemberExpression(n)) && !n.computed && (t.isIdentifier(n.property, { name: 'current' }) || t.isIdentifier(n.property, { name: 'value' })) && t.isIdentifier(n.object) && (comp.refs.get(n.object) ?? n.object.name) === name;
+  const nodes = [...comp.items.flatMap((item) => Object.values(item).filter((value) => t.isNode(value))), ...templateExpressions(comp.template)];
   // local names a function body sets to the ref's value (`const el = ref.current`)
   const aliases = new Set<string>();
-  for (const item of comp.items) {
-    for (const value of Object.values(item)) {
-      if (!t.isNode(value)) continue;
-      t.traverseFast(value, (n) => {
-        if (!t.isVariableDeclarator(n) || !t.isIdentifier(n.id) || !n.init) return;
-        const init = n.init;
-        if ((t.isMemberExpression(init) || t.isOptionalMemberExpression(init)) && !init.computed && boxRead(init.property) && t.isIdentifier(init.object) && isRef(init.object)) aliases.add(n.id.name);
-      });
+  const holder = (n: t.Node): t.Identifier | null => (t.isVariableDeclarator(n) && t.isIdentifier(n.id) && isBox(n.init) ? n.id : null);
+  for (const node of nodes) t.traverseFast(node, (n) => void (holder(n) && aliases.add(holder(n)!.name)));
+  const isTest = (parent: t.Node | null, key: string): boolean => (t.isLogicalExpression(parent, { operator: '&&' }) && key === 'left') || t.isUnaryExpression(parent, { operator: '!' }) || ((t.isIfStatement(parent) || t.isConditionalExpression(parent)) && key === 'test') || (t.isBinaryExpression(parent) && (t.isNullLiteral(parent.left) || t.isNullLiteral(parent.right)));
+  const read = (n: t.Node, parent: t.Node | null, key: string): void => {
+    if (isBox(n) || (t.isIdentifier(n) && aliases.has(n.name) && !(t.isVariableDeclarator(parent) && key === 'id') && !((t.isMemberExpression(parent) || t.isOptionalMemberExpression(parent)) && key === 'property') && !(t.isObjectProperty(parent) && key === 'key'))) {
+      const isObject = (t.isMemberExpression(parent) || t.isOptionalMemberExpression(parent)) && key === 'object';
+      if (isObject) out.add(!parent.computed && t.isIdentifier(parent.property) ? parent.property.name : WHOLE_ELEMENT);
+      else if (!isTest(parent, key) && !(parent && holder(parent)) && !(t.isAssignmentExpression(parent) && key === 'left')) out.add(WHOLE_ELEMENT);
     }
-  }
-  for (const item of comp.items) {
-    for (const value of Object.values(item)) {
-      if (!t.isNode(value)) continue;
-      t.traverseFast(value, (n) => {
-        if (!(t.isMemberExpression(n) || t.isOptionalMemberExpression(n)) || n.computed || !t.isIdentifier(n.property)) return;
-        const inner = n.object;
-        if ((t.isMemberExpression(inner) || t.isOptionalMemberExpression(inner)) && !inner.computed && boxRead(inner.property) && t.isIdentifier(inner.object) && isRef(inner.object)) out.add(n.property.name);
-        // through a name that holds it (`const stageEl = stageRef.current; stageEl.getBoundingClientRect()`)
-        if (t.isIdentifier(inner) && aliases.has(inner.name)) out.add(n.property.name);
-      });
-    }
-  }
+    for (const { node, key: at } of childNodes(n)) read(node, n, at);
+  };
+  for (const node of nodes) read(node, null, '');
   return [...out];
 }
 
@@ -3676,30 +4018,6 @@ function elementReads(comp: ComponentIR, name: string): string[] {
 function childrenLocal(ir: FunctionIR): string | undefined {
   const isComponent = (x: FunctionIR): x is ComponentIR => 'template' in x;
   return isComponent(ir) ? ir.props.find((p) => p.key === 'children')?.local : undefined;
-}
-
-/**
- * The places script code only tests whether children were given (`!children`, `children ? a : b`, `if (children)`,
- * `children || !errors?.length` as a test): where each such read sits, so it can be replaced.
- */
-function childrenTests(root: t.Node, ir: FunctionIR, local: string): { holder: object; key: string; index: number | null }[] {
-  const out: { holder: object; key: string; index: number | null }[] = [];
-  const visit = (n: t.Node, truthy: boolean): void => {
-    for (const key of t.VISITOR_KEYS[n.type] ?? []) {
-      const test = ((t.isIfStatement(n) || t.isConditionalExpression(n) || t.isWhileStatement(n) || t.isDoWhileStatement(n) || t.isForStatement(n)) && key === 'test') || t.isUnaryExpression(n, { operator: '!' });
-      const inner = test || (t.isLogicalExpression(n) && (truthy || (n.operator === '&&' && key === 'left')));
-      const held = childAt(n, key);
-      const each = (child: unknown, index: number | null): void => {
-        if (!t.isNode(child)) return;
-        if (inner && t.isIdentifier(child) && ir.refs.get(child) === local) out.push({ holder: n, key, index });
-        else visit(child, inner);
-      };
-      if (Array.isArray(held)) held.forEach((c: unknown, i) => each(c, i));
-      else each(held, null);
-    }
-  };
-  visit(root, false);
-  return out;
 }
 
 /** Whether script code reads the children as a value (not only tests whether they were given). */
@@ -3799,11 +4117,6 @@ function slotNodes(slots: string): t.OptionalCallExpression {
 /** The globals a Vue template reads directly (Vue's own list, `GLOBALS_ALLOWED` in @vue/shared); any other is the component's. */
 const VUE_TEMPLATE_GLOBALS = new Set('Infinity,undefined,NaN,isFinite,isNaN,parseFloat,parseInt,decodeURI,decodeURIComponent,encodeURI,encodeURIComponent,Math,Number,Date,Array,Object,Boolean,String,RegExp,Map,Set,JSON,Intl,BigInt,console,Error,Symbol'.split(','));
 
-/** Node's own globals a page does not have: never given to a template as the page's. */
-const NODE_ONLY = new Set(['process', 'Buffer', 'global', 'require', 'module', 'exports', '__dirname', '__filename']);
-
-/** Names the browser gives every page that Node's own global object does not have. */
-const BROWSER_GLOBALS = new Set(['window', 'document', 'navigator', 'location', 'history', 'localStorage', 'sessionStorage', 'getComputedStyle', 'matchMedia', 'requestAnimationFrame', 'cancelAnimationFrame', 'innerWidth', 'innerHeight', 'devicePixelRatio', 'HTMLElement', 'Element', 'Node', 'Event', 'CustomEvent', 'KeyboardEvent', 'MouseEvent', 'PointerEvent', 'ResizeObserver', 'IntersectionObserver', 'MutationObserver', 'Image', 'CSS']);
 
 /** Removes a diagnostic the output no longer earns (the same object lowering reported). */
 function withdraw(list: Diagnostic[], diagnostic: Diagnostic): void {

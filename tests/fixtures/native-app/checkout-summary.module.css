@@ -1,0 +1,83 @@
+.box {
+  --gap: 12px;
+  max-width: 400px;
+  padding: calc(var(--gap) * 2);
+  border: 1px solid #e5e5e5;
+  border-radius: 10px;
+}
+
+.line {
+  display: flex;
+  gap: var(--gap);
+  align-items: center;
+  padding: var(--gap) 0;
+}
+
+.line + .line {
+  border-top: 1px solid #f0f0f0;
+}
+
+.grow {
+  flex: 1 1 auto;
+}
+
+.qty {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+}
+
+.qty button {
+  width: 28px;
+  height: 28px;
+  border: 0;
+  background: transparent;
+}
+
+.totals {
+  margin: 0;
+}
+
+.totals div {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 0;
+}
+
+.totals dd {
+  margin: 0;
+}
+
+.totals .sum {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 2px solid #111;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.coupon {
+  display: flex;
+  gap: 8px;
+  margin: 16px 0;
+}
+
+.coupon input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+}
+
+.pay {
+  width: 100%;
+  margin-top: 16px;
+  padding: 12px;
+  border: none;
+  border-radius: 8px;
+  background: #111;
+  color: #fff;
+  font-weight: 600;
+}

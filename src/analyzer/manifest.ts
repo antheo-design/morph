@@ -4,8 +4,10 @@ import type { AnalyzeResult, ComponentInfo, Diagnostic, Features, ModuleImport }
 import { classifyImport, resolveLocal, type Project } from './deps.js';
 import { lowerGraph, type GraphNode } from '../pipeline.js';
 import { moduleDiagnostics } from '../ir/lower.js';
+import { classesOut } from '../written/classes.js';
 import type { ComponentIR } from '../ir/model.js';
 import { toPosix } from '../utils/fs-safe.js';
+import { isSheet } from './sheets.js';
 
 const GLSL = /gl_FragColor|gl_FragCoord|\bvoid\s+main\s*\(|precision\s+(high|medium|low)p\b|\/\*\s*glsl\s*\*\//;
 
@@ -57,7 +59,9 @@ function componentInfo(c: ComponentIR): ComponentInfo {
 
 /** What a component file is made of: its components, hooks, imports, the web features it uses and every finding. */
 export function buildAnalysis(entry: string, nodes: GraphNode[], project: Project, graphDiagnostics: Diagnostic[]): AnalyzeResult {
-  const modules = lowerGraph(nodes, project);
+  // (a class component is looked at as the function it becomes, except by a phone, which keeps it)
+  const classes: Diagnostic[] = [];
+  const modules = lowerGraph(classesOut(nodes, project, classes)?.nodes ?? nodes, project);
   const mod = modules.get(entry);
   const features: Features = { tailwind: false, framerMotion: false, canvas2d: false, webgl: false, glsl: false, svg: false, cssImports: [], nextFont: false, customHooks: [], effects: 0 };
   const imports: ModuleImport[] = [];
@@ -84,11 +88,11 @@ export function buildAnalysis(entry: string, nodes: GraphNode[], project: Projec
       const source = decl.source.value;
       const resolved = resolveLocal(entry, source, project);
       const names = decl.specifiers.map((s) => s.local.name);
-      const kind = resolved ? (source.endsWith('.css') ? 'css' : 'local') : classifyImport(source);
+      const kind = resolved ? (isSheet(source) ? 'css' : 'local') : classifyImport(source);
       imports.push({ source, kind, names, ...(resolved ? { resolved: toPosix(relative(project.root, resolved)) } : {}) });
     }
   }
-  const diagnostics: Diagnostic[] = [...graphDiagnostics];
+  const diagnostics: Diagnostic[] = [...graphDiagnostics, ...classes];
   for (const m of modules.values()) {
     for (const d of moduleDiagnostics(m)) diagnostics.push({ ...d, ...(d.file ? { file: toPosix(relative(project.root, d.file)) } : {}) });
   }

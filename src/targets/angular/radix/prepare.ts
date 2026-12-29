@@ -1,4 +1,5 @@
 import * as t from '@babel/types';
+import { lineOf } from '../../../ir/element-line.js';
 import { parse } from '@babel/parser';
 import type { Diagnostic } from '../../../types.js';
 import type { AttrNode, ComponentIR, ElementNode, ModuleIR, PropDecl, TNode } from '../../../ir/model.js';
@@ -101,6 +102,7 @@ function wrapInPresence(el: ElementNode, presence: NonNullable<NgPartMap['presen
   el.attrs = [];
   el.children = [inner];
   delete el.radix;
+  delete el.apart;
   NG_PLANS.set(el, { map: ngPart('ng-template', { ...presence, exportAs: '' }), pkg: plan?.pkg ?? '', part: 'Presence', events: [] });
 }
 
@@ -153,6 +155,7 @@ function wrapInOuter(el: ElementNode, outer: NonNullable<NgPartMap['outer']>, pk
   el.attrs = el.attrs.filter(mine);
   el.children = [inner];
   delete el.radix;
+  delete el.apart;
   NG_PLANS.set(el, { map: ngPart(outer.tag, outer.directive, { inputs: { ...outer.inputs } }), pkg, part: 'Outer', events: [] });
 }
 
@@ -175,15 +178,6 @@ export function writtenContext(attrs: readonly AttrNode[]): NgWrittenContext {
 /** The value an attribute gives, as an expression (`checked` alone is true). */
 function valueOf(a: Extract<AttrNode, { kind: 'static' | 'expr' | 'bool' }>): t.Expression {
   return a.kind === 'static' ? t.stringLiteral(a.value) : a.kind === 'bool' ? t.booleanLiteral(true) : a.expr;
-}
-
-function lineOf(el: ElementNode): number | undefined {
-  for (const a of el.attrs) {
-    const e = a.kind === 'event' ? a.handler : 'expr' in a ? a.expr : null;
-    const line = e?.loc?.start.line;
-    if (line) return line;
-  }
-  return undefined;
 }
 
 /**
@@ -333,8 +327,9 @@ export function prepareAngularRadix(mod: ModuleIR, packages: ReadonlySet<string>
       else {
         // Radix's callbacks leave the element now: they are the directive's outputs, never DOM listeners, and a handler
         // left in the markup would read as a callback the component tests (an input holding a function, not an output)
-        const events = el.attrs.filter((a) => a.kind === 'event' && Object.hasOwn(map.outputs, a.react));
-        el.attrs = el.attrs.filter((a) => !events.includes(a));
+        const events = el.attrs.filter((a): a is Extract<AttrNode, { kind: 'event' }> => a.kind === 'event' && Object.hasOwn(map.outputs, a.react));
+        el.attrs = el.attrs.filter((a) => a.kind !== 'event' || !events.includes(a));
+        if (events.length) el.apart = events;
         NG_PLANS.set(el, { map, pkg: part.pkg, part: part.part, events, ...(ancestor ? { ancestor } : {}), ...(host ? { host: true } : {}), ...(stateDirective ? { injectState: stateDirective } : {}), ...(stateDirective && injecting.has(stateDirective.name) ? { injectOwner: injecting.get(stateDirective.name) } : {}) });
         if (stateDirective && !injecting.has(stateDirective.name)) injecting.set(stateDirective.name, el);
         if (map.presence) wrapInPresence(el, map.presence);

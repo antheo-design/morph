@@ -1,10 +1,13 @@
 import { Component, cloneElement, isValidElement, useState, type ReactNode } from 'react';
 
 /**
- * Assisted mode's fixture: refused on every web target for a reason of principle (Stamp is a class component, and only
- * function components are converted), so a stand-in writer has something to write.
+ * Assisted mode's fixture: refused on every web target for a reason of principle (Stamp is a class component that catches
+ * errors, which no function does), so a stand-in writer has something to write.
  */
 class Stamp extends Component<{ children: ReactNode }> {
+  componentDidCatch(error: Error) {
+    console.error(error);
+  }
   render() {
     const { children } = this.props;
     return <>{isValidElement<{ className?: string }>(children) ? cloneElement(children, { className: 'text-emerald-700' }) : children}</>;

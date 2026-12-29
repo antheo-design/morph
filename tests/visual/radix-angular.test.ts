@@ -22,7 +22,7 @@ import { PACKAGE_ROOT } from '../helpers.js';
  * Run one case: node --test --test-name-pattern="radix angular: Toggle" .test-build-<you>/tests/visual/radix-angular.test.js
  */
 const RADIX = join(PACKAGE_ROOT, 'tests', 'fixtures', 'radix');
-const FIXTURES = ['Toggle', 'Separator', 'Label', 'Switch', 'Progress', 'ProgressValue', 'AspectRatio', 'ToggleGroup', 'ToggleGroupContext', 'Accordion', 'RadioGroup', 'Checkbox', 'ToggleGroupSplit', 'DirectionDirect', 'DialogPlain', 'Sheet'];
+const FIXTURES = ['Toggle', 'Separator', 'Label', 'Switch', 'Progress', 'ProgressValue', 'AspectRatio', 'ToggleGroup', 'ToggleGroupContext', 'Accordion', 'RadioGroup', 'Checkbox', 'ToggleGroupSplit', 'DirectionDirect', 'DialogPlain', 'Sheet', 'Popover'];
 
 interface Difference {
   step: string;
@@ -113,7 +113,7 @@ for (const name of FIXTURES) {
       .filter((s) => !(s.variance > 0 && s.box.width > 0 && s.box.height > 0))
       .map((s) => `${s.framework} ${s.label}`);
     assert.deepEqual(blank, [], 'no blank render');
-    assert.equal(r.comparisons.length, 1, 'idle compared');
+    assert.equal(r.comparisons.length, 1, `idle compared: ${r.diagnostics.map((d) => d.message).join(' | ')}`);
     assert.equal(ran.length, steps.length, 'every step compared');
     assert.deepEqual(ran.filter((s) => s.failure !== undefined).map((s) => `${s.step}: ${s.failure}`), [], 'every step was carried out');
     const proves = ran.filter((s) =>

@@ -153,7 +153,7 @@ export function Fade({ text, as = 'p', kind = 'title' }: { text: string; as?: ke
   assert.match(code, /@case \('note'\) \{\s*<small>/);
 });
 
-test('Angular dynamic tag: a tag of an open type, or a name computed at run time, stays reported', async () => {
+test('Angular dynamic tag: a tag of an open type is drawn as the element it names, one of a few computed names by a switch', async () => {
   const { ng } = await angular({
     'Entry.tsx': `
 export function Box({ as: Tag = 'div', level = 2, text }: { as?: string; level?: number; text: string }) {
@@ -167,7 +167,11 @@ export function Box({ as: Tag = 'div', level = 2, text }: { as?: string; level?:
 }
 `,
   });
-  const tags = errors(ng).filter((e) => e.startsWith('angular-dynamic-tag:'));
-  assert.equal(tags.length, 2, errors(ng).join(' | '));
-  assert.ok(tags.some((e) => /computed at run time/.test(e)), tags.join(' | '));
+  assert.deepEqual(errors(ng), []);
+  assert.equal(ng.status, 'clean');
+  const code = ng.files.map((f) => f.contents).join('\n');
+  assert.match(code, /<ng-template \[drawn\]="this\.as\(\)">\{\{ text\(\) \}\}<\/ng-template>/);
+  // (the type of the name says 'h3', whatever it is)
+  assert.match(code, /@switch \(\$any\(H\(\)\)\) \{/);
+  for (const level of [1, 2, 3, 4, 5, 6]) assert.match(code, new RegExp(`@case \\('h${level}'\\) \\{\\s*<h${level}>`));
 });

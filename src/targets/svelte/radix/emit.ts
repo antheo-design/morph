@@ -1,6 +1,8 @@
 import * as t from '@babel/types';
+import { lineOf } from '../../../ir/element-line.js';
 import { parseExpression } from '@babel/parser';
 import type { AttrNode, ComponentIR, ElementNode, ModuleIR, PropDecl, TNode } from '../../../ir/model.js';
+import { isBlankText } from '../../../ir/walk.js';
 import { forEachElement, type RadixBinding } from '../../../ir/radix.js';
 import { unwrap } from '../../../ir/lower.js';
 import { domAttributeName } from '../../../ir/dom.js';
@@ -8,7 +10,7 @@ import type { WebContext } from '../../shared/module.js';
 import type { BitsPartMap, SynthPart } from './part.js';
 import { BITS_GATED, BITS_REFUSED, SVELTE_PACKAGES as BITS_PACKAGES, bitsPartName } from './packages.js';
 // M3: Radix packages morph writes itself (headless cores), imported from the conversion's barrel
-import { DIRECTION_ROOTS, READS_DIRECTION, SVELTE_CORES, SVELTE_CORES_FILE, useSvelteCorePackage } from './cores/index.js';
+import { DIRECTION_ROOTS, HELPER_CORES, READS_DIRECTION, SVELTE_CORES, SVELTE_CORES_FILE, useSvelteCorePackage, type SvelteCore } from './cores/index.js';
 import { OUTPUT_IMPORTS } from '../../shared/module.js';
 import { resolveLocal } from '../../../analyzer/deps.js';
 
@@ -67,7 +69,7 @@ function slotOverCore(mod: ModuleIR, comp: ComponentIR, ctx: WebContext): void {
     if (!key || el.attrs.some((a) => a.kind === 'slotProp' && a.name === 'child')) return;
     const flag = el.attrs.find((a) => (a.kind === 'bool' || a.kind === 'expr') && a.name === key);
     if (!flag || (flag.kind === 'expr' && !t.isBooleanLiteral(unwrap(flag.expr), { value: true }))) return;
-    const content = el.children.filter((c) => !(c.type === 'text' && !c.value.trim()));
+    const content = el.children.filter((c) => !(c.type === 'text' && isBlankText(c.value)));
     const only = content[0];
     if (content.length !== 1 || only?.type !== 'element' || !only.radix) return;
     const core = SVELTE_CORES[only.radix.pkg];
@@ -145,6 +147,11 @@ class RadixRun {
       this.aliases.set(binding.local, ns);
       return binding.local;
     }
+    return this.ownLocal(ns);
+  }
+
+  /** The local name of a namespace the source has no name for. */
+  private ownLocal(ns: string): string {
     const known = this.locals.get(ns);
     if (known) return known;
     let local = ns;
@@ -157,7 +164,7 @@ class RadixRun {
   addImports(): void {
     const pairs: [local: string, ns: string][] = [...this.aliases, ...[...this.locals].map(([ns, local]): [string, string] => [local, ns])];
     // M3: a namespace of a core comes from the conversion's barrel (cores/core.ts), written because it is used here
-    const cores = new Map(Object.entries(SVELTE_CORES).map(([pkg, c]) => [c.core.ns, { pkg, core: c.core }]));
+    const cores = new Map([...Object.entries(SVELTE_CORES).map(([pkg, c]): [string, SvelteCore] => [pkg, c.core]), ...Object.entries(HELPER_CORES)].map(([pkg, core]) => [core.ns, { pkg, core }]));
     const specifiers = pairs.filter(([, ns]) => !cores.has(ns)).map(([local, ns]) => t.importSpecifier(t.identifier(local), t.identifier(ns)));
     if (specifiers.length) this.mod.imports.push(t.importDeclaration(specifiers, t.stringLiteral(LAYER)));
     const own = pairs.filter(([, ns]) => cores.has(ns));
@@ -213,7 +220,7 @@ class RadixRun {
     }
     const ns = BITS_PACKAGES[at.pkg]?.ns ?? '';
     const member = map.name.split('.')[1] ?? 'Root';
-    el.tag = `${this.nsLocal(ns, at.binding)}.${member}`;
+    el.tag = `${map.ns ? this.ownLocal(map.ns) : this.nsLocal(ns, at.binding)}.${member}`;
     const where = `<${el.tag}> (Radix ${at.pkg} ${at.part})`;
     const line = lineOf(el) ?? at.binding.line;
     if (map.radixArrow) {
@@ -293,6 +300,7 @@ class RadixRun {
     el.attrs = attrs;
     // (M3: a part that writes the DirectionProvider's direction as its root's dir)
     this.direction(comp, at, where, line);
+    this.anchored(comp, at);
     if (asChild) this.asChild(el, where, line);
     // a synthesised child part (Checkbox.Indicator) under this one: the children become bits-ui's `children` snippet
     const mine = synth.filter((s) => synthSpec(s.map, at.part) && s.pkg === at.pkg && contains(el, s.el));
@@ -337,6 +345,40 @@ class RadixRun {
       attrs: [...own, { kind: 'slotProp', name: 'children', children: [el], render: t.arrowFunctionExpression([param], t.nullLiteral()) }],
       children: [],
     };
+    this.wrap(comp, el, consumer);
+  }
+
+  /** Whether the file renders Radix's Popover.Anchor. */
+  private hasAnchor: boolean | null = null;
+
+  /**
+   * In a file with a Popover.Anchor, its popovers' roots stand in the scope that holds the anchor's element, and their
+   * contents are given that element (cores/popover-anchor). A file without one is written as if there were no such part.
+   */
+  private anchored(comp: ComponentIR, at: Located): void {
+    if (at.pkg !== 'popover' || (at.part !== 'Root' && at.part !== 'Content')) return;
+    if (this.hasAnchor === null) {
+      let found = false;
+      for (const c of this.mod.components) forEachElement(c, (el) => void (found ||= el.radix?.pkg === 'popover' && bitsPartName('popover', el.radix.part) === 'Anchor'));
+      this.hasAnchor = found;
+    }
+    if (!this.hasAnchor) return;
+    const ns = this.ownLocal('PopoverAnchor');
+    const holder = (tag: string): ElementNode => ({ type: 'element', tag: `${ns}.${tag}`, component: true, motion: null, attrs: [], children: [] });
+    if (at.part === 'Root') {
+      this.wrap(comp, at.el, { ...holder('Scope'), children: [at.el] });
+      return;
+    }
+    let local = 'anchor';
+    for (let i = 2; comp.bindings.has(local) || comp.props.some((p) => p.local === local) || this.taken.has(local); i++) local = `anchor${i}`;
+    this.taken.add(local);
+    at.el.attrs.unshift({ kind: 'expr', name: 'customAnchor', expr: t.identifier(local) });
+    const param = t.objectPattern([t.objectProperty(t.identifier('anchor'), t.identifier(local), false, local === 'anchor')]);
+    this.wrap(comp, at.el, { ...holder('Consumer'), attrs: [{ kind: 'slotProp', name: 'children', children: [at.el], render: t.arrowFunctionExpression([param], t.nullLiteral()) }] });
+  }
+
+  /** Puts an element that holds a part in the part's place. */
+  private wrap(comp: ComponentIR, el: ElementNode, consumer: ElementNode): void {
     if (comp.template === el) {
       comp.template = consumer;
       return;
@@ -495,7 +537,7 @@ class RadixRun {
    * child's own winning and class names joined. Attributes both set otherwise (a handler, a style) are refused.
    */
   private plainAsChild(el: ElementNode, partAttrs: AttrNode[], where: string, line: number | undefined): void {
-    const content = el.children.filter((c) => !(c.type === 'text' && !c.value.trim()));
+    const content = el.children.filter((c) => !(c.type === 'text' && isBlankText(c.value)));
     const only = content[0];
     if (content.length !== 1 || only?.type !== 'element' || only.portal) {
       this.warn('radix-prop', `${where}: asChild merges the part onto its one child element; it has ${content.length === 1 ? 'a child that is not an element' : `${content.length} children`}. Not converted.`, 'error', line);
@@ -740,7 +782,7 @@ class RadixRun {
    * merges them.
    */
   private asChild(el: ElementNode, where: string, line: number | undefined): void {
-    const content = el.children.filter((c) => !(c.type === 'text' && !c.value.trim()));
+    const content = el.children.filter((c) => !(c.type === 'text' && isBlankText(c.value)));
     const only = content[0];
     if (content.length !== 1 || only?.type !== 'element' || only.portal) {
       this.warn('radix-prop', `${where}: asChild merges the part onto its one child element; it has ${content.length === 1 ? 'a child that is not an element' : `${content.length} children`}. Not converted.`, 'error', line);
@@ -927,7 +969,7 @@ class RadixRun {
       const ns = BITS_PACKAGES[binding.pkg]?.ns;
       // a synthesised or plain part keeps the element typing React's ComponentProps gave (ir/lower: `extendsHtml`)
       if (!map || map.synth || map.synthIn || map.plain || !ns) return null;
-      const local = this.nsLocal(ns, binding);
+      const local = map.ns ? this.ownLocal(map.ns) : this.nsLocal(ns, binding);
       const memberName = map.name.split('.')[1] ?? 'Root';
       const ref = t.tsTypeReference(t.tsQualifiedName(t.identifier(local), t.identifier(`${memberName}Props`)));
       if (map.defaults && !this.retype.has(comp)) this.retype.set(comp, { ref, keys: Object.keys(map.defaults) });
@@ -1194,15 +1236,6 @@ function binding(to: string, value: t.Expression, change: t.Expression | null, c
 /** The component's own rest props, spread onto the part. */
 function restSpread(comp: ComponentIR, attrs: AttrNode[]): boolean {
   return !!comp.rest && attrs.some((a) => a.kind === 'spread' && t.isIdentifier(unwrap(a.expr), { name: comp.rest ?? '' }));
-}
-
-function lineOf(el: ElementNode): number | undefined {
-  for (const a of el.attrs) {
-    const e = a.kind === 'event' ? a.handler : 'expr' in a ? a.expr : null;
-    const line = e?.loc?.start.line;
-    if (line) return line;
-  }
-  return undefined;
 }
 
 function contains(root: ElementNode, target: ElementNode): boolean {

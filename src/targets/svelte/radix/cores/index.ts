@@ -2,6 +2,7 @@ import type { BitsPartMap } from '../part.js';
 import type { SvelteCore } from './core.js';
 import { collapsibleCore } from './collapsible.js';
 import { directionCore } from './direction.js';
+import { popoverAnchorCore } from './popover-anchor.js';
 
 import { useSvelteCore } from './core.js';
 import { sliderCore } from './slider.js';
@@ -11,11 +12,14 @@ export { SVELTE_CORES_FILE, svelteCoreFiles, type SvelteCore } from './core.js';
 
 /** Records that a converted file uses a core, and the cores its files import (SvelteCore.requires). */
 export function useSvelteCorePackage(conversion: object, pkg: string): void {
-  const entry = SVELTE_CORES[pkg];
-  if (!entry) return;
-  useSvelteCore(conversion, pkg, entry.core);
-  for (const other of entry.core.requires ?? []) useSvelteCorePackage(conversion, other);
+  const core = SVELTE_CORES[pkg]?.core ?? HELPER_CORES[pkg];
+  if (!core) return;
+  useSvelteCore(conversion, pkg, core);
+  for (const other of core.requires ?? []) useSvelteCorePackage(conversion, other);
 }
+
+/** Cores that are no Radix package of their own: they add to bits-ui's parts what one part of Radix's needs. */
+export const HELPER_CORES: Readonly<Record<string, SvelteCore>> = { 'popover-anchor': popoverAnchorCore };
 
 /**
  * A part of a core (see core.ts): Radix's props and callbacks keep their names (the component takes Radix's own API, so

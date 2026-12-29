@@ -19,12 +19,15 @@ function run(...args: string[]): { status: number | null; stdout: string; stderr
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
 }
 
-test('--help says what --ai sends and what --fonts asks, and that everything else is offline', () => {
+test('the help says what --ai sends and what --fonts asks, and that everything else is offline', () => {
   const r = run('--help');
   assert.equal(r.status, 0);
-  assert.match(r.stdout, /--ai\s+convert, verify, batch: assisted mode\. It sends the component's source file/);
-  assert.match(r.stdout, /--fonts\s+convert, batch, verify: carry next\/font\/google fonts/);
-  assert.match(r.stdout, /Everything runs offline, except --ai, which calls the provider you name, and --fonts, which calls Google Fonts\./);
+  assert.match(r.stdout.replace(/\s+/g, ' '), /Everything runs on this computer\. Only --ai and learn --provider \(the model you name\), --fonts \(Google Fonts\) and add \(the address you give\) use the network\./);
+  for (const command of ['convert', 'batch', 'verify']) {
+    const said = run(command, '--help').stdout.replace(/\s+/g, ' ');
+    assert.match(said, /--ai assisted mode: where a conversion is not clean, send the component's source to the model you name/);
+    assert.match(said, /--fonts fetch the files of next\/font\/google fonts from Google Fonts/);
+  }
 });
 
 test('--ai and --fonts are refused on commands that do not take them', () => {
@@ -32,14 +35,14 @@ test('--ai and --fonts are refused on commands that do not take them', () => {
   try {
     const ai = run('analyze', p.file('Button.tsx'), '--ai');
     assert.equal(ai.status, 1);
-    assert.match(ai.stderr, /--ai applies to convert and verify and batch, not analyze/);
+    assert.match(ai.stderr, /--ai applies to convert, batch, add and verify, not analyze/);
     const fonts = run('analyze', p.file('Button.tsx'), '--fonts');
     assert.equal(fonts.status, 1);
-    assert.match(fonts.stderr, /--fonts applies to convert and batch and verify, not analyze/);
+    assert.match(fonts.stderr, /--fonts applies to convert, batch and verify, not analyze/);
     // --steps on convert only with --ai (for its browser gate)
     const steps = run('convert', p.file('Button.tsx'), '--steps', p.file('steps.json'));
     assert.equal(steps.status, 1);
-    assert.match(steps.stderr, /--steps applies to verify, not convert/);
+    assert.match(steps.stderr, /--steps does something in convert only together with --ai/);
   } finally {
     p.remove();
   }
