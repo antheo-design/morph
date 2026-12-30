@@ -17,6 +17,7 @@
  * - esbuild (transformSync, for .svelte.ts modules): a Babel type stripper (src/browser/shims/esbuild.ts)
  * - targets/angular/ngc.ts: a stub, with the file's own pure `libraryNeeds` carried over from the source at build time;
  *   Angular output is emitted but not compiled in the browser
+ * - utils/cleanup.ts: temporary folders are names in the in-memory file system (src/browser/shims/cleanup.ts)
  * - native-check/index.ts: the few checks of React Native output Babel can answer; the rest is said to be unchecked
  *   (src/browser/shims/native-check.ts)
  * - verify/, ai/, playwright, the CLI and batch: never imported by the browser entry
@@ -74,6 +75,9 @@ const browserShims = {
       return { contents: readFileSync(join(shims, 'ngc.ts'), 'utf8') + '\n' + real.slice(at), loader: 'ts', resolveDir: shims };
     });
     b.onResolve({ filter: /typecheck[\\/]index(\.js)?$/ }, () => ({ path: join(shims, 'typecheck.ts') }));
+    // the package's version is read from its package.json, which is not in the bundle: a .morph file names it
+    b.onLoad({ filter: /[\\/]utils[\\/]version\.ts$/ }, () => ({ contents: `export const packageVersion = () => ${JSON.stringify(JSON.parse(readFileSync(join(morph, 'package.json'), 'utf8')).version)};`, loader: 'js' }));
+    b.onResolve({ filter: /utils[\\/]cleanup(\.js)?$/ }, () => ({ path: join(shims, 'cleanup.ts') }));
     // the checks of React Native output need TypeScript and the native packages: the shim keeps the ones Babel can answer
     b.onResolve({ filter: /(^|[\\/])index(\.js)?$/ }, (args) => (/native-check[\\/]index/.test(args.path) || /native-check$/.test(args.resolveDir) ? { path: join(shims, 'native-check.ts') } : undefined));
     b.onResolve({ filter: /^(playwright|playwright-core|@angular\/compiler-cli|pixelmatch|pngjs)($|\/)|[\\/](verify|ai)[\\/]/ }, (args) => ({

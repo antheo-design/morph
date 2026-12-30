@@ -1,9 +1,10 @@
 import * as t from '@babel/types';
 import type { FormAttr, FormComponent, FormEvent, FormNode, FormUnit } from '../../form/types.js';
+import { BLOCKS } from '../edges.js';
 import { knownPackage } from '../libraries.js';
 import { ROLES } from './parts.js';
 import { alwaysStops, eachMarkup, functionOf, inside, pressesReach, withoutPointerCare } from './press.js';
-import { heard, keepsTag, type LeftOut, part, reduceComponent, withoutHover } from './reduce.js';
+import { besideParts, heard, keepsTag, type LeftOut, part, reduceComponent, withoutHover, withoutSpaces } from './reduce.js';
 
 /** The page's own objects an app listens on; on a phone one source of events stands for them. */
 export const SOURCES: ReadonlySet<string> = new Set(['window', 'document', 'globalThis']);
@@ -51,8 +52,9 @@ export function pageSide(unit: FormUnit, left: LeftOut): FormUnit {
     labelled(c);
     named(c);
     lines(c);
+    besideBoxes(c, left);
   }
-  return { ...unit, imports: unit.imports.filter((i) => !/\.(?:css|scss|sass|less)$/.test(i.from)), components: unit.components.map((c) => reduceComponent(c, change)) };
+  return { ...unit, imports: unit.imports.filter((i) => !/\.(?:css|scss|sass|less)$/.test(i.from)), components: unit.components.map((c) => besideParts(reduceComponent(c, change))) };
 }
 
 /** Roles whose changes are read out without being asked (WAI-ARIA 1.2, 6.6): a phone has to be told so. */
@@ -178,6 +180,38 @@ function laysOut(n: Extract<FormNode, { kind: 'element' }>): boolean {
   return found;
 }
 
+/**
+ * White space beside a block is not there at all (CSS Text 3, 4.1.2), and beside a button or a field it is only how far the
+ * two stand apart. No phone has words outside of a Text, so its file says that with a gap, which is a look like any other.
+ */
+function besideBoxes(own: FormComponent, left: LeftOut): void {
+  eachMarkup(own, (n) => {
+    if (n.kind === 'element' && keepsSpaces(n)) return;
+    // the ends of a block are ends of a line as well
+    const isEnd = n.kind === 'element' && isBox(n, 'start') && !FIELDS.has(n.tag);
+    for (const list of inside(n)) left.spaces = withoutSpaces(list, (one, side) => (one ? isBox(one, side) : isEnd)) || left.spaces;
+  });
+}
+
+/** Whether what stands at this side of a node is a box in every case in which it shows. */
+function isBox(n: FormNode | undefined, side: 'start' | 'end'): boolean {
+  if (!n) return false;
+  if (n.kind === 'element') return (BLOCKS.has(n.tag) && !hasClass(n, /(^|[\s:])(inline|contents)(?=\s|$)/)) || FIELDS.has(n.tag) || /^(img|video|audio|canvas|iframe|hr)$/.test(n.tag) || hasClass(n, /(^|\s)(block|inline-block|(inline-)?(flex|grid))(?=\s|$)/);
+  const ways = n.kind === 'when' ? n.branches.map((b) => b.children).filter((c) => c.length) : n.kind === 'group' || n.kind === 'keyed' || n.kind === 'each' ? [n.children] : [];
+  return ways.length > 0 && ways.every((way) => isBox(side === 'start' ? way[0] : way.at(-1), side));
+}
+
+/** `inline-block`, `inline-flex` and `block` make a box of any tag. */
+const hasClass = (n: Extract<FormNode, { kind: 'element' }>, name: RegExp): boolean => n.attrs.some((a) => a.name === 'class' && t.isStringLiteral(a.value as t.Node) && name.test((a.value as t.StringLiteral).value));
+
+/** Where white space is text like any other. */
+function keepsSpaces(n: Extract<FormNode, { kind: 'element' }>): boolean {
+  if (n.tag === 'pre' || n.tag === 'textarea') return true;
+  let found = false;
+  for (const a of n.attrs) if (a.value !== true && (a.name === 'class' || a.name === 'style')) t.traverseFast(a.value, (x) => void (found ||= /whitespace-(pre|break)|^(pre|pre-wrap|pre-line|break-spaces)$/.test(t.isStringLiteral(x) ? x.value : t.isTemplateElement(x) ? (x.value.cooked ?? '') : '')));
+  return found;
+}
+
 const isWords = (n: FormNode | undefined): boolean => n?.kind === 'text' || n?.kind === 'value';
 
 /** What stands in a row, each run of words without the white space at its ends. */
@@ -201,10 +235,19 @@ const isMark = (attribute: string): boolean => attribute.startsWith('data-') && 
 function attribute(a: FormAttr, left: LeftOut): FormAttr[] {
   if (a.name === 'class' || a.name === 'style' || isMark(a.name)) return [];
   if (a.name === 'href') return [{ ...a, value: addressOf(a.value) }];
+  // a phone has one word for what is on: a button that stays pressed is selected there
+  if (a.name === 'aria-pressed') return [{ ...a, name: 'aria-selected' }];
   if (a.name !== 'aria-current') return [a];
-  if (a.value === true || (t.isStringLiteral(a.value) && a.value.value !== 'false')) return [{ ...a, name: 'aria-selected', value: t.booleanLiteral(true) }];
   left.attributes.delete(a.name);
-  return [{ ...a, name: 'aria-selected', value: t.conditionalExpression(a.value, t.booleanLiteral(true), t.identifier('undefined')) }];
+  return [{ ...a, name: 'aria-selected', value: a.value === true ? t.booleanLiteral(true) : isCurrent(a.value) }];
+}
+
+/** Any word but "false" says that it is the current one, on each side of a condition; a missing value says nothing. */
+function isCurrent(value: t.Expression): t.Expression {
+  if (t.isStringLiteral(value)) return t.booleanLiteral(value.value !== 'false');
+  if (t.isBooleanLiteral(value) || t.isNullLiteral(value) || t.isIdentifier(value, { name: 'undefined' })) return value;
+  if (t.isConditionalExpression(value)) return { ...value, consequent: isCurrent(value.consequent), alternate: isCurrent(value.alternate) };
+  return t.conditionalExpression(value, t.booleanLiteral(true), t.booleanLiteral(false));
 }
 
 /** `#caf%C3%A9` is the place with the id `caf\u00e9`, however it is written. */

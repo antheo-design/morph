@@ -55,6 +55,8 @@ export class Kit {
   readonly given = new Map<string, number | null>();
   /** props a parent may leave out, whose type allows a function or an object and nothing else that is there */
   readonly orNothing = new Map<string, number>();
+  /** what a component hands to the markup it is given (a slot's own values): only its own file shows what is in it */
+  readonly handedOver = new Set<Term>();
   /** state that always holds a set, by its type or by what it starts with */
   readonly sets = new Set<string>();
   /** props and arguments with a default on one side only, whose type leaves out null */

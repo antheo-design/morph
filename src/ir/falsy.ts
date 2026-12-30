@@ -20,6 +20,36 @@ export function resolveFalsyRenders(mod: ModuleIR, oracle: TypeOracle): void {
   }
 }
 
+/** What the checker says of a test; where it cannot say, the code may still show that it is no number. */
+function kindOfTest(test: t.Expression, ir: ComponentIR, file: string, oracle: TypeOracle): 'number' | 'maybe' | 'never' {
+  const kind = oracle.numberKind(file, test.loc);
+  return kind === 'maybe' && isNoNumber(test, ir) ? 'never' : kind;
+}
+
+/** `!x`, `a > b`, a text, and a state, constant or prop of the component whose type or first value says as much. */
+function isNoNumber(e: t.Node | null | undefined, ir: ComponentIR): boolean {
+  if (t.isBooleanLiteral(e) || t.isStringLiteral(e) || t.isTemplateLiteral(e) || t.isUnaryExpression(e, { operator: '!' })) return true;
+  if (t.isBinaryExpression(e)) return /^(?:[<>]=?|[!=]==?|in|instanceof)$/.test(e.operator);
+  if (t.isLogicalExpression(e)) return isNoNumber(e.left, ir) && isNoNumber(e.right, ir);
+  if (t.isConditionalExpression(e)) return isNoNumber(e.consequent, ir) && isNoNumber(e.alternate, ir);
+  const name = t.isIdentifier(e) ? ir.refs.get(e) : undefined;
+  if (name === undefined) return false;
+  for (const item of ir.items) {
+    // (a state's setter takes only what its first value or its type allows)
+    if (item.kind === 'state' && item.name === name) return item.type ? isNoNumberType(item.type) : isNoNumber(item.init, ir);
+    if (item.kind === 'derived' && t.isIdentifier(item.id, { name })) return item.declKind === 'const' && (item.type ? isNoNumberType(item.type) : !item.memo && isNoNumber(item.init, ir));
+  }
+  const prop = ir.props.find((p) => p.local === name);
+  return !!prop && (prop.type ? isNoNumberType(prop.type) : isNoNumber(prop.defaultValue, ir));
+}
+
+function isNoNumberType(type: t.TSType): boolean {
+  if (t.isTSUnionType(type)) return type.types.every(isNoNumberType);
+  if (t.isTSParenthesizedType(type)) return isNoNumberType(type.typeAnnotation);
+  if (t.isTSLiteralType(type)) return t.isBooleanLiteral(type.literal) || t.isStringLiteral(type.literal);
+  return t.isTSBooleanKeyword(type) || t.isTSStringKeyword(type) || t.isTSNullKeyword(type) || t.isTSUndefinedKeyword(type) || t.isTSArrayType(type) || t.isTSTupleType(type) || t.isTSFunctionType(type) || (t.isTSTypeLiteral(type) && type.members.length > 0);
+}
+
 /** Puts one node in the place of another. */
 function become(n: TNode, other: TNode): void {
   for (const key of Object.keys(n)) Reflect.deleteProperty(n, key);
@@ -34,7 +64,7 @@ function visit(n: TNode, ir: ComponentIR, file: string, oracle: TypeOracle): voi
         delete n.dropsFalsy;
         // what is no number shows nothing when it is falsy, with a test and without
         const [only] = n.branches;
-        if (only?.test && only.children.length === 1 && oracle.numberKind(file, only.test.loc) === 'never') become(n, only.children[0]!);
+        if (only?.test && only.children.length === 1 && kindOfTest(only.test, ir, file, oracle) === 'never') become(n, only.children[0]!);
         return;
       }
       if (!n.rendersFalsy) return;
@@ -42,7 +72,7 @@ function visit(n: TNode, ir: ComponentIR, file: string, oracle: TypeOracle): voi
       const first = n.branches[0];
       // a later branch (`a && b` never has one) would already render something for the falsy value
       if (!first?.test || n.branches.length !== 1) return;
-      const kind = oracle.numberKind(file, first.test.loc);
+      const kind = kindOfTest(first.test, ir, file, oracle);
       if (kind === 'never') return;
       const value: TNode = { type: 'expr', expr: cloneWithRefs(first.test, ir) };
       const test = kind === 'number' ? null : t.binaryExpression('===', t.unaryExpression('typeof', cloneWithRefs(first.test, ir)), t.stringLiteral('number'));

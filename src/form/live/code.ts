@@ -9,7 +9,7 @@ import { boxOf, isSetAt, memberSetter, type Cell, type Key, type Meaning } from 
 import { placeOf, type InPlace } from './shared.js';
 import type { Shapes } from './shapes.js';
 import type { LiveSite } from './site.js';
-import { id, isCall, isMember, isStill, isUndefined, member, memberKey, property, standsAt } from './tree.js';
+import { id, isCall, isMember, isStill, isUndefined, member, memberKey, property, standsAt, unread } from './tree.js';
 
 /** Where a name is looked up. A template of Vue sees through refs held at the top level; a script does not. */
 export type World = 'script' | 'template';
@@ -220,7 +220,7 @@ export abstract class LiveCode {
   }
 
   /** Leaves out of `{ a, b, c }` what the pattern beside it does not take. */
-  protected onlyTaken(pattern: t.Node, value: t.Expression): t.Expression {
+  onlyTaken(pattern: t.Node, value: t.Expression): t.Expression {
     if (!t.isObjectPattern(pattern) || !t.isObjectExpression(value) || pattern.properties.some((p) => t.isRestElement(p) || p.computed)) return value;
     const keys = new Set(pattern.properties.map((p) => (t.isObjectProperty(p) ? (t.isIdentifier(p.key) ? p.key.name : t.isStringLiteral(p.key) ? p.key.value : '') : '')));
     value.properties = value.properties.filter((p) => t.isObjectProperty(p) && keys.has(t.isIdentifier(p.key) ? p.key.name : t.isStringLiteral(p.key) ? p.key.value : ''));
@@ -245,6 +245,7 @@ export abstract class LiveCode {
       }
       return null;
     }
+    if (m.is === 'lost' && key !== null) return unread(key, node);
     const value = this.read(m, node);
     if (value) this.tookChain(node);
     return value;
@@ -256,6 +257,7 @@ export abstract class LiveCode {
       this.unknown(node, how);
       return;
     }
+    if (m.is === 'lost') return void place.replace(unread(node.name, node));
     const value = m.is === 'object' && m.whole && isAsked(place) ? id(m.whole, node) : this.valueOf(m, node);
     if (value) {
       this.report.took(node);

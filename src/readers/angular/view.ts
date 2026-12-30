@@ -203,7 +203,7 @@ export class View {
   /** `{{ value }}`: nothing for null and undefined, else the text the language makes of it. */
   private text(value: t.Expression, around: Around, at: NgNode): FormNode {
     const place = this.at(at);
-    if (t.isStringLiteral(value)) return { kind: 'text', value: value.value, at: place };
+    if (t.isStringLiteral(value)) return this.report.took(value), { kind: 'text', value: value.value, at: place };
     const shape = this.shape(value, around);
     if (only(shape, 'string', 'number', 'nothing')) return { kind: 'value', expr: value, at: place };
     const kinds = parts(present(shape));

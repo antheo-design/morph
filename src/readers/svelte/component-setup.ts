@@ -29,6 +29,8 @@ export class ComponentSetup extends Setup {
   readonly elementProps: string[] = [];
   /** the props as the script declares them */
   rows: readonly Row[] = [];
+  /** the props held under one name, of which some are taken by theirs */
+  private apart: { keys: Set<string>; name: string } | null = null;
   /** what `export function open()` gives a parent */
   private readonly exposed: { name: string; at: t.Node }[] = [];
 
@@ -39,7 +41,12 @@ export class ComponentSetup extends Setup {
     const { rows } = this;
     const filled = new Set((this.scan?.refs ?? []).flatMap((r) => (t.isIdentifier(r.code) ? [r.code.name] : [])));
     const gathered = statements.some((d) => t.isVariableDeclaration(d) && d.declarations.some(({ id, init }) => t.isObjectPattern(id) && id.properties.some((p) => t.isRestElement(p)) && !!init && this.isPropsCall(init)));
+    const apart = (this.apart = this.takenApart(statements));
     for (const row of rows) {
+      if (apart) {
+        if (apart.keys.has(row.name)) this.take(row, rows);
+        continue;
+      }
       if (row.bindable && filled.has(row.local)) {
         this.given.add(row.local);
         this.elementProps.push(row.name);
@@ -50,6 +57,31 @@ export class ComponentSetup extends Setup {
     // what they need inside has names that make room for all of the public ones
     const own = this.toKeep.map(({ row, prop, tells }) => ({ row, prop, tells, listener: this.listener(row, tells) }));
     for (const { row, prop, tells, listener } of own) this.written(row, prop, tells, listener);
+  }
+
+  /**
+   * `let props = $props(); const { size = 48 } = $derived(props)` beside `<Dial {...props} />`: the props that are read by
+   * name, and all the others, which are only handed on. Null where the props are held in any other way.
+   */
+  private takenApart(statements: readonly t.Statement[]): { keys: Set<string>; name: string } | null {
+    const { s } = this;
+    const [held] = statements.flatMap((x) => (t.isVariableDeclaration(x) ? x.declarations.filter((d) => t.isIdentifier(d.id) && !!d.init && this.isPropsCall(d.init)) : []));
+    if (!held || this.rows.some((r) => r.type && isSnippetType(r.type, s.project.files))) return null;
+    const { name } = held.id as t.Identifier;
+    const keys = new Set<string>();
+    let [spread, pattern] = [false, false];
+    for (const u of s.uses.of(name)) {
+      const [parent, above] = u.above;
+      const key = isMember(parent) && parent.object === u.node ? memberKey(parent) : null;
+      const taker = t.isCallExpression(parent) && s.names.rune(parent.callee) === '$derived' ? above : null;
+      if (key !== null) keys.add(key);
+      else if (u.template && !u.above.length) spread = true;
+      else if (t.isVariableDeclarator(taker) && t.isObjectPattern(taker.id) && taker.id.properties.every((p) => t.isObjectProperty(p) && keyOf(p) !== null)) {
+        pattern = true;
+        for (const p of taker.id.properties) keys.add(keyOf(p as t.ObjectProperty)!);
+      } else return null;
+    }
+    return spread && pattern && !keys.has('children') ? { keys, name } : null;
   }
 
   private isPropsCall(init: t.Expression): boolean {
@@ -283,6 +315,14 @@ export class ComponentSetup extends Setup {
   private whole(d: t.VariableDeclarator, name: t.Identifier, tookCall: () => void): Reading {
     const { s } = this;
     const rows = new Map(this.rows.map((r) => [r.name, r]));
+    const apart = this.apart;
+    if (apart?.name === name.name) {
+      const members = this.membersOf(apart.keys, rows, d);
+      // what nobody named comes first, as in `{ ...props, size }`
+      this.gathers(name.name);
+      s.table.mean(name.name, { is: 'object', what: 'the props', members: new Map([[`...${name.name}`, { is: 'attrs', name: this.rest! } as Meaning], ...members]) });
+      return { read: () => (tookCall(), s.report.took(d.id)) };
+    }
     const keys = new Set<string>();
     for (const u of s.uses.of(name.name)) {
       const [parent] = u.above;
@@ -295,16 +335,21 @@ export class ComponentSetup extends Setup {
       if (key === null) return this.lost(d, 'svelte-props-whole', `The props are used here as one object (${name.name}); take those it needs by name, and the others with a rest.`);
       keys.add(key);
     }
+    s.table.mean(name.name, { is: 'object', what: 'the props', members: this.membersOf(new Set([...rows.keys(), ...keys]), rows, d) });
+    return { read: () => (tookCall(), s.report.took(d.id)) };
+  }
+
+  /** What each member of the props stands for, with the ones no type names declared too. */
+  private membersOf(keys: ReadonlySet<string>, rows: ReadonlyMap<string, Row>, d: t.Node): Map<string, Meaning> {
     const members = new Map<string, Meaning>();
-    for (const key of new Set([...rows.keys(), ...keys])) {
+    for (const key of keys) {
       if (!rows.has(key)) this.take({ name: key, local: '', type: null, optional: true, fallback: null, bindable: false, node: d }, []);
       const p = this.props.find((x) => x.name === publicName(key));
       if (!p) continue;
       const cell = { name: propLocal(p.name), kind: 'prop', write: { by: 'nobody', why: 'it belongs to the parent' }, deep: false } as const;
       members.set(key, p.markup ? { is: 'slot', prop: cell.name } : { is: 'place', cell, path: [] });
     }
-    s.table.mean(name.name, { is: 'object', what: 'the props', members });
-    return { read: () => (tookCall(), s.report.took(d.id)) };
+    return members;
   }
 
   /** The defaults of the props, once every name they may use is known. */

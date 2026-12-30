@@ -122,6 +122,9 @@ export function readProps(fn: AnyFunction, writtenType: t.TSType | null, ref: t.
   // the ref of a `forwardRef` arrives beside the props and is not one of those that are handed on
   if (whole) rest = replaceWhole(fn, whole, entries.filter((e) => e.at !== ref), rest, r);
 
+  const content = entries.find((e) => e.name === 'children');
+  if (content?.fallback && standsIn(fn, content.as, content.fallback, r)) content.fallback = null;
+
   const props = entries.map((e): FormProp => propOf(e.name, e.at, e.fallback && neutral(e.fallback, r), members, r));
   for (const p of props) {
     const as = propLocal(p.name);
@@ -205,6 +208,31 @@ function moveAway(fn: AnyFunction, name: string): t.Identifier {
 /** What a default does: it stands in for `undefined` and for nothing else. */
 function orElse(prop: string, fallback: t.Expression): t.Expression {
   return t.conditionalExpression(t.binaryExpression('===', t.identifier(prop), t.identifier('undefined')), fallback, t.identifier(prop));
+}
+
+/**
+ * A default for `children`, where they are only shown: it is what stands there when a parent gives none (`{children ?? 'Save'}`),
+ * which is how the other frameworks write it. False where the code reads them in any other way.
+ */
+function standsIn(fn: AnyFunction, name: string, fallback: t.Expression, r: Reading): boolean {
+  const shown: t.JSXExpressionContainer[] = [];
+  let read = 0;
+  walkCode(fn.body as t.Node, {
+    enter(n, place) {
+      if (!t.isJSXElement(n) && !t.isJSXFragment(n)) return;
+      for (const c of n.children) if (t.isJSXExpressionContainer(c) && t.isIdentifier(c.expression, { name }) && !inScope(place.scope, name)) shown.push(c);
+    },
+    name: (n, place) => void (n.name === name && !inScope(place.scope, name) && read++),
+  });
+  if (!shown.length || shown.length !== read) return false;
+  r.trust('react-children-default', "No parent hands `null` or `false` as the children: React would show nothing then, and not the component's own.", fallback);
+  shown.forEach((c, i) => {
+    const given = c.expression as t.Identifier;
+    const value = t.logicalExpression('??', given, i ? copy(fallback) : fallback);
+    value.loc = given.loc;
+    c.expression = value;
+  });
+  return true;
 }
 
 /** The props read as `props.x`, with the first place of each. */

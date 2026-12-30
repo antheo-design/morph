@@ -1,6 +1,6 @@
 import * as t from '@babel/types';
 import type { Bench } from './bench.js';
-import { Undecided } from './kit.js';
+import { type Kit, Undecided } from './kit.js';
 import { quote } from './say.js';
 import type { Scope } from './scope.js';
 import type { Term } from './term.js';
@@ -61,6 +61,12 @@ export function spreadMeansTheSame(b: Bench, value: Term, scope: Scope, on: stri
 }
 
 const scopeName = (scope: Scope): Term | string => scope.of.name;
+
+/** Whether nothing shows what is in an object: another component hands it over (a slot's own values), and no parent of this one does. */
+export function isUnseen(kit: Kit, value: Term): boolean {
+  const from = origin(value);
+  return !!from && kit.handedOver.has(from);
+}
 
 /** What a value was taken from: `a` for `a.b.c` and for `a.make()`. */
 function origin(x: Term): (Term & { t: 'sym' }) | null {

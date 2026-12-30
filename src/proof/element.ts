@@ -14,7 +14,7 @@ import type { Code } from './same-code.js';
 import { quote, when } from './say.js';
 import { differs, type Found, OK, open } from './sheet.js';
 import { domEvent } from '../readers/react/attributes.js';
-import { ONLY_REACT, spreadMeansTheSame } from './spreads.js';
+import { isUnseen, ONLY_REACT, spreadMeansTheSame } from './spreads.js';
 import type { Path, State } from './state.js';
 import { styleOf, turnedAround } from './styles.js';
 import { everyPart, type Term } from './term.js';
@@ -54,6 +54,7 @@ export class ElementCheck {
       return;
     }
     this.spreads(la, lb, a, b, facts, id);
+    this.withoutUnseen(la, lb);
     this.besideTheRest(la, lb, a, b, id);
     this.hidden = (name) => hiddenPlace(name, la, lb, a, b);
     if (a.node.tag !== 'select' && FIELDS.has(a.node.tag)) this.starts(la, lb, a, b, facts, id);
@@ -239,8 +240,11 @@ export class ElementCheck {
     for (let i = 1; i < Math.max(la.length, lb.length); i++) {
       const [x, y] = [la[i]?.spread, lb[i]?.spread];
       this.b.sheet.check({ id: `${id}/spread ${i}`, about: 'view', what: `the same object is spread on <${a.node.tag}>`, react: x?.at ?? a.node.at, output: y?.at ?? b.node.at }, () => {
-        if (!x) return differs(`${output} spreads ${quote(y!.value)} on <${b.node.tag}>; ${react} does not.`);
-        if (!y) return differs(`${react} spreads ${quote(x.value)} on <${a.node.tag}>; ${output} does not.`);
+        if (!x || !y) {
+          const [{ value }, one, other] = x ? [x, react, output] : [y!, output, react];
+          const said = `${one} spreads ${quote(value)} on <${a.node.tag}>; ${other} does not.`;
+          return isUnseen(this.b.kit, value) ? open(`${said} Nothing here shows what is in it.`) : differs(said);
+        }
         const same = sameValue(this.b, x.value, y.value, facts, () => `${react} spreads ${quote(x.value)} on <${a.node.tag}> where ${output} spreads ${quote(y.value)}`);
         // two objects nobody can look into may still hold the same attributes
         if (!same.ok && same.sure && [x.value, y.value].some((v) => v.t !== 'record' && v.t !== 'const')) return open(same.reason, same.react, same.output);
@@ -249,6 +253,20 @@ export class ElementCheck {
         else if (holdsHandler(x.value) && holdsHandler(y.value)) return open(`handlers in an object spread on <${a.node.tag}> are only compared as values, and as values they are not the same.`);
         return same.ok && x.joins !== y.joins ? this.joinedByVue(la, lb, a, b, y.joins) : same;
       });
+    }
+  }
+
+  /**
+   * Only one side spreads objects, and nothing shows what is in them (`v-bind="given"`, what another component hands to its
+   * slot). That is an open question of its own, so what the element is given beside them is compared as if they were not there.
+   */
+  private withoutUnseen(la: Layer[], lb: Layer[]): void {
+    for (const [one, two] of [[la, lb], [lb, la]] as const) {
+      if (one.length < 2 || two.length > 1 || !one.slice(1).every((l) => isUnseen(this.b.kit, l.spread!.value))) continue;
+      for (const { own, events } of one.splice(1)) {
+        for (const [name, given] of own) one[0]!.own.set(name, given);
+        one[0]!.events.push(...events);
+      }
     }
   }
 
@@ -324,7 +342,7 @@ export class ElementCheck {
     const list = (names: string[]): string => names.map((n) => (n.startsWith('`') ? n : `\`${n}\``)).join(', ');
     const said = [r.a.length ? `${react} gives ${tag} the class ${list(r.a)} that ${output} does not` : '', r.b.length ? `${output} gives ${tag} the class ${list(r.b)} that ${react} does not` : ''].filter(Boolean).join(', and ');
     // names against names differ in an example of the case; against a value nobody knows they may still be the same
-    const example = r.sure ? new Witness(this.b.declared, 'props').forValues(kit.const(1), kit.const(2), r.facts.literals) : null;
+    const example = r.sure ? new Witness(this.b.declared, 'props', undefined, kit.unsettled).forValues(kit.const(1), kit.const(2), r.facts.literals) : null;
     return { ok: false, sure: example !== null, reason: `${said}${when(r.facts)}${exampleOf(example, true)}.` };
   }
 

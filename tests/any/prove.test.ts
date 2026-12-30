@@ -82,7 +82,7 @@ describe('prove', () => {
     const [react] = targets;
     assert.equal(react!.status, 'clean', JSON.stringify(react!.diagnostics));
     const code = react!.files.find((f) => f.path.endsWith('.tsx'))!.contents;
-    assert.match(code, /className=\{classes\('badge', className\)\}/);
+    assert.match(code, /className=\{\['badge', className\]\.filter\(Boolean\)\.join\(' '\)\}/);
     assert.equal(react!.proof?.verdict, 'proved', JSON.stringify(react!.proof?.components.flatMap((c) => c.parts.filter((p) => p.verdict !== 'proved')), null, 1));
     writeFileSync(file('back/Badge.tsx'), code);
     assert.equal(runProve(file('vue/Badge.vue'), [file('back/Badge.tsx')]).result.verdict, 'proved');

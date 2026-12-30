@@ -8,7 +8,7 @@ import { knownPackage } from '../libraries.js';
 import { drawing, ends, isLook, NAMED, withoutLook } from './page.js';
 import { helperFile, librariesOf, MAKES_MOVING, type Meaning, NATIVE_EVENTS, partOf, PRESSES, RENAMED, SAME_COMPONENT, TAKES_ATTRIBUTES } from './parts.js';
 import { eachMarkup, pressesReach } from './press.js';
-import { type ComponentNode, type LeftOut, part, reduceComponent } from './reduce.js';
+import { besideParts, type ComponentNode, type LeftOut, part, reduceComponent } from './reduce.js';
 import { drawingOf } from './sketch.js';
 import { PAGE_EVENT, withoutWraps } from './wraps.js';
 
@@ -30,7 +30,7 @@ export function nativeSide(unit: FormUnit, left: LeftOut, web: (component: strin
     withoutOwnLooks(c, web(c.name));
   }
   const components = unit.components.map((c) => {
-    const reduced = reduceComponent(c, change);
+    const reduced = besideParts(reduceComponent(c, change));
     unpaint(reduced);
     return withoutLooks(reduced, web(c.name), parts);
   });
@@ -82,19 +82,21 @@ function withoutOwnLooks(own: FormComponent, web: ReadonlySet<string>): void {
 
 /** `ref={place.ref(own)}` tells a hook of the looks which element it is asked about, and hands the element on to its own ref. */
 function withoutPlaces(own: FormComponent, parts: Parts): void {
-  const places = new Set(own.steps.flatMap((s) => (s.kind === 'hook' && t.isIdentifier(s.call.callee) && parts.helper(s.call.callee.name, 'usePlace') ? s.names : [])));
+  const places = new Set(own.steps.flatMap((s) => (s.kind === 'hook' && t.isIdentifier(s.call.callee) && (parts.helper(s.call.callee.name, 'usePlace') || parts.helper(s.call.callee.name, 'useHand')) ? s.names : [])));
   eachMarkup(own, (n) => {
     // `<AtPlace>{(place) => …}</AtPlace>` asks where there is no room for a hook
-    if (n.kind === 'component' && parts.helper(n.name, 'AtPlace')) for (const slot of n.slots) for (const name of slot.args) places.add(name);
+    if (n.kind === 'component' && (parts.helper(n.name, 'AtPlace') || parts.helper(n.name, 'Handed'))) for (const slot of n.slots) for (const name of slot.args) places.add(name);
     if (n.kind !== 'component' && n.kind !== 'element') return;
     // `ref={cell}` marks a box that lays out what stands in the element around it
     if (t.isIdentifier(n.ref) && parts.helper(n.ref.name, 'cell')) n.ref = null;
     const drawing = t.isCallExpression(n.ref) && t.isIdentifier(n.ref.callee) && parts.helper(n.ref.callee.name, 'svgView') ? n.ref : null;
     const asked = drawing ? drawing.arguments[0] : n.ref;
+    // `ref={hand.ref}`: an element without a ref of its own, held for what code writes to it
+    if (!drawing && t.isMemberExpression(asked) && t.isIdentifier(asked.object) && places.has(asked.object.name) && t.isIdentifier(asked.property, { name: 'ref' })) return void (n.ref = null);
     if (!t.isCallExpression(asked) || !t.isMemberExpression(asked.callee)) return;
     const { object, property } = asked.callee;
     const [other] = asked.arguments;
-    if (!t.isIdentifier(object) || !places.has(object.name) || !t.isIdentifier(property, { name: 'ref' })) return;
+    if (!t.isIdentifier(object) || !places.has(object.name) || !t.isIdentifier(property) || !/^ref(?:With)?$/.test(property.name)) return;
     n.ref = !t.isExpression(other) ? null : drawing ? { ...drawing, arguments: [other] } : other;
   });
 }

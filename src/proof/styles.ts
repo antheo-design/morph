@@ -40,6 +40,9 @@ export interface StyleRun {
 
 const kebab = (name: string): string => (name.startsWith('--') ? name : name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`).replace(/^ms-/, '-ms-'));
 
+/** Whether React adds px to a plain number under this name. */
+export const takesPixels = (name: string): boolean => !name.startsWith('--') && !UNITLESS.has(kebab(name));
+
 /** The runs of a style value: an object, a list of them, or a style text. The value must ask no question at its top. */
 export function styleOf(value: Term, r: Reading): StyleRun[] {
   const runs: StyleRun[] = [{ from: null, props: new Map() }];
@@ -121,8 +124,13 @@ function trimmed(parts: Term[], r: Reading): Term {
   return r.kit.glue(parts);
 }
 
+/** Around a value a function of the compiler writes as React does (`toPx`, `toStyle`), so the framework's own rule does not count for it. */
+export const AS_REACT = '$asReact';
+const isAsReact = (x: Term): x is Term & { t: 'call' } => x.t === 'call' && x.fn.t === 'sym' && x.fn.name === AS_REACT;
+
 /** What a property is set to, as text; undefined when it is not set. */
 function propertyValue(name: string, value: Term, r: Reading): Term {
+  if (isAsReact(value)) return propertyValue(name, value.args[0]!, { ...r, source: 'react' });
   const { kit } = r;
   const react = r.source === 'react' || r.source === 'react-native';
   const plainNumber = name.startsWith('--') || UNITLESS.has(name);

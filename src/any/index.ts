@@ -21,7 +21,7 @@ export type AnyTarget = Target | 'react';
 
 const USUAL: readonly AnyTarget[] = ['react', 'vue', 'svelte'];
 
-export interface AnyOptions extends Pick<CompileOptions, 'root' | 'aliases' | 'validate' | 'typecheck' | 'signal'> {
+export interface AnyOptions extends Pick<CompileOptions, 'root' | 'aliases' | 'validate' | 'typecheck' | 'webViews' | 'signal'> {
   /** default: React, Vue and Svelte, without the framework the file is written in */
   targets?: readonly AnyTarget[];
 }
@@ -67,7 +67,13 @@ const nothing = (target: AnyTarget, diagnostics: Diagnostic[]): AnyTargetResult 
 
 async function written(source: Source, react: AsReact, targets: readonly AnyTarget[], options: AnyOptions): Promise<AnyTargetResult[]> {
   const others = targets.filter((t): t is Target => t !== 'react');
-  const compiled = others.length ? await throughReact(source, react, others, options) : [];
+  // on a phone the element Angular puts around a component is a plain box, which is another React file than the page's
+  const isApart = source.framework === 'angular' && others.includes('react-native');
+  const onPage = isApart ? others.filter((t) => t !== 'react-native') : others;
+  const compiled = [
+    ...(onPage.length ? await throughReact(source, react, onPage, options) : []),
+    ...(isApart ? await throughReact(source, await asReact(source, { boxes: true }), ['react-native'], options) : []),
+  ];
   return targets.map((target) => {
     const result = compiled.find((r) => r.target === target);
     return finished(react, target, result ?? checkedReact(react, source, options));
@@ -103,8 +109,8 @@ async function throughReact(source: Source, react: AsReact, targets: Target[], o
     for (const f of react.files) writeInside(dir, f.path, bytesOf(f));
     const { root, aliases, exact } = source.project;
     const here = Object.fromEntries(Object.entries({ ...aliases, ...exact }).map(([alias, to]) => [alias, to.startsWith(root) ? dir + to.slice(root.length) : to]));
-    const { validate, typecheck, signal } = options;
-    const { targets: results } = await compileFile(join(dir, react.entry), { root: dir, aliases: here, targets, validate, typecheck, signal });
+    const { validate, typecheck, webViews, signal } = options;
+    const { targets: results } = await compileFile(join(dir, react.entry), { root: dir, aliases: here, targets, validate, typecheck, webViews, signal });
     return results;
   } catch (error) {
     // a message never names our folder

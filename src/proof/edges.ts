@@ -18,7 +18,7 @@ import type { Term } from './term.js';
  * sees it, copies it or hears it. In a line it does show, as the gap before the next word, and so it does where
  * `white-space` keeps it. Those stay a difference.
  */
-const BLOCKS = new Set('address article aside blockquote button caption dd details div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header legend li main nav ol p section summary td th ul'.split(' '));
+export const BLOCKS: ReadonlySet<string> = new Set('address article aside blockquote button caption dd details div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header legend li main nav ol p section summary td th ul'.split(' '));
 /** the spaces CSS folds; a no-break space is not one of them */
 const START = /^[ \t\n\r\f]+/;
 const END = /[ \t\n\r\f]+$/;
@@ -93,7 +93,8 @@ function wordsOf(n: t.Node): string[] {
 
 const known = new WeakMap<Scope, boolean>();
 
-const inside = (n: FormNode): FormNode[] => ('children' in n ? n.children : n.kind === 'when' ? n.branches.flatMap((b) => b.children) : n.kind === 'component' ? n.slots.flatMap((s) => s.children) : n.kind === 'slot' ? n.fallback : []);
+/** The nodes that stand directly in another. */
+export const inside = (n: FormNode): FormNode[] => ('children' in n ? n.children : n.kind === 'when' ? n.branches.flatMap((b) => b.children) : n.kind === 'component' ? n.slots.flatMap((s) => s.children) : n.kind === 'slot' ? n.fallback : []);
 const holdsPre = (n: FormNode): boolean => (n.kind === 'element' && n.tag === 'pre') || inside(n).some(holdsPre);
 
 /** Whether a file keeps the spaces of some text (which the elements inside take over), or reads text out of the page. */

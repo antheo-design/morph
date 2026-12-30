@@ -14,7 +14,7 @@ import { linesOf } from './lines.js';
 import { unpackInto } from './unpack.js';
 
 /** What a conversion from a .morph file can be told. The rest of CompileOptions is about a project, and there is none. */
-export type ConvertOptions = Pick<CompileOptions, 'validate' | 'typecheck' | 'signal'>;
+export type ConvertOptions = Pick<CompileOptions, 'validate' | 'typecheck' | 'webViews' | 'signal'>;
 
 /** The code of a .morph file as ordinary React, by path, and what cannot be written as that. */
 export async function reactOf(morph: MorphFile): Promise<{ react: Map<string, string>; refused: Unread[] }> {

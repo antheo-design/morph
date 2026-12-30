@@ -30,7 +30,10 @@ function pack(): TypesPack {
 
 function hostFor({ ts, files }: TypesPack, options: TS.CompilerOptions): TS.CompilerHost {
   const sources = new Map<string, TS.SourceFile>();
-  const read = (name: string): string | undefined => files[name] ?? readVfs(name);
+  const read = (name: string): string | undefined => {
+    const text = files[name] ?? readVfs(name);
+    return typeof text === 'string' ? text : undefined;
+  };
   const host: TS.CompilerHost = {
     getSourceFile(name, languageVersion) {
       const hit = sources.get(name);

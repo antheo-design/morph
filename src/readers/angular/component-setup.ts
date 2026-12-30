@@ -9,7 +9,8 @@ import { replaces } from '../../form/live/uses.js';
 import { handedRest, type HandedOn } from './handed-rest.js';
 import { widened, withMissing } from '../../form/live/values.js';
 import { propLocal, writeCell } from '../../form/names.js';
-import { copy } from '../../form/rename.js';
+import { copy, freeNames } from '../../form/rename.js';
+import { sameCode } from '../../form/same.js';
 import { unwrap } from '../../form/scope.js';
 import type { FormProp } from '../../form/types.js';
 import { tookFunction } from './code.js';
@@ -218,8 +219,13 @@ export class ComponentSetup extends Setup {
         },
       };
     }
-    if (input.transform) return this.lost(to, 'angular-input-transform', `What a parent gives ${input.name} is changed before the component sees it; do that in a computed.`);
     const type = input.type?.type ?? null;
+    if (input.transform) {
+      const standsIn = fallback ? standsInFor(input.transform, fallback) : null;
+      if (standsIn === 'undefined' || (standsIn === 'nothing' && !allowsNull(type))) {
+        if (standsIn === 'nothing') report.trust('angular-default-null', `No parent gives null as ${input.name}: the default stands in for it here, and in React only for undefined.`, node);
+      } else return this.lost(to, 'angular-input-transform', `What a parent gives ${input.name} is changed before the component sees it; do that in a computed.`);
+    }
     const markup = type !== null && isTemplate(type);
     const local = propLocal(react);
     const given: Shape = input.type ? s.shapes.ofType(input.type) : fallback ? widened(s.shapes.of(fallback)) : { is: 'unknown' };
@@ -530,3 +536,22 @@ export function isTemplate(type: t.TSType): boolean {
 
 const kindsOf = (type: t.TSType): t.TSType[] => (t.isTSUnionType(type) ? type.types : [type]);
 
+/**
+ * `transform: (value) => value ?? DEFAULT`, with the default the input has anyway: what a parent leaves out or gives as
+ * undefined is the default, as in React. Says which values the default stands in for, or null for any other function.
+ */
+function standsInFor(transform: t.Expression, fallback: t.Expression): 'undefined' | 'nothing' | null {
+  const fn = unwrap(transform);
+  if (!t.isArrowFunctionExpression(fn) || fn.async || fn.params.length !== 1 || !t.isIdentifier(fn.params[0]) || !t.isExpression(fn.body)) return null;
+  const { name } = fn.params[0];
+  const isGiven = (n: t.Node): boolean => t.isIdentifier(unwrap(n), { name });
+  const isDefault = (n: t.Expression): boolean => sameCode(unwrap(n), unwrap(fallback)) && !freeNames(n).has(name);
+  const body = unwrap(fn.body);
+  if (t.isLogicalExpression(body, { operator: '??' })) return isGiven(body.left) && isDefault(body.right) ? 'nothing' : null;
+  if (!t.isConditionalExpression(body) || !t.isBinaryExpression(body.test, { operator: '===' })) return null;
+  const { left, right } = body.test;
+  return isGiven(left) && isUndefined(unwrap(right)) && isDefault(body.consequent) && isGiven(body.alternate) ? 'undefined' : null;
+}
+
+/** Whether the type of an input says that null may be given. */
+const allowsNull = (type: t.TSType | null): boolean => t.isTSNullKeyword(type) || (t.isTSUnionType(type) && type.types.some((x) => t.isTSNullKeyword(x)));

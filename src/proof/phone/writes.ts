@@ -38,7 +38,8 @@ const METHODS: Readonly<Record<string, string>> = { scrollIntoView: 'scrollIntoV
  * nothing on a phone, and stays as it is here.
  */
 export function asPageWrites(unit: FormUnit, page: PageWrites): void {
-  const helpers = new Map(unit.imports.filter((i) => /^(?:element-(?:words|shape)|browser-box|form-form)$/.test(helperFile(i.from) ?? '')).map((i) => [i.local, i.imported]));
+  asPageTypes(unit);
+  const helpers = new Map(unit.imports.filter((i) => /^(?:element-(?:words|shape|play)|browser-box|form-form)$/.test(helperFile(i.from) ?? '')).map((i) => [i.local, i.imported]));
   if (!helpers.size) return;
   for (const c of unit.components) {
     const heard = refsInWords(c, helpers);
@@ -52,6 +53,8 @@ export function asPageWrites(unit: FormUnit, page: PageWrites): void {
         const put = (made: t.Expression): void => place.replace({ ...made, loc: n.loc });
         const method = METHODS[name ?? ''];
         if (method) put(t.optionalCallExpression(t.optionalMemberExpression(on, t.identifier(method), false, true), n.arguments.slice(1), false));
+        // this one needs its element, as the method does
+        else if (name === 'animate') put(t.callExpression(t.memberExpression(on, t.identifier('animate')), n.arguments.slice(1)));
         else if (name === 'formData') put(t.newExpression(t.identifier('FormData'), n.arguments));
         else if (name === 'readWords' && hasWords(on)) put(t.memberExpression(on, t.identifier('textContent')));
         else if (name === 'writeWords' && hasWords(on) && t.isExpression(value) && t.isExpressionStatement(place.parent)) put(t.assignmentExpression('=', t.memberExpression(on, t.identifier(more ? 'innerText' : 'textContent')), value));
@@ -61,6 +64,16 @@ export function asPageWrites(unit: FormUnit, page: PageWrites): void {
         }
       },
     });
+  }
+}
+
+/** The type of what `animate` gives goes by the browser's name again, so a ref that holds one is known for what it is. */
+function asPageTypes(unit: FormUnit): void {
+  const own = unit.imports.find((i) => i.imported === 'ElementAnimation' && helperFile(i.from) === 'element-animation');
+  if (!own || unit.imports.some((i) => i.local === 'Animation')) return;
+  unit.imports = unit.imports.filter((i) => i !== own);
+  for (const { steps } of [...unit.components, ...unit.hooks]) {
+    for (const s of steps) if ('type' in s && s.type) t.traverseFast(s.type, (n) => void (t.isIdentifier(n, { name: own.local }) && (n.name = 'Animation')));
   }
 }
 

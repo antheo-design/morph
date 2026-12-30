@@ -58,6 +58,19 @@ export function pageParameters(code: readonly t.Node[]): ReadonlySet<string> {
   return new Set([...yes].filter((name) => !no.has(name)));
 }
 
+/** What a ref holds that is of the page by its type: `useRef<Animation | null>(null)`. */
+const HELD_TYPE = /^(?:Animation|Event|MediaStream|AudioContext|Selection|Range)$/;
+
+/** Whether a ref holds an object of the page, or nothing, by the type the file gives it. The name must be the browser's and not one of the file. */
+export function holdsPageObject(common: string, scope: Scope): boolean {
+  const step = scope.steps.find((s) => s.kind === 'box' && scope.common(s.name) === common);
+  if (step?.kind !== 'box' || !step.type) return false;
+  const kinds = (t.isTSUnionType(step.type) ? step.type.types : [step.type]).filter((x) => !t.isTSNullKeyword(x) && !t.isTSUndefinedKeyword(x));
+  const { unit } = scope.file;
+  const isOwn = (name: string): boolean => unit.imports.some((i) => i.local === name) || unit.types.some((s) => 'id' in s && t.isIdentifier(s.id, { name })) || scope.file.module.has(name);
+  return kinds.length > 0 && kinds.every((x) => t.isTSTypeReference(x) && t.isIdentifier(x.typeName) && !isOwn(x.typeName.name) && (PAGE_TYPE.test(x.typeName.name) || HELD_TYPE.test(x.typeName.name)));
+}
+
 const isPageType = (note: t.Node | null | undefined): boolean => t.isTSTypeAnnotation(note) && t.isTSTypeReference(note.typeAnnotation) && t.isIdentifier(note.typeAnnotation.typeName) && PAGE_TYPE.test(note.typeAnnotation.typeName.name);
 
 function comesFrom(node: t.Node, scope: Scope, locals: Values, counts: (global: string) => boolean, seen: ReadonlySet<string>, itself: Values = locals): boolean {
@@ -66,8 +79,8 @@ function comesFrom(node: t.Node, scope: Scope, locals: Values, counts: (global: 
   // what somebody put into a member only matters to code that reads a member; `canvas.getContext('2d')` calls one
   const held = (readsMember(node) ? locals : itself).get(start.name);
   if (held) return !seen.has(start.name) && held.every((v) => comesFrom(v, scope, locals, counts, new Set([...seen, start.name]), itself));
-  const { kind } = scope.lookup(start.name);
-  return kind === 'element' || (kind === 'global' && counts(start.name));
+  const { kind, name } = scope.lookup(start.name);
+  return kind === 'element' || (kind === 'box' && holdsPageObject(name, scope)) || (kind === 'global' && counts(start.name));
 }
 
 /** Whether an object comes from code the checker does not see, so that even `push` or `find` may be a function of its own. */

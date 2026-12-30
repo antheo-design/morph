@@ -77,6 +77,9 @@ const UNITLESS = new Set(
  */
 const asPixels = <T extends t.Expression>(node: T): T => ((node.extra = { ...node.extra, pixels: true }), node);
 export const isInPixels = (node: t.Node): boolean => node.extra?.pixels === true;
+/** The same for a whole style that such a function was given: every length in it is a number of pixels, also behind a spread. */
+const asReactStyle = <T extends t.Expression>(node: T): T => ((unwrap(node).extra = { ...unwrap(node).extra, reactStyle: true }), node);
+export const isReactStyle = (node: t.Node): boolean => node.extra?.reactStyle === true;
 
 export interface Styling {
   shapes: Shapes;
@@ -106,15 +109,17 @@ export function styleOf(pieces: Piece[], how: Styling): t.Expression {
     const list = t.isArrayExpression(node) && node.elements.every((e): e is t.Expression => t.isExpression(e)) ? node.elements : [piece];
     for (const e of list) {
       const one = unwrap(e as t.Expression);
-      const [asReact] = own?.given(one, 'toStyle') ?? [];
+      const asReact = own?.given(one, 'toStyle') ?? [];
       if (t.isObjectExpression(one)) {
         took(node, piece, one, e as t.Expression);
         members.push(...one.properties.map((p) => styleMember(p, how)));
-      } else if (asReact) {
+      } else if (asReact.length) {
         took(node, piece, e as t.Expression);
         own!.tookCall(one);
-        if (list.length + pieces.length === 2) return asReact;
-        members.push(t.spreadElement(asReact));
+        asReact.forEach(asReactStyle);
+        if (list.length + pieces.length + asReact.length === 3) return asReact[0]!;
+        // several parts are one style, in which a later one wins: `{ ...base, ...style }`
+        members.push(...asReact.map((part) => t.spreadElement(part)));
       } else if (isObject(one, shapes, locals)) {
         if (!how.pixels && lengthsMayBeNumbers(shapes.of(one, locals))) how.trust(`The object given as a style here is taken to have a unit on every length: a bare number there does nothing in ${how.framework}, and would be pixels in React.`);
         if (list.length + pieces.length === 2) return e as t.Expression;

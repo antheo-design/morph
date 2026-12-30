@@ -18,6 +18,7 @@ import { type End, INSIDE, type Outcome, type Path, type Seen, State } from './s
 import { CANCELS, CHANGING_METHODS, GIVES_NOTHING, MOVING_GLOBALS, NEW_EACH_TIME, OBSERVERS, PAGE_OBJECTS, QUIET_FUNCTIONS, QUIET_METHODS, READING_METHODS, SCHEDULERS, SCHEDULING_METHODS, SHARED_WORDS } from './standard.js';
 import { everyPart, type Term } from './term.js';
 import { type Caller, Evaluator, FIXED, isData, isFresh, isFunctionNode, keptWithin, type Need, words } from './value.js';
+import { holdsPageObject } from './receivers.js';
 
 /** What evaluating an expression gave on one path. `threw`: `value` is the error, and nothing after it runs. */
 interface Out {
@@ -696,7 +697,7 @@ export class Runner implements Caller {
       this.changes(self!, st, () => !(t.isMemberExpression(callee) || t.isOptionalMemberExpression(callee)) || mayChangeHeld(callee, scope, kit.taken));
     }
     // a word the browser shares with other code is the browser's on an object of the page
-    const browsers = method !== null && (!SHARED_WORDS.has(method) || isOfPage(self!, st));
+    const browsers = method !== null && (!SHARED_WORDS.has(method) || isOfPage(self!, st) || (self?.t === 'sym' && self.role === 'box' && holdsPageObject(self.name, scope)));
     const keeps = (global !== null && (SCHEDULERS.has(global) || OBSERVERS.has(global.replace(/^new /, '')))) || (browsers && (SCHEDULING_METHODS.has(method) || SCHEDULERS.has(method)));
     if (global === 'setTimeout' && args.length === 1) {
       kit.by('no-delay-is-zero');

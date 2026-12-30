@@ -8,14 +8,14 @@
 <p align="center">
   <a href="https://www.npmjs.com/package/@antheo/morph"><img alt="npm version" src="https://img.shields.io/npm/v/@antheo/morph.svg" /></a>
   <a href="#licence"><img alt="Licence: FSL-1.1-MIT" src="https://img.shields.io/badge/licence-FSL--1.1--MIT-blue.svg" /></a>
-  <img alt="6,264 tests" src="https://img.shields.io/badge/tests-6%2C264-brightgreen.svg" />
-  <img alt="Targets: Vue 3, Svelte 5, Angular" src="https://img.shields.io/badge/targets-Vue%203%20%C2%B7%20Svelte%205%20%C2%B7%20Angular-8A2BE2.svg" />
+  <img alt="6,300 tests" src="https://img.shields.io/badge/tests-6%2C300-brightgreen.svg" />
+  <img alt="Targets: Vue 3, Svelte 5, Angular, React Native (experimental)" src="https://img.shields.io/badge/targets-Vue%203%20%C2%B7%20Svelte%205%20%C2%B7%20Angular%20%C2%B7%20React%20Native%20(experimental)-8A2BE2.svg" />
 </p>
 
 <p align="center">
-  <img src="assets/playground.gif" alt="A shadcn/ui checkbox and a Magic UI marquee are loaded from their registries and converted to Vue 3, Svelte 5 and Angular" width="900" />
+  <img src="assets/playground.gif" alt="A React button and a shadcn/ui checkbox are converted to Vue 3, Svelte 5, Angular and React Native, then a Svelte component to React and the others. Under each result a line says how many of its parts match the original" width="900" />
 </p>
-<p align="center"><sub>The compiler running in a browser: a shadcn/ui checkbox and a Magic UI marquee, loaded from their own registries, converted to Vue 3, Svelte 5 and Angular. The command line does the same and also checks the result against React.</sub></p>
+<p align="center"><sub>The compiler running in a browser: a button, the shadcn/ui checkbox from its own registry, and a Svelte component. The line under each result is <a href="docs/proof.md">Proof</a>: how many parts match the original. The command line does the same, and also runs the checks that need your project.</sub></p>
 
 ## Overview
 

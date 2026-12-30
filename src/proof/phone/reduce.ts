@@ -3,6 +3,7 @@ import type { At, FormAttr, FormComponent, FormEvent, FormMotion, FormNode } fro
 import { asMarkup } from '../../form/names.js';
 import { copy } from '../../form/rename.js';
 import { walkCode, walkNode } from '../../form/walk.js';
+import { eachMarkup, inside } from './press.js';
 import { DRAGGED_OVER, FIELD_PROPS, FINGER, HOVER, HOVER_MOTION, KEPT_TAGS, KEYS, PART_PROPS, SPOKEN } from './parts.js';
 
 /** What was left out of the comparison, by what it is: each becomes a sentence of the report. */
@@ -16,10 +17,14 @@ export interface LeftOut {
   drop: boolean;
   /** the phone's files have elements that are dragged, so what is dropped on another one is compared */
   drags: boolean;
+  /** `data-…` and variables of the style that code writes to an element */
+  written: Set<string>;
   /** `setPointerCapture`: a finger stays with the part it went down on by itself */
   capture: boolean;
   /** drawings whose paint comes from a class on the page */
   paint: boolean;
+  /** a space beside a box, which a phone has as a gap of their line */
+  spaces: boolean;
   /** the page's file asks whether there is a window, for a server */
   server: boolean;
   /** components that run as the page's own code in a web view */
@@ -28,7 +33,7 @@ export interface LeftOut {
   libraries: Set<string>;
 }
 
-export const nothingLeft = (): LeftOut => ({ attributes: new Set(), hover: false, keys: false, drop: false, drags: false, capture: false, paint: false, server: false, web: new Set(), libraries: new Set() });
+export const nothingLeft = (): LeftOut => ({ attributes: new Set(), written: new Set(), hover: false, keys: false, drop: false, drags: false, capture: false, paint: false, spaces: false, server: false, web: new Set(), libraries: new Set() });
 
 export type ElementNode = Extract<FormNode, { kind: 'element' }>;
 export type ComponentNode = Extract<FormNode, { kind: 'component' }>;
@@ -63,7 +68,7 @@ export function part(rough: Rough, left: LeftOut): FormNode {
   for (const a of rough.attrs) {
     place.push(attrs.length);
     if (a.name === 'role') role = t.isStringLiteral(a.value as t.Node) ? (a.value as t.StringLiteral).value : a.value === true ? null : a.value;
-    else if (a.name === '...' || a.name.startsWith('$') || PART_PROPS.has(a.name) || (field && FIELD_PROPS.has(a.name)) || (left.drags && a.name === 'draggable')) attrs.push(isOff(a) ? { ...a, value: t.identifier('undefined') } : a);
+    else if (a.name === '...' || a.name.startsWith('$') || PART_PROPS.has(a.name) || (field && FIELD_PROPS.has(a.name)) || (left.drags && a.name === 'draggable')) attrs.push(isOff(a) ? { ...a, value: t.identifier('undefined') } : FLAGS.has(a.name) && a.value !== true ? { ...a, value: flag(a.value) } : a);
     else left.attributes.add(a.name);
   }
   place.push(attrs.length);
@@ -89,6 +94,21 @@ export function heard(events: readonly FormEvent[], field: boolean, left: LeftOu
     if (why) left[why] = true;
     return why ? [] : [{ ...e, name: FINGER[e.name] ?? e.name, passive: false }];
   });
+}
+
+/** What a screen reader says only when it is on: "false" and nothing are one thing to it. `aria-checked="false"` is said, so that one stays. */
+const FLAGS: ReadonlySet<string> = new Set(['aria-disabled', 'aria-busy']);
+
+/** The value of such a flag with every way of saying no written as nothing, on each side of a condition. */
+function flag(value: t.Expression): t.Expression {
+  const nothing = (): t.Expression => ({ ...t.identifier('undefined'), loc: value.loc });
+  if (t.isStringLiteral(value)) return value.value === 'false' ? nothing() : value;
+  if (t.isBooleanLiteral(value)) return value.value ? { ...t.stringLiteral('true'), loc: value.loc } : nothing();
+  if (t.isConditionalExpression(value)) return { ...value, consequent: flag(value.consequent), alternate: flag(value.alternate) };
+  // `busy || undefined`
+  if (t.isLogicalExpression(value) && value.operator !== '&&' && (t.isIdentifier(value.right, { name: 'undefined' }) || t.isNullLiteral(value.right))) return flag(value.left);
+  if (t.isTemplateLiteral(value) || t.isNullLiteral(value) || t.isIdentifier(value, { name: 'undefined' })) return value;
+  return t.conditionalExpression(t.logicalExpression('&&', value, t.binaryExpression('!==', copy(value), t.stringLiteral('false'))), t.stringLiteral('true'), nothing());
 }
 
 /** `aria-hidden={false}`, `disabled={false}`: the same as not saying it. */
@@ -142,3 +162,32 @@ export function reduceComponent(own: FormComponent, change: (n: FormNode) => For
 }
 
 export const keepsTag = (tag: string): string | null => (KEPT_TAGS.has(tag) ? tag : null);
+
+/** Takes the white space beside each box out of a list, and says whether there was any. */
+export function withoutSpaces(list: FormNode[], isBox: (n: FormNode | undefined, side: 'start' | 'end') => boolean, [first, last]: readonly [RegExp, RegExp] = [/^[ \t\n\r]+/, /[ \t\n\r]+$/]): boolean {
+  let found = false;
+  const kept = list.flatMap((n, i): FormNode[] => {
+    if (n.kind !== 'text') return [n];
+    let { value } = n;
+    if (isBox(list[i - 1], 'end')) value = value.replace(first, '');
+    if (isBox(list[i + 1], 'start')) value = value.replace(last, '');
+    found ||= value !== n.value;
+    return value ? [{ ...n, value }] : [];
+  });
+  list.splice(0, list.length, ...kept);
+  return found;
+}
+
+/**
+ * The same for either side once it is reduced: words beside a button or a field, which stand in a Text of their own on a phone.
+ * A line break that is left by now is one that shows.
+ */
+export function besideParts(own: FormComponent): FormComponent {
+  const isPart = (n: FormNode | undefined): boolean => n?.kind === 'element' && (n.tag === PART ? n.attrs.some((a) => a.name === 'role' && t.isStringLiteral(a.value as t.Node, { value: 'button' })) : KEPT_TAGS.has(n.tag));
+  eachMarkup(own, (n) => {
+    if (n.kind === 'element' && n.tag === 'textarea') return;
+    const isEnd = isPart(n) && n.kind === 'element' && n.tag === PART;
+    for (const list of inside(n)) withoutSpaces(list, (one) => (one ? isPart(one) : isEnd), [/^[ \t]+/, /[ \t]+$/]);
+  });
+  return own;
+}

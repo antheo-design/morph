@@ -148,6 +148,26 @@ export function Pad({ onMove }: { onMove: (x: number) => void }) {
     for (const about of [/pointer rests/, /Keys pressed/, /setPointerCapture/]) assert.match(said, about);
   });
 
+  it('have a space beside a box as a gap, and one between words as a space', () => {
+    const page = (inner: string) => `export function Row({ name, on }: { name: string; on: boolean }) { return <div>${inner}</div>; }`;
+    const phone = (inner: string) => `import { Pressable, Text, TextInput, View } from 'react-native';\nexport function Row({ name, on }: { name: string; on: boolean }) { return <View>${inner}</View>; }`;
+    const add = '<Pressable role="button"><Text>Add</Text></Pressable>';
+    isSame(page(`<p>{name}</p>{' '}<button>Add</button>{' '}<p>now</p>`), phone(`<Text>{name}</Text>${add}<Text>now</Text>`));
+    isSame(page('Name: <button>Add</button> now'), phone(`<Text>Name:</Text>${add}<Text>now</Text>`));
+    isSame(page(`{on && <p>on</p>} <span>{name}</span>`), phone(`{on && <Text>on</Text>}<Text>{name}</Text>`));
+    isSame(page('<p> {name} </p><button> Add </button>'), phone(`<Text>{name}</Text>${add}`));
+    isNotSame(page('<span>{name} </span><i>now</i>'), phone('<Text>{name}<Text>now</Text></Text>'), /text/);
+    // words that stand in one line need theirs, whatever tags they are in
+    isSame(page('<b>{name}</b> <i>now</i>'), phone('<Text><Text>{name}</Text> <Text>now</Text></Text>'));
+    isNotSame(page('<b>{name}</b> <i>now</i>'), phone('<Text><Text>{name}</Text><Text>now</Text></Text>'), /same text/);
+    isNotSame(page('{name} <a href="/a">more</a> here'), phone('<Text>{name}<Text>more</Text>here</Text>'), /text/);
+    isNotSame(page('<p className="inline">{name}</p> <span>now</span>'), phone('<Text>{name}<Text>now</Text></Text>'), /same text/);
+    isNotSame(page(`<pre>{name}{'\\n'}<button>Add</button></pre>`), phone(`<Text>{name}</Text>${add}`), /text/);
+    // a space that cannot be broken is a letter
+    isNotSame(page(`Name:{'\\u00a0'}<button>Add</button>`), phone(`<Text>Name:</Text>${add}`), /text/);
+    isNotSame(page('Name: <button>Add</button>'), phone(`<Text>Names:</Text>${add}`), /text/);
+  });
+
   it('are asked which of the parts around a press hear it too', () => {
     const card = (inner: string) => `export function Card({ onOpen, onLike }: { onOpen: () => void; onLike: () => void }) {
   return <div onClick={onOpen}>A card <button onClick={${inner}}>Like</button></div>;
@@ -846,5 +866,33 @@ export function Note({ children, onSave }: { children?: ReactNode; onSave: (text
       [' onBlur={() => onSave(text)}', '', /blur|focusout/],
       ['<Grid ref={cell} columns={1} style={place.holds(\'svg\') && { gap: 12 }}>{children}</Grid>', '', /children|shows/],
     ]);
+  });
+});
+
+describe('what a screen reader is told of a state', () => {
+  const PAGE = `export function Save({ off, busy }: { off?: boolean; busy?: boolean }) {
+  return <button type="button" aria-disabled={off ? 'true' : 'false'} aria-busy={busy}>Save</button>;
+}`;
+  const PHONE = `import { Pressable, Text } from 'react-native';
+export function Save({ off, busy }: { off?: boolean; busy?: boolean }) {
+  return <Pressable role="button" aria-disabled={off ? 'true' : undefined} aria-busy={busy}><Text>Save</Text></Pressable>;
+}`;
+  it('"not disabled" and "not busy" are what nothing says', () => {
+    notSameWhen(PAGE, PHONE, [
+      ["off ? 'true' : undefined", "off ? undefined : 'true'", /aria-disabled/],
+      ["off ? 'true' : undefined", "busy ? 'true' : undefined", /aria-disabled/],
+      ['aria-busy={busy}', 'aria-busy={!busy}', /aria-busy/],
+      [' aria-busy={busy}', '', /aria-busy/],
+    ]);
+  });
+  it('"not checked" is said, so it cannot be left out', () => {
+    const page = `export function Tick({ on }: { on: boolean }) {
+  return <button type="button" role="checkbox" aria-label="Tick" aria-checked={on ? 'true' : 'false'} />;
+}`;
+    const phone = `import { Pressable } from 'react-native';
+export function Tick({ on }: { on: boolean }) {
+  return <Pressable role="checkbox" aria-label="Tick" aria-checked={on ? 'true' : 'false'} />;
+}`;
+    notSameWhen(page, phone, [["on ? 'true' : 'false'", "on ? 'true' : undefined", /aria-checked/]]);
   });
 });

@@ -341,7 +341,13 @@ export class Setup {
       s.report.took(arg, fn, t.isBlockStatement(fn.body) ? fn.body : null, t.isBlockStatement(fn.body) && fn.body.body.length === 1 ? fn.body.body[0] : null);
     };
     let value: t.Expression | null = null;
-    const work = (): t.Expression => (value ??= s.code.rewrite(copy(source), { ...SCRIPT, follows: true } as typeof SCRIPT));
+    // `const { size } = $derived(props)` takes some of the members the props are known by
+    const known = !name && s.code.meaning(source, SCRIPT)?.is === 'object';
+    const work = (): t.Expression => {
+      if (value) return value;
+      const whole = s.code.rewrite(copy(source), { ...SCRIPT, follows: true } as typeof SCRIPT);
+      return (value = known ? s.code.onlyTaken(d.id, whole) : whole);
+    };
     if (!name) {
       const names = namesOf(d.id);
       if (names.some((n) => s.uses.isReplaced(n))) return this.lost(d, 'svelte-derived-written', 'Names taken out of a value that is worked out are given other values later; declare each of them on its own.');

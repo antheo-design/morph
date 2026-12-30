@@ -15,6 +15,8 @@ const OWN: Readonly<Record<string, OwnFunction>> = {
   '84cc0a2a0341cbf618b33d55': 'toStyle',
   a87c541e23710865049b86dc: 'toStyleObject',
   '26a3b90bf610a50d7336e19b': 'toPx',
+  // the same without the brackets around what it gives, as the printer writes it
+  d81abe5e4e33f7850e3e4306: 'toPx',
   f1fd0b9a5f017cd74ab8787d: 'domProps',
   '88e8b97e40813c5800cfea19': 'table',
   cf7af7136c9dfaefebc64ae1: 'table',

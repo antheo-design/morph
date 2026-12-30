@@ -59,7 +59,7 @@ import { givenValue, isGiven, passedChange, startsOn } from '../shared/fields.js
 import { handlerMayBeFalse, neverFalse, type Results } from './listener-result.js';
 import { renderTemplateType, templateLets, withTemplate } from './slots.js';
 import { renderProp } from '../../ir/render-props.js';
-import { dedupeUnions, literalOfType, mergeTypeImports, withoutUndefined } from './types.js';
+import { dedupeUnions, insteadOfUndefined, literalOfType, mergeTypeImports, withoutUndefined } from './types.js';
 import { MOTION_PROPS, MOTION_UNCONVERTED, MOTION_VALUE_HOOKS, motionHeritage, motionImports, motionParams, motionSpreads, presenceGaps, presenceMode, restOnMotion } from './motion.js';
 // M2: layout / layoutId / drag directives
 import { MOTION_DRAG, MOTION_LAYOUT } from './motion-layout.js';
@@ -4321,7 +4321,7 @@ function declareProps(comp: ComponentIR, cls: AngularScope, ctx: WebContext, mot
         const transformed = !!own && (!isConstant(p.defaultValue) || isHeldAsValue(comp, ctx.moduleOf?.(ctx.sourceFile) ?? null));
         if (own && transformed) {
           const value = Object.assign(t.identifier('value'), { typeAnnotation: t.tsTypeAnnotation(t.tsUnionType([t.cloneNode(own, true), t.tsUndefinedKeyword()])) });
-          options.push(t.objectProperty(t.identifier('transform'), t.arrowFunctionExpression([value], t.logicalExpression('??', t.identifier('value'), t.cloneNode(p.defaultValue, true)))));
+          options.push(t.objectProperty(t.identifier('transform'), t.arrowFunctionExpression([value], insteadOfUndefined('value', own, t.cloneNode(p.defaultValue, true)))));
         }
         call = t.callExpression(t.identifier(cls.api('input')), [t.cloneNode(p.defaultValue, true), ...(options.length ? [t.objectExpression(options)] : [])]);
         // `input('Confirm')`: a literal default of the input's own type needs no type argument

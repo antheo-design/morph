@@ -77,7 +77,7 @@ export const CANCELS = new Map([
 
 /** Calls a browser defines that run none of the component's code before they return and do not throw. */
 export const QUIET_METHODS = new Set(
-  'preventDefault stopPropagation stopImmediatePropagation persist addEventListener removeEventListener scrollTo scrollBy scroll scrollIntoView setAttribute removeAttribute toggleAttribute setProperty removeProperty disconnect unobserve takeRecords select setSelectionRange play pause setPointerCapture releasePointerCapture cancel then catch finally beginPath closePath moveTo lineTo arc clearRect fillRect strokeRect fill stroke save restore translate rotate scale setTransform resetTransform fillText strokeText getContext createElement createTextNode measureText setLineDash quadraticCurveTo bezierCurveTo addColorStop createLinearGradient createRadialGradient'.split(' '),
+  'preventDefault stopPropagation stopImmediatePropagation persist addEventListener removeEventListener scrollTo scrollBy scroll scrollIntoView setAttribute removeAttribute toggleAttribute setProperty removeProperty disconnect unobserve takeRecords select setSelectionRange play pause setPointerCapture releasePointerCapture cancel then catch finally beginPath closePath moveTo lineTo arc clearRect fillRect strokeRect fill stroke save restore translate rotate scale setTransform resetTransform fillText strokeText getContext animate getAnimations createElement createTextNode measureText setLineDash quadraticCurveTo bezierCurveTo addColorStop createLinearGradient createRadialGradient'.split(' '),
 );
 export const QUIET_FUNCTIONS = new Set([...SCHEDULERS, ...CANCELS.keys(), 'console.log', 'console.warn', 'console.error', 'console.info', 'console.debug']);
 
@@ -86,7 +86,7 @@ export const QUIET_FUNCTIONS = new Set([...SCHEDULERS, ...CANCELS.keys(), 'conso
  * the `close` of a dialog. They count as the browser's only on an object that is known to be of the page.
  */
 export const SHARED_WORDS = new Set(
-  'focus blur click reset show close remove select play pause cancel disconnect observe unobserve takeRecords scrollTo scrollBy scroll save restore fill stroke translate rotate scale arc'.split(' '),
+  'animate focus blur click reset show close remove select play pause cancel disconnect observe unobserve takeRecords scrollTo scrollBy scroll save restore fill stroke translate rotate scale arc'.split(' '),
 );
 
 /** Methods of elements, events and the window that give nothing back. */

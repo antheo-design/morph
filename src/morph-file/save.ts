@@ -12,7 +12,7 @@ import { projectCompilerOptions } from '../utils/tsconfig.js';
 import { packageVersion } from '../utils/version.js';
 import { noAnswers, Recorder } from './answers.js';
 import { gatherAssets } from './assets.js';
-import { compileUnpacked, reactOf } from './convert.js';
+import { compileUnpacked, reactOf, type ConvertOptions } from './convert.js';
 import { openMorph, printMorph, type MorphFile } from './file.js';
 import { unixLines } from './json.js';
 import { importsOf, packagesOf } from './packages.js';
@@ -30,12 +30,12 @@ export interface SavedMorph {
 /**
  * Saves a React component, with the local files it imports, as one .morph file. The text is opened again before it is given
  * back: its forms have to be equal to the ones that were read, and converting it has to give, for every target, exactly the
- * files that the React written from those forms gives beside the project. When something cannot be kept that well nothing is
+ * files that the React written from those forms gives beside the project (`webViews: false`: compared without web views). When something cannot be kept that well nothing is
  * saved, and what it is gets named. A target that only the source itself converts to is a note.
  */
-export async function saveMorph(entry: string, options: ProjectOptions = {}): Promise<SavedMorph> {
+export async function saveMorph(entry: string, options: ProjectOptions = {}, { webViews = true }: Pick<ConvertOptions, 'webViews'> = {}): Promise<SavedMorph> {
   const file = resolve(entry);
-  const project = makeProject(file, options);
+  const project: Project = { ...makeProject(file, options), ...(webViews ? {} : { nativeOnly: true }) };
   const { nodes: found, diagnostics } = buildGraph(file, project);
   const nodes = found.map((n) => ({ ...n, code: unixLines(n.code) }));
   const refused = diagnostics.filter((d) => d.severity === 'error');
@@ -77,7 +77,7 @@ export async function saveMorph(entry: string, options: ProjectOptions = {}): Pr
     const besideProject = await everyTarget(file, nodes.map((n) => ({ ...n, code: written.react.get(n.rel) ?? n.code })), { ...project, answers: recorder });
     notes.push(...worseThanSource(await everyTarget(file, nodes, project), besideProject));
     const text = printMorph({ ...morph, answers: recorder.saved() });
-    const problem = await differenceOf(openMorph(text), besideProject, leftOut);
+    const problem = await differenceOf(openMorph(text), besideProject, leftOut, webViews);
     return problem ? { text: null, refused: [refusal('morph-not-exact', problem, own.rel)], notes } : { text, refused: [], notes };
   } catch (error) {
     if (!(error instanceof MorphError)) throw error;
@@ -111,8 +111,8 @@ function readAll(nodes: readonly GraphNode[], refused: Diagnostic[]): FormUnit[]
 }
 
 /** What converting the opened file does otherwise than converting beside the project did, or null. `leftOut`: files a note says are not carried. */
-async function differenceOf(opened: MorphFile, besideProject: readonly TargetResult[], leftOut: ReadonlySet<string>): Promise<string | null> {
-  const { result, unanswered } = await compileUnpacked(opened, [...TARGETS], { validate: false, typecheck: false });
+async function differenceOf(opened: MorphFile, besideProject: readonly TargetResult[], leftOut: ReadonlySet<string>, webViews: boolean): Promise<string | null> {
+  const { result, unanswered } = await compileUnpacked(opened, [...TARGETS], { validate: false, typecheck: false, webViews });
   for (const [i, a] of besideProject.entries()) {
     const b = result.targets[i]!;
     const files = a.files.filter((f) => f.kind !== 'asset' || !leftOut.has(f.path));

@@ -27,6 +27,8 @@ export interface Bench {
   hands: Handing[];
   /** the list the item of a row comes from, by the row's name */
   rows: Map<string, Term>;
+  /** the places of rows that are known again by nothing but their place, so they are fixed for as long as the row is there */
+  places: Set<Term>;
   /** the React component or hook, as it was handed in */
   owner: Owner;
   /** the React side shows children it was given among the other props (rest-children.ts) */

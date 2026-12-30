@@ -1,5 +1,6 @@
 import { posix } from 'node:path';
 import type { FormUnit, Unread } from '../form/types.js';
+import { walkUnit } from '../form/walk.js';
 import { READERS } from '../readers/index.js';
 import type { Diagnostic, EmittedFile, Severity } from '../types.js';
 import { amongFiles, withScope, writeReact } from '../writers/react/index.js';
@@ -22,13 +23,18 @@ const CODE = /(?:\.svelte)?\.(?:vue|svelte|[cm]?[jt]sx?)$/;
 
 const said = (severity: Severity, { code, message, at }: Unread): Diagnostic => ({ code, severity, message, file: at.file, line: at.line });
 
-export async function asReact(source: Source): Promise<AsReact> {
+/**
+ * `boxes`: the element Angular puts around a component (`<app-card>`) is written as a `<div>`. Only a browser runs an element of
+ * that name; on a phone it is the box around the component and no more, as it is on the page.
+ */
+export async function asReact(source: Source, { boxes = false } = {}): Promise<AsReact> {
   const out: AsReact = { units: [], files: [], entry: '', from: new Map(), diagnostics: [...source.diagnostics] };
   if (!READERS[source.framework]) {
     out.diagnostics.push({ code: 'no-reader', severity: 'error', message: `Morph cannot read ${source.framework} files yet.`, file: source.entry });
     return out;
   }
   out.units = formsOf(source);
+  if (boxes) out.units.forEach(asBoxes);
 
   const imported = amongFiles(out.units);
   const from = new Map<string, string>();
@@ -55,4 +61,8 @@ export async function asReact(source: Source): Promise<AsReact> {
   for (const [path, contents] of source.beside) add({ path, contents, kind: path.endsWith('.css') ? 'style' : 'module' }, path);
   out.units = out.units.map(withScope);
   return out.diagnostics.some((d) => d.severity === 'error') ? out : { ...out, files, from };
+}
+
+function asBoxes(unit: FormUnit): void {
+  walkUnit(unit, { node: (n) => void (n.kind === 'element' && n.tag.includes('-') && (n.tag = 'div')) });
 }

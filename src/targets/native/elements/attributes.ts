@@ -353,7 +353,7 @@ function svgAttributes(view: FileView, element: SourceElement, out: NativeAttrib
 function svgIsRead(view: FileView, element: SourceElement, read: Partial<Record<'aria-label' | 'aria-hidden' | 'role', t.Expression>>, out: NativeAttributes): void {
   const label = read['aria-label'] ?? svgTitle(view, element);
   const rule = ARIA.get('aria-hidden');
-  const hidden = read['aria-hidden'] && rule ? ariaValue(rule, read['aria-hidden'], isBoolean(view, read['aria-hidden']) ? 'boolean' : 'maybe') : null;
+  const hidden = read['aria-hidden'] && rule ? ariaValue(rule, read['aria-hidden'], isBoolean(view, read['aria-hidden'], element.scope) ? 'boolean' : 'maybe') : null;
   const isDecoration = t.isStringLiteral(read.role) && ['none', 'presentation'].includes(read.role.value);
   if (!label || isDecoration || t.isBooleanLiteral(hidden, { value: true })) return;
   const conditions: t.Expression[] = hidden && !t.isBooleanLiteral(hidden) ? [not(hidden)] : [];
@@ -361,7 +361,7 @@ function svgIsRead(view: FileView, element: SourceElement, read: Partial<Record<
   if (!t.isStringLiteral(label) && shownIn(view).of(label, element.scope).empty) conditions.push(not(not(t.cloneNode(t.isLogicalExpression(label, { operator: '||' }) ? label.left : label))));
   const [first, second] = conditions;
   out.props.set('accessible', !first ? true : second && !t.isNodesEquivalent(first, second) ? t.logicalExpression('&&', first, second) : first);
-  access(view.ctx, view, 'role', read.role ?? t.stringLiteral('img'), out.props, element.node);
+  access(view.ctx, element, 'role', read.role ?? t.stringLiteral('img'), out.props, element.node);
   out.props.set('accessibilityLabel', label);
   // how far a ring is drawn round, which is what it says: `aria-valuenow={progress}`
   const values = ['min', 'max', 'now', 'text'].flatMap((part) => {
@@ -432,7 +432,7 @@ function roleOf(value: t.Expression): t.Expression | null {
 }
 
 /** Names, roles and states: one web attribute as the prop a phone's screen readers take. */
-function access(ctx: NativeContext, view: FileView, name: string, value: t.Expression, props: Map<string, t.Expression | true>, at: t.Node): void {
+function access(ctx: NativeContext, { view, scope }: Pick<SourceElement, 'view' | 'scope'>, name: string, value: t.Expression, props: Map<string, t.Expression | true>, at: t.Node): void {
   if (name === 'role') {
     if (!t.isStringLiteral(value)) return void props.set('role', roleOf(value) ?? call(ctx.helper('element-props', 'roleOf'), value));
     const role = nativeRole(value.value);
@@ -442,13 +442,52 @@ function access(ctx: NativeContext, view: FileView, name: string, value: t.Expre
   }
   if (name === 'title') return void props.set('accessibilityHint', value);
   const rule = ARIA.get(name);
-  if (rule) props.set(rule.prop, ariaValue(rule, value, isBoolean(view, value) ? 'boolean' : 'maybe'));
+  if (rule) props.set(rule.prop, ariaValue(rule, value, isBoolean(view, value, scope) ? 'boolean' : 'maybe'));
 }
 
-function isBoolean(view: FileView, value: t.Expression): boolean {
+function isBoolean(view: FileView, value: t.Expression, scope: Scope): boolean {
   const only = (type: t.TSType): boolean => (t.isTSUnionType(type) ? type.types.every(only) : t.isTSBooleanKeyword(type) || t.isTSUndefinedKeyword(type) || (t.isTSLiteralType(type) && t.isBooleanLiteral(type.literal)));
   const type = view.ctx.oracle.typeOfExpression(view.ctx.file, value.loc);
-  return !!type && only(type);
+  return type ? only(type) : startsAsBoolean(value, scope);
+}
+
+/**
+ * The same without a type checker, for what the code says by itself: `true`, `!open`, a comparison, a constant or a state that
+ * starts as one of those (`useState(false)`), and a prop with such a default, unless its written type allows more.
+ */
+function startsAsBoolean(value: t.Node | null | undefined, scope: Scope): boolean {
+  if (t.isBooleanLiteral(value) || t.isUnaryExpression(value, { operator: '!' })) return true;
+  if (t.isBinaryExpression(value)) return /^(?:[<>]=?|[!=]==?)$/.test(value.operator);
+  if (!t.isIdentifier(value)) return false;
+  const bound = scope.getBinding(value.name);
+  if (!bound) return false;
+  const made = bound.path.node;
+  if (t.isVariableDeclarator(made)) {
+    const { id, init } = made;
+    if (t.isIdentifier(id)) return bound.kind === 'const' && !id.typeAnnotation && startsAsBoolean(init, bound.scope);
+    if (!t.isArrayPattern(id) || !t.isIdentifier(id.elements[0], { name: value.name }) || !t.isCallExpression(init)) return false;
+    const isState = t.isIdentifier(init.callee, { name: 'useState' }) || (t.isMemberExpression(init.callee) && t.isIdentifier(init.callee.property, { name: 'useState' }));
+    const [said] = init.typeParameters?.params ?? [];
+    return isState && (said ? t.isTSBooleanKeyword(said) : startsAsBoolean(init.arguments[0], bound.scope));
+  }
+  const props = t.isAssignmentPattern(made) ? made.left : made;
+  if (bound.kind !== 'param' || !t.isObjectPattern(props) || bound.constantViolations.length) return false;
+  const prop = props.properties.find((p): p is t.ObjectProperty => t.isObjectProperty(p) && (p.value === bound.identifier || (t.isAssignmentPattern(p.value) && p.value.left === bound.identifier)));
+  if (!prop || !t.isIdentifier(prop.key)) return false;
+  if (t.isTSTypeAnnotation(props.typeAnnotation)) return t.isTSBooleanKeyword(writtenType(props.typeAnnotation.typeAnnotation, prop.key.name, bound.scope));
+  return t.isAssignmentPattern(prop.value) && t.isBooleanLiteral(prop.value.right);
+}
+
+/** The type written for a prop, in the parameter itself or in a type of the same file. */
+function writtenType(type: t.TSType, name: string, scope: Scope): t.TSType | null {
+  const named = t.isTSTypeReference(type) && t.isIdentifier(type.typeName) && !type.typeParameters ? type.typeName.name : null;
+  const program = scope.getProgramParent().block;
+  const all = named && t.isProgram(program) ? program.body.map((s) => (t.isExportNamedDeclaration(s) ? s.declaration : s)) : [];
+  const found = all.find((s): s is t.TSInterfaceDeclaration | t.TSTypeAliasDeclaration => (t.isTSInterfaceDeclaration(s) || t.isTSTypeAliasDeclaration(s)) && s.id.name === named);
+  const own = found ? (t.isTSInterfaceDeclaration(found) ? found.body.body : found.typeAnnotation) : type;
+  const members = Array.isArray(own) ? own : t.isTSTypeLiteral(own) ? own.members : [];
+  const member = members.find((m): m is t.TSPropertySignature => t.isTSPropertySignature(m) && t.isIdentifier(m.key, { name }));
+  return member?.typeAnnotation?.typeAnnotation ?? null;
 }
 
 const HOVER = new Map([['onMouseEnter', 'enter'], ['onPointerEnter', 'enter'], ['onMouseOver', 'enter'], ['onPointerOver', 'enter'], ['onMouseLeave', 'leave'], ['onPointerLeave', 'leave'], ['onMouseOut', 'leave'], ['onPointerOut', 'leave']]);
@@ -543,7 +582,7 @@ class Translator {
     else if (isDescription(name)) describe(this.view, this.element, name, value, 'accessibilityHint', this.out);
     else if (name === 'aria-labelledby') named(this.view, this.element, value, props);
     else if (name === 'aria-label' && attributeOf(this.node, 'aria-labelledby')) props.set(name, props.get(name) ?? value);
-    else if (name === 'role' || name === 'title' || ARIA.has(name)) access(ctx, this.view, name, value, props, at);
+    else if (name === 'role' || name === 'title' || ARIA.has(name)) access(ctx, this.element, name, value, props, at);
     else if (name === 'disabled') this.disabled(value);
     else if (name === 'data-testid') props.set('testID', value);
     else if (name === 'lang') props.set('accessibilityLanguage', value);

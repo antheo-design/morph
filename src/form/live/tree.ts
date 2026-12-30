@@ -56,6 +56,14 @@ export function isCall(node: t.Node | null | undefined): node is t.CallExpressio
 }
 
 /** The name of a member that is fixed when the code is written: `a.b`, `a['b']`, `a[0]`. */
+/** Stands for something whose declaration could not be read. The name is only for messages: nobody knows what it holds. */
+export function unread(name: string, at: t.Node): t.Identifier {
+  const out = id(/^[A-Za-z_$][\w$]*$/.test(name) ? name : 'unread', at);
+  out.extra = { ...out.extra, unread: true };
+  return out;
+}
+export const isUnread = (node: t.Node): boolean => node.extra?.unread === true;
+
 export function memberKey(node: t.MemberExpression | t.OptionalMemberExpression): string | null {
   if (!node.computed) return t.isIdentifier(node.property) ? node.property.name : null;
   return literalKey(node.property);

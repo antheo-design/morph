@@ -32,6 +32,13 @@ export function withoutUndefined(type: t.TSType): t.TSType {
   return rest.length === 1 ? (rest[0] ?? type) : t.tsUnionType(rest);
 }
 
+/** `value ?? DEFAULT`, or a test for undefined alone where the type has null as a value of its own: React's default leaves null as it is. */
+export function insteadOfUndefined(name: string, type: t.TSType, fallback: t.Expression): t.Expression {
+  const hasNull = t.isTSNullKeyword(type) || (t.isTSUnionType(type) && type.types.some((x) => t.isTSNullKeyword(x)));
+  if (!hasNull) return t.logicalExpression('??', t.identifier(name), fallback);
+  return t.conditionalExpression(t.binaryExpression('===', t.identifier(name), t.identifier('undefined')), fallback, t.identifier(name));
+}
+
 /** Whether a default is a literal of exactly the input's type (`'Confirm'` for `string`), which `input()` infers itself. */
 export function literalOfType(value: t.Expression, type: t.TSType): boolean {
   if (t.isStringLiteral(value) || (t.isTemplateLiteral(value) && !value.expressions.length)) return t.isTSStringKeyword(type);

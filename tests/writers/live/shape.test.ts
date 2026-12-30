@@ -239,7 +239,7 @@ test('a field whose handler stores what was typed is held at its state, any othe
 
 test('what a caller gives beyond the props lands on the root, joined with what is there', async () => {
   const w = await wrote('', `<div className="card" onClick={() => onPick?.(1)}>x</div>`, (u) => void (u.components[0]!.fallthrough = true));
-  has(w, "className={classes('card', className)}", 'onPick?.(1); onClick?.(event);', '{...rest}', 'ComponentPropsWithoutRef<');
+  has(w, "className={['card', className].filter(Boolean).join(' ')}", 'onPick?.(1); onClick?.(event);', '{...rest}', 'ComponentPropsWithoutRef<');
 });
 
 test('a function with the name of a prop the caller gives keeps its name, and the prop gets another', async () => {

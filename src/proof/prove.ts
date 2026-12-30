@@ -1,12 +1,13 @@
 import * as t from '@babel/types';
 import type { Obligation, ProofReport } from '../form/proof-types.js';
-import type { At, FormComponent, FormStep, FormUnit } from '../form/types.js';
+import type { At, FormComponent, FormNode, FormProp, FormStep, FormUnit } from '../form/types.js';
 import { withoutBoxes } from './boxed-hooks.js';
 import { type Bench, found, sameValue, says } from './bench.js';
 import { type Party, settleClaims } from './claims.js';
 import type { Closure } from './closure.js';
 import { Comparer } from './compare.js';
 import { DeclarationCheck, partsTaken } from './declarations.js';
+import { inside } from './edges.js';
 import { EffectCheck } from './effects.js';
 import { Facts } from './facts.js';
 import { amongTheRest, asChildSnippet, type Landed, undeclaredOnRoot, withFallthrough, withNamedOnRoot } from './fallthrough.js';
@@ -114,7 +115,7 @@ function compare(pair: Pair, project: Project): Party & Renewing {
     if (landed?.written.length) sheet.outside.add(`${says.charAt(0).toUpperCase()}${says.slice(1)} does not declare ${landed.written.map((n) => `\`${n}\``).join(', ')}, which reach its root element all the same: a parent writes them there as that framework does it.`);
   }
   const items = new Items(kit, comparer.runner, declared, project, (s) => void bench.sheet.outside.add(s));
-  const bench: Bench = { kit, comparer, link: comparer.link(a, b), declared, items, project, sheet, rows, claims: [], notices: [], hands: [], owner: pair.react.of, restChildren: content?.carried ?? false };
+  const bench: Bench = { kit, comparer, link: comparer.link(a, b), declared, items, project, sheet, rows, places: new Set(), claims: [], notices: [], hands: [], owner: pair.react.of, restChildren: content?.carried ?? false };
   takeForGranted(bench, react.of, of, types);
 
   // each part is looked at whatever came of the others; a fault of the checker itself is said like any other open part
@@ -188,6 +189,12 @@ function holdsSet({ type, init }: Extract<FormStep, { kind: 'cell' }>): boolean 
   return !!init && t.isNewExpression(bare(init)) && t.isIdentifier((bare(init) as t.NewExpression).callee, { name: 'Set' });
 }
 
+/** Whether React has something to show where a parent gives no `children`, and the output asks for them plainly (`{#if children}`). */
+function standsForNone(react: FormNode, output: FormNode, { name, markup, type }: FormProp): boolean {
+  const some = (n: FormNode, is: (n: FormNode) => boolean): boolean => is(n) || inside(n).some((c) => some(c, is));
+  return markup && !type && some(react, (n) => n.kind === 'slot' && n.name === name && n.fallback.length > 0) && some(output, (n) => n.kind === 'when' && n.branches.some((b) => b.test !== null && t.isIdentifier(bare(b.test), { name })));
+}
+
 /** What the comparison rests on that no file shows. Each is said in the report when it was needed. */
 function takeForGranted(b: Bench, react: Owner, output: Owner, types: Types): void {
   const { kit, comparer, sheet, link } = b;
@@ -203,7 +210,7 @@ function takeForGranted(b: Bench, react: Owner, output: Owner, types: Types): vo
   }
   if (isComponent(react) && isComponent(output)) {
     for (const p of output.props) {
-      if (!p.asked || !react.props.some((q) => q.name === p.name && q.markup)) continue;
+      if (!(p.asked || standsForNone(react.view, output.view, p)) || !react.props.some((q) => q.name === p.name && q.markup)) continue;
       kit.orNothing.set(p.name, KIND.object | KIND.undefined);
       sheet.outside.add(`A parent of ${says(b).output} says whether it gives \`${p.name}\`: something to show, or nothing. React's \`${p.name} != null\` is also true of \`false\` and of an empty text.`);
     }

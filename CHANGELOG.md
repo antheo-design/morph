@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (29 December 2026)
+## 0.4.0 (30 December 2026)
 
 ### New
 
@@ -20,6 +20,14 @@
 - **The `.morph` file.** `save` puts a component, the local files it needs and the answers a conversion asks of its project into one text file; `open` gives the React files back, and `convert Card.morph` needs nothing else. Opening one never runs code. See [The .morph file](docs/morph-file.md).
 - **The command line says less, and says it in order.** The same finding in many places is one line with its count, a file that cannot be found is answered with the names that come close, and a project folder without a `package.json` works.
 - **MCP:** `morph_prove` compares files an agent wrote with their original, `morph_convert` converts from and to every framework, says what is proved and uses the rules a project keeps, and `morph_learn` lets an agent write such a rule.
+
+### Fixed in Proof and Any
+
+- **Proof called some right results different.** Fixed for: a number that React's `style` turns into pixels, a value whose declaration could not be read, an `Animation` kept in a ref, list keys made of two indexes, props taken apart with `$derived` in Svelte, and on React Native `data-…` and styles written by hand, `element.animate()` and `aria-disabled="false"`. Where it cannot know, it says "not decided". Each has a test beside files that really differ, which it still tells apart.
+- **Any: a custom property bound in an Angular template** (`[style.--size]="size()"`) reached React under a broken name.
+- **Any: `transform: (v) => v ?? 48`** on an Angular input is read as the default it stands for.
+- **Any: `['card', className].filter(Boolean).join(' ')`** is written for a class list that needs no helper file.
+- **The browser build** (the playground) has Proof, React Native, Any and the `.morph` file.
 
 ### Fixed in the Vue, Svelte and Angular output
 

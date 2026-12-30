@@ -23,6 +23,9 @@ export function givenOn(n: TmplAstElement): Given[] {
   return [...n.attributes, ...n.inputs, ...n.outputs].sort((a, b) => spanOf(a).start - spanOf(b).start);
 }
 
+/** Where Angular's parser leaves room in the name of a bound custom property for the name of an app (`--%NS%gap`). The file says `--gap`. */
+const NAMESPACE = /^--%NS%/;
+
 /**
  * What Angular writes for an attribute of an element HTML has no name for (`<ui-row>`): the value as text, or nothing for
  * null and undefined. React writes nothing after `=` for `true` there, so the text is said here.
@@ -185,7 +188,7 @@ export class Tag {
       const missing = parts(view.shape(value, around)).some((p) => p.is === 'nothing' || p.is === 'unknown');
       value = missing ? t.conditionalExpression(t.binaryExpression('==', value, t.nullLiteral()), id('undefined'), text) : text;
     }
-    this.styles.push({ piece: t.objectExpression([t.objectProperty(propertyName(a.name.startsWith('--') ? a.name : camelize(a.name)), value)]), at: a });
+    this.styles.push({ piece: t.objectExpression([t.objectProperty(propertyName(a.name.startsWith('--') ? a.name.replace(NAMESPACE, '--') : camelize(a.name)), value)]), at: a });
   }
 
   /** `[attr.disabled]="x"`: the attribute is there for every value but null and undefined, whatever it says. */

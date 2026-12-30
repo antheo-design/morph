@@ -1,17 +1,17 @@
 import * as t from '@babel/types';
 import { asNeutral } from '../form/calls.js';
-import { isInPixels } from '../form/live/style.js';
+import { isInPixels, isReactStyle } from '../form/live/style.js';
+import { isUnread } from '../form/live/tree.js';
 import { besideMarkup } from '../form/live/types.js';
 import { asLatest, asMarkup } from '../form/names.js';
 import { bare, isLatestCall, isWriteCall, walk } from './forms.js';
 import { type Kit, Unfollowed } from './kit.js';
-import { isText, neverNil } from './kinds.js';
+import { isText, KIND, kindsOf, neverNil } from './kinds.js';
 import type { Closure, FunctionNode } from './closure.js';
 import { isFromElsewhere } from './receivers.js';
 import { asNewest } from './newest-refs.js';
 import type { Env, Given, Named, Scope } from './scope.js';
-import { Facts } from './facts.js';
-import { eachLeaf } from './leaves.js';
+import { AS_REACT, takesPixels } from './styles.js';
 import { isMoving, type Kept, keptBy, NOTHING_KEPT, oneForGood, onlyValue, readsUntold, START } from './follow.js';
 import type { Guard, State } from './state.js';
 import { ASKS_WHICH, CALLBACK_METHODS, CHANGING_METHODS, DATA_ONLY_METHODS, EVENT_CONSTANTS, FRESH, FUNCTION_RESULTS, METHOD_RESULTS, MOVING_GLOBALS, READING_FUNCTIONS, READING_METHODS, ALWAYS_THERE, VALUE_CONSTRUCTORS, WINDOW_NAMES } from './standard.js';
@@ -156,8 +156,16 @@ export class Evaluator {
         return kit.sym('import', named.name);
       case 'global':
         // a global that is no fixed function or object (`innerWidth`, a name set by a script) is read as it is now
+        if (isUnread(at)) return this.unread(named.name, st);
         return kit.sym('global', named.name, FIXED(named.name) ? '' : st.epoch);
     }
+  }
+
+  /** A name whose declaration no reader could read: it may hold what the other side has, so no example may say that it does not. */
+  private unread(name: string, st: State): Term {
+    const it = this.kit.sym('global', `${name} (not read)`, st.epoch);
+    this.kit.unsettled.add(it);
+    return it;
   }
 
   /** What the component had when it was made: every name that can change is seen as it was then. */
@@ -326,10 +334,18 @@ export class Evaluator {
 
   // ---- values ----
 
-  /** A length as React writes it: a number gets px, anything else is as it is. */
+  /** A length as React writes it: what comes out of it is worked out by the same rule as React's own (`propertyValue`). A text is as it is. */
   private pixels(value: Term): Term {
+    if (!(kindsOf(value) & KIND.number)) return value;
+    return this.kit.call(this.kit.sym('global', AS_REACT), null, [value]);
+  }
+
+  /** A style whose lengths are written as React writes them. An object from outside is not looked into. */
+  private lengths(style: Term): Term {
     const { kit } = this;
-    return eachLeaf(kit, value, Facts.none, (x) => kit.choice(kit.equal(kit.op('typeof', [x]), kit.const('number')), kit.glue([x, kit.const('px')]), x));
+    if (style.t === 'choice') return kit.choice(style.test, this.lengths(style.yes), this.lengths(style.no));
+    if (style.t !== 'record') return style;
+    return kit.record(style.entries.map((e) => (!e.key ? { key: null, value: this.lengths(e.value) } : e.key.t === 'const' && takesPixels(String(e.key.value)) ? { key: e.key, value: this.pixels(e.value) } : e)));
   }
 
   /**
@@ -341,6 +357,7 @@ export class Evaluator {
     node = bare(node);
     const go = (n: t.Node, g: Term = guard): Term => this.value(n, env, st, needs, g);
     if (isInPixels(node)) return this.pixels(go({ ...node, extra: undefined }));
+    if (isReactStyle(node)) return this.lengths(go({ ...node, extra: undefined }));
     switch (node.type) {
       case 'StringLiteral':
       case 'NumericLiteral':

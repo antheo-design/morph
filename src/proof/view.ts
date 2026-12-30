@@ -442,7 +442,13 @@ export class ViewCheck {
           }
           const typed = to?.child && 'props' in to.child ? to.child.props.find((c) => c.name === name)?.type : null;
           if (typed) asTyped(b, 'component', typed, to!.unit!, v, w);
-          return to ? sameHanded(b, v, w, facts, to, `${id}/${name}`, sentence) : sameValue(b, v, w, facts, sentence);
+          const same = to ? sameHanded(b, v, w, facts, to, `${id}/${name}`, sentence) : sameValue(b, v, w, facts, sentence);
+          // a handler that only gives back something else is heard the same, unless the component looks at the result
+          if (!same.ok && same.sure && /^on[A-Z]/.test(name) && !to?.child) {
+            const heard = b.comparer.values(v, w, facts, b.link, 'callback');
+            if (heard.same || !heard.why.sure) return open(`${same.reason} Nothing here shows whether ${what} looks at that.`);
+          }
+          return same;
         });
       }
     }
@@ -478,7 +484,11 @@ export class ViewCheck {
       }
       const place = (w: Where, args: string[]): Where => {
         const inner = b.items.inside(w);
-        args.forEach((a, i) => b.items.name(t.identifier(a), b.kit.sym('item', `${id}.${slot}.${i}`), inner));
+        args.forEach((a, i) => {
+          const given = b.kit.sym('item', `${id}.${slot}.${i}`);
+          b.kit.handedOver.add(given);
+          b.items.name(t.identifier(a), given, inner);
+        });
         return inner;
       };
       this.children(s?.children ?? [], place(x.where, s?.args ?? []), r?.children ?? [], place(y.where, r?.args ?? []), facts, slot === 'children' ? id : `${id}.${slot}`, what, x.node.at, y.node.at);
@@ -555,18 +565,27 @@ export class ViewCheck {
       const [k, m] = [key(x.node, at.a), key(y.node, at.b)];
       const same = sameValue(b, k, m, facts, () => `${react} knows a row again by ${quote(k)}, ${output} by ${quote(m)}`);
       // React turns keys into text, so 1 and '1' are one key there
-      if (!same.ok && [k, m].every((x) => isPlace(x, index))) return kit.by('key-made-of-the-place'), OK;
+      const placed = [k, m].every((x) => isPlace(x, index, b.places));
+      if (placed) b.places.add(index);
+      if (!same.ok && placed) return kit.by('key-made-of-the-place'), OK;
       return !same.ok && kit.textOf(k) === kit.textOf(m) ? open(`${react} compares the keys of rows as text, ${output} as they are.`) : same;
     });
     this.children(x.node.children, at.a, y.node.children, at.b, facts, id, 'a row', x.node.at, y.node.at);
   }
 }
 
-/** Whether a key is the place in the list, with a constant number added or constant text around it. */
-function isPlace(x: Term, index: Term): boolean {
+/**
+ * Whether a key is the place in the list, with a constant number added or constant text around it. `fixed`: the places of
+ * the rows this list stands in, which stay what they are for as long as the list is there.
+ */
+function isPlace(x: Term, index: Term, fixed: ReadonlySet<Term>): boolean {
   if (x === index) return true;
-  if (x.t === 'glue') return x.parts.filter((p) => p.t !== 'const').length === 1 && x.parts.every((p) => p.t === 'const' || isPlace(p, index));
-  return x.t === 'op' && (x.op === '+' || x.op === '-') && x.args.length === 2 && x.args.some((a) => isPlace(a, index)) && x.args.some((a) => a.t === 'const' && typeof a.value === 'number');
+  if (x.t === 'glue') {
+    const said = x.parts.filter((p) => p.t !== 'const' && !fixed.has(p));
+    // the same place said twice (`${i}-${i}`) is as good as once: no two places give one text
+    return said.length > 0 && (said.length === 1 ? isPlace(said[0]!, index, fixed) : said.every((p) => p === index));
+  }
+  return x.t === 'op' && (x.op === '+' || x.op === '-') && x.args.length === 2 && x.args.some((a) => isPlace(a, index, fixed)) && x.args.some((a) => a.t === 'const' && typeof a.value === 'number');
 }
 
 /** `() => save(x)` as `() => { save(x) }`, for a caller that never looks at what it gives. */

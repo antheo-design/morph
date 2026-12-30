@@ -4,6 +4,7 @@ import type { FormComponent, FormHook, FormUnit } from '../../form/types.js';
 import { inScope } from '../../form/scope.js';
 import { walkUnit } from '../../form/walk.js';
 import { browserNames, nativeSide, PAGE_EVENTS, SAME_NAME } from './native.js';
+import { withFallthrough, withNamedOnRoot } from '../fallthrough.js';
 import { samePath } from '../libraries.js';
 import { asObjects, withModule } from './held-markup.js';
 import { paintOf, withoutPaint } from './paint.js';
@@ -11,6 +12,7 @@ import { pageSide, SOURCES } from './page.js';
 import { helperFile, librariesOf } from './parts.js';
 import { type LeftOut, nothingLeft } from './reduce.js';
 import { withoutUnread } from './tables.js';
+import { asHandWrites, namesByHand } from './hand.js';
 import { asPageWrites, pageWrites } from './writes.js';
 import { inWebViews, isShownInWebView } from './web.js';
 
@@ -38,6 +40,7 @@ export function onPhone(react: readonly FormUnit[], output: readonly FormUnit[])
   for (const c of react.flatMap((u) => u.components)) names.set(c.name, new Set([...(names.get(c.name) ?? []), ...c.names.keys()]));
   const paint = paintOf(react);
   const writes = pageWrites(react);
+  const byHand = namesByHand(output);
   const none: ReadonlySet<string> = new Set();
   const packages = new Set(react.flatMap((u) => u.imports.map((i) => i.from)));
   // the code beside a component in its web view is the page's own too
@@ -45,8 +48,10 @@ export function onPhone(react: readonly FormUnit[], output: readonly FormUnit[])
   const own = react.map((u) => {
     if (isShownInWebView(views, u)) return u;
     const made = ownCopy(u);
+    made.components = made.components.map((c) => withRootProps(c, u, output));
     pageEvents(made);
     onScreen(made, ['window', 'document'], left);
+    asHandWrites(made, byHand, left.written);
     const page = withModule(made, (u) => pageSide(u, left));
     withoutUnread(page);
     asObjects(page);
@@ -58,6 +63,7 @@ export function onPhone(react: readonly FormUnit[], output: readonly FormUnit[])
     browserNames(made);
     onScreen(made, ['window'], left);
     asPageWrites(made, writes);
+    asHandWrites(made, byHand, left.written);
     const phone = withModule(made, (u) => nativeSide(u, left, (c) => names.get(c) ?? none, (c) => withoutPaint(c, paint.get(c.name), left)));
     withoutUnread(phone);
     asObjects(phone);
@@ -69,6 +75,20 @@ export function onPhone(react: readonly FormUnit[], output: readonly FormUnit[])
   return { react: own, output: [...other, ...views.map((v) => v.own), ...beside], outside: sentences(left) };
 }
 
+/**
+ * Vue puts what a parent gives beyond the props on the root element, without a word in the file. That is written down while
+ * the root is still there: a box that says nothing is left out of the comparison, and one that takes such props is not.
+ */
+function withRootProps(own: FormComponent, unit: FormUnit, output: readonly FormUnit[]): FormComponent {
+  const other = own.fallthrough ? output.flatMap((u) => u.components).find((c) => c.name === own.name) : undefined;
+  if (!other?.rest) return own;
+  const landed = withNamedOnRoot(own, other, unit.source);
+  // a prop that cannot be written on the root stays a doubt of the comparison itself
+  if (landed.left.length) return own;
+  const { fallthrough: _, ...written } = withFallthrough(landed.of, other);
+  return written;
+}
+
 function sentences(left: LeftOut): string[] {
   const list = (names: Iterable<string>): string => [...names].sort().map((n) => `\`${n}\``).join(', ');
   return [
@@ -78,7 +98,9 @@ function sentences(left: LeftOut): string[] {
     ...(left.drop ? ["Files dragged over it from another window: that does not happen on a phone's screen."] : []),
     ...(left.capture ? ['Holding on to a pointer (`setPointerCapture`): a finger stays with the part it went down on by itself.'] : []),
     ...(left.paint ? ['The paint of drawings that the page has from a class (`fill`, `stroke` and the like): a phone takes it as attributes, and it is a look on both sides.'] : []),
+    ...(left.spaces ? ['The space between two parts of one line, such as a button and the word before it: on a phone it is a gap of the line, and a look.'] : []),
     ...(left.server ? ['What it does on a server, where there is no `window`: an app runs on the phone alone.'] : []),
+    ...(left.written.size ? [`What code writes to ${list(left.written)}: when and on which part it is written was compared, and what it does to the looks was not.`] : []),
     ...(left.attributes.size ? [`Attributes a phone has no word for: ${list(left.attributes)}.`] : []),
     ...(left.libraries.size ? [`What parts of ${list(left.libraries)} do by themselves: a phone has Morph's own in their place, which are taken to do the same. What each is given was compared.`] : []),
     ...(left.web.size ? [`${list(left.web)} runs as the page's own code in a web view. That code was compared; how it is put on the screen, and what goes in and out of the web view, was not.`] : []),

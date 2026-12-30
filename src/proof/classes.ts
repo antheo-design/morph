@@ -30,6 +30,8 @@ export function piecesOf(x: Term, r: Reading, inList = false): Piece[] {
     return x.args.flatMap((a) => piecesOf(isSpread(a) ? a.args[0]! : a, r, true));
   }
   if (x.t === 'choice') return choicePieces(x, r, inList);
+  const joined = joinedTexts(x, r);
+  if (joined) return kit.by('class-builder'), joined.flatMap((i) => piecesOf(i, r, true));
   if (x.t === 'list') {
     if (react && !inList) throw new Unfollowed('React is given a list as a class');
     if (r.source === 'angular' && !inList) return x.items.flatMap((i) => asAngularTakes(i, r));
@@ -44,6 +46,27 @@ export function piecesOf(x: Term, r: Reading, inList = false): Piece[] {
     });
   }
   return [x];
+}
+
+/**
+ * The parts of `['box', on && 'open', className].filter(Boolean).join(' ')`, which are the names of a list where each is a text
+ * or nothing. Null where one may be something else: `true` or an object would be a word here, and no class in a list.
+ */
+function joinedTexts(x: Term, { kit, facts, declared }: Reading): readonly Term[] | null {
+  const isCall = (c: Term | null, method: string): c is Term & { t: 'call' } => c?.t === 'call' && c.fn.t === 'const' && c.fn.value === method && c.args.length === 1;
+  if (!isCall(x, 'join') || x.args[0]!.t !== 'const' || x.args[0]!.value !== ' ' || !isCall(x.self, 'filter')) return null;
+  const [{ self: list, args: [by] }] = [x.self];
+  if (list?.t !== 'list' || by!.t !== 'sym' || by!.role !== 'global' || by!.name !== 'Boolean') return null;
+  const isText = (leaf: Term, at: Facts): boolean => {
+    // `on && 'open'` with `on` falsy: filter(Boolean) takes it out, whatever it is
+    if (at.truth(leaf) === false) return true;
+    if (leaf.t === 'const') return typeof leaf.value === 'string' || !leaf.value;
+    // React types this prop as a text
+    return (leaf.t === 'sym' && leaf.role === 'prop' && leaf.name === 'className') || !(kindsHere(kit, leaf, at, declared) & ~(KIND.string | NIL));
+  };
+  let all = true;
+  for (const i of list.items) eachLeaf(kit, i, facts, (leaf, at) => ((all &&= !isSpread(leaf) && isText(leaf, at)), leaf));
+  return all ? list.items : null;
 }
 
 /**
