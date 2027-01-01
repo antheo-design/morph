@@ -186,7 +186,7 @@ describe('any: a file of a project', () => {
     const units = [...files].map(([file, code]) => withScope(readVue({ file, code, files })));
     const unmarked = svelte!.files.map((f) => ({ ...f, contents: f.contents.replace(/ data-v-[\w-]+=(?:""|'')| data-v-[\w-]+(?=[\s>])/g, '') }));
     assert.notDeepEqual(unmarked, svelte!.files);
-    const differs = compared(units, 'svelte', unmarked)!.components.flatMap((c) => c.parts).filter((p) => p.verdict === 'differs');
+    const differs = (await compared(units, 'svelte', unmarked))!.components.flatMap((c) => c.parts).filter((p) => p.verdict === 'differs');
     assert.match(differs.map((p) => p.what).join('\n'), /data-v-/);
   });
 

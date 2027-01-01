@@ -2,7 +2,7 @@ import { parseExpression } from '@babel/parser';
 import * as t from '@babel/types';
 import { keyOf } from '../../form/live/tree.js';
 import { unwrap } from '../../form/scope.js';
-import { THIS } from './expressions.js';
+import { THIS } from './script.js';
 import { textOf } from './parse.js';
 import type { ClassFacts, Project } from './project.js';
 

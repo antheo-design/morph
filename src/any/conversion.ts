@@ -30,7 +30,7 @@ export interface ProveResult extends Compared {
  * Compares files in one framework with the component they are to stand for, in another: whoever or whatever wrote them.
  * Each file brings the local files it imports. Nothing is run and no browser is opened.
  */
-export function proveFiles(original: string, files: readonly string[], options: ProveOptions = {}): ProveResult {
+export async function proveFiles(original: string, files: readonly string[], options: ProveOptions = {}): Promise<ProveResult> {
   const { framework: named, outputRoot, ...project } = options;
   const beside = outputRoot === undefined ? {} : { root: outputRoot };
   const source = spoken(sourceOf(original, project));
@@ -42,9 +42,9 @@ export function proveFiles(original: string, files: readonly string[], options: 
   if (odd) throw new MorphError('two-frameworks', `${first.entry} and ${odd.entry} are not written in the same framework. Compare one framework at a time.`);
   if (framework === source.framework) throw new MorphError('same-framework', `${source.entry} and ${first.entry} are written in the same framework. Proof compares a component with the same one in another framework.`);
 
-  const units = formsOf(source);
+  const units = await formsOf(source);
   const { files: written, own } = calledAs(units.find((u) => u.file === source.entry), first.entry, merged(others));
-  const proof = own(compared(units, framework, written));
+  const proof = own(await compared(units, framework, written));
   if (!proof) throw new MorphError('no-reader', `Morph cannot read ${framework} files yet.`);
   const diagnostics = [source, ...others].flatMap((s) => s.diagnostics);
   const unread = diagnostics.some((d) => d.severity === 'error');
@@ -56,21 +56,24 @@ export function proveFiles(original: string, files: readonly string[], options: 
  * to compare: a refused component, or a wrapper around the React one. A learned rule is not taken at its word: what it wrote is
  * held against the source like the rest, and a part that is not proved where one was used names it.
  */
-export function proveConversion(file: string, results: readonly TargetResult[], options: ProjectOptions & { rules?: readonly Rule[] } = {}): (Compared | null)[] {
+export async function proveConversion(file: string, results: readonly TargetResult[], options: ProjectOptions & { rules?: readonly Rule[] } = {}): Promise<(Compared | null)[]> {
   const { rules = [], ...project } = options;
   const source = sourceOf(file, project, 'react');
   let own: FormUnit[] | undefined;
   let uses: readonly RuleUse[] | undefined;
-  return results.map((r) => {
-    if (!comparable(r)) return null;
-    const proof = compared((own ??= formsOf(source)), r.target, r.files);
-    return proof && r.diagnostics.some((d) => d.code === 'rule') ? withRules(proof, (uses ??= usesOf(source, rules))) : proof;
-  });
+  const proofs: (Compared | null)[] = [];
+  for (const r of results) {
+    const proof = comparable(r) ? await compared((own ??= await formsOf(source)), r.target, r.files) : null;
+    proofs.push(proof && r.diagnostics.some((d) => d.code === 'rule') ? withRules(proof, (uses ??= usesOf(source, rules))) : proof);
+  }
+  return proofs;
 }
 
 /** The same for a component that was opened from a .morph file, which holds it in the neutral form already. */
-export function proveMorph(morph: Pick<MorphFile, 'units'>, results: readonly TargetResult[]): (Compared | null)[] {
-  return results.map((r) => (comparable(r) ? compared(morph.units, r.target, r.files) : null));
+export async function proveMorph(morph: Pick<MorphFile, 'units'>, results: readonly TargetResult[]): Promise<(Compared | null)[]> {
+  const proofs: (Compared | null)[] = [];
+  for (const r of results) proofs.push(comparable(r) ? await compared(morph.units, r.target, r.files) : null);
+  return proofs;
 }
 
 const comparable = ({ status }: TargetResult): boolean => status !== 'unsupported' && status !== 'bridged';

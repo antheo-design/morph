@@ -1,6 +1,6 @@
 import * as t from '@babel/types';
 import { ProjectFiles } from '../../form/live/files.js';
-import { parseScript } from './parse.js';
+import { parseScript } from './script.js';
 
 /** The files of a conversion as this reader looks at them: scripts with decorators. Angular has no component file of its own kind. */
 export class Files extends ProjectFiles {

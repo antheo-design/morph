@@ -74,10 +74,7 @@ async function written(source: Source, react: AsReact, targets: readonly AnyTarg
     ...(onPage.length ? await throughReact(source, react, onPage, options) : []),
     ...(isApart ? await throughReact(source, await asReact(source, { boxes: true }), ['react-native'], options) : []),
   ];
-  return targets.map((target) => {
-    const result = compiled.find((r) => r.target === target);
-    return finished(react, target, result ?? checkedReact(react, source, options));
-  });
+  return Promise.all(targets.map((target) => finished(react, target, compiled.find((r) => r.target === target) ?? checkedReact(react, source, options))));
 }
 
 /** React is written here and not by the compiler, so what the compiler does with its other results is done here: read, then type checked. */
@@ -89,7 +86,7 @@ function checkedReact({ files }: AsReact, { project }: Source, { validate = true
   return { files, diagnostics, validated: true };
 }
 
-function finished(react: AsReact, target: AnyTarget, result: Pick<TargetResult, 'files' | 'diagnostics' | 'validated' | 'fidelity'>): AnyTargetResult {
+async function finished(react: AsReact, target: AnyTarget, result: Pick<TargetResult, 'files' | 'diagnostics' | 'validated' | 'fidelity'>): Promise<AnyTargetResult> {
   // the compiler speaks of the React in between, which the person never sees unless it is what they asked for: its file is
   // theirs, its lines are not
   const own = result.diagnostics.map(({ line, ...d }) => {
@@ -97,7 +94,7 @@ function finished(react: AsReact, target: AnyTarget, result: Pick<TargetResult, 
     return original === undefined ? { ...d, ...(line === undefined ? {} : { line }) } : { ...d, file: original };
   });
   const refused = own.some((d) => d.severity === 'error');
-  const proof = refused ? null : compared(react.units, target, result.files);
+  const proof = refused ? null : await compared(react.units, target, result.files);
   const diagnostics = [...react.diagnostics, ...own, ...(proof ? toDiagnostics(proof) : [])];
   return { target, status: statusOf(diagnostics), files: refused ? [] : result.files, diagnostics, validated: result.validated, ...(result.fidelity ? { fidelity: result.fidelity } : {}), proof };
 }

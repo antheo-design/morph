@@ -52,7 +52,7 @@ async function fromReact(run: Run, input: string, morph: MorphFile | null, wante
   const results = shown.map((s) => s.target);
   const status = worst(results.map((t) => t.status));
   // --extract-ui changes what the component takes, on purpose: the file it came from is no longer what it has to equal
-  const proofs: (Compared | null)[] = values['no-proof'] || values['extract-ui'] ? results.map(() => null) : morph ? proveMorph(morph, results) : proveConversion(input, results, { rules });
+  const proofs: (Compared | null)[] = values['no-proof'] || values['extract-ui'] ? results.map(() => null) : await (morph ? proveMorph(morph, results) : proveConversion(input, results, { rules }));
 
   // what is said of the file itself is the same for every target, and is said once
   const everywhere = sharedBy(results);

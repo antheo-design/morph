@@ -18,7 +18,8 @@ import { isAngularPackage, type AngularNames } from './names.js';
 import { Lines } from './nodes.js';
 import { STANDS_FOR } from './own-helpers.js';
 import { OwnFunctions } from './own-uses.js';
-import { angularClass, listTemplate, parseScript, parseTemplateAt, textOf, type AngularClass, type Template } from './parse.js';
+import { angularClass, listTemplate, parseTemplateAt, textOf, type AngularClass, type Template } from './parse.js';
+import { parseScript } from './script.js';
 import { Project } from './project.js';
 import { Report } from './report.js';
 

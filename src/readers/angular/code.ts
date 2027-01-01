@@ -8,7 +8,7 @@ import { substitute, writesTo } from '../../form/rename.js';
 import { inScope, NO_SCOPE, unwrap, type Scope } from '../../form/scope.js';
 import { walkCode, type Place as Spot } from '../../form/walk.js';
 import { isCalled } from './calls.js';
-import { THIS } from './expressions.js';
+import { THIS } from './script.js';
 import type { AngularNames } from './names.js';
 import type { OwnFunctions } from './own-uses.js';
 

@@ -37,8 +37,8 @@ export function convertedLines(proof: Compared, sides: readonly [FormSource, For
 }
 
 /** `prove`: files that anyone wrote against the component they stand for. */
-export function runProve(original: string, files: readonly string[], options: ProveOptions = {}): { result: ProveResult; lines: string[] } {
-  const result = proveFiles(original, files, options);
+export async function runProve(original: string, files: readonly string[], options: ProveOptions = {}): Promise<{ result: ProveResult; lines: string[] }> {
+  const result = await proveFiles(original, files, options);
   const { file, framework, output, diagnostics } = result;
   const verdict = { proved: 'the same', differs: 'NOT the same', open: 'not decided' }[result.verdict];
   const outside = [...new Set(result.components.flatMap((c) => c.outside))];

@@ -1,5 +1,5 @@
 import * as t from '@babel/types';
-import { parseScript } from '../../readers/angular/parse.js';
+import { parseScript } from '../../readers/angular/script.js';
 import { calledFrom, declarationAt, Edits, functionIn, plainExpression } from './edits.js';
 import type { Instrumented } from './index.js';
 import type { Spot, SpotOwner } from './plan.js';

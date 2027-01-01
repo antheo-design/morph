@@ -116,12 +116,12 @@ async function converted(root: string, file: string, a: JsonObject, signal: Abor
   const targets = (wanted as Target[] | undefined) ?? ['vue', 'svelte'];
   if (morph) {
     const r = await compileMorph(morph, { targets, signal, ...typecheck });
-    return { file: r.file, framework, results: r.targets, proofs: proveMorph(morph, r.targets), problems: [] };
+    return { file: r.file, framework, results: r.targets, proofs: await proveMorph(morph, r.targets), problems: [] };
   }
   const { rules, problems } = await rulesOf(root, file, signal);
   const r = await compileFile(file, { root: project, targets, signal, ...(rules.length ? { rules } : {}), ...typecheck });
   signal.throwIfAborted();
-  return { file: r.file, framework, results: r.targets, proofs: proveConversion(file, r.targets, { root: project, rules }), problems };
+  return { file: r.file, framework, results: r.targets, proofs: await proveConversion(file, r.targets, { root: project, rules }), problems };
 }
 
 async function convertTool(root: string, a: JsonObject, signal: AbortSignal): Promise<ToolOutput> {
@@ -168,7 +168,7 @@ async function proveTool(root: string, a: JsonObject): Promise<ToolOutput> {
   const candidates = (strList(a['candidates']) ?? []).map((c) => inside(root, c, 'candidate', true));
   const framework = [...TARGETS, 'react' as const].find((t) => t === str(a['framework']));
   const [first = file] = candidates;
-  const { result, lines } = runProve(file, candidates, { root: projectRoot(root, file), outputRoot: projectRoot(root, first), ...(framework ? { framework } : {}) });
+  const { result, lines } = await runProve(file, candidates, { root: projectRoot(root, file), outputRoot: projectRoot(root, first), ...(framework ? { framework } : {}) });
   return { text: lines.join('\n'), structured: asJson({ file: result.file, framework: result.framework, output: result.output, proof: summary(result), diagnostics: result.diagnostics, outside: [...new Set(result.components.flatMap((c) => c.outside))] }) };
 }
 

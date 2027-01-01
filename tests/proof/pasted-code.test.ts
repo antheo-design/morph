@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { prove } from '../../src/proof/index.js';
-import { READERS } from '../../src/readers/index.js';
+import { readerOf } from '../../src/readers/index.js';
+
+const READERS = { react: await readerOf('react'), vue: await readerOf('vue'), svelte: await readerOf('svelte'), angular: await readerOf('angular'), 'react-native': await readerOf('react-native') };
 
 /*
  * Things that stand in components people paste, which Proof once took for a difference or could not follow. Each pair is

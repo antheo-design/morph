@@ -3,7 +3,7 @@ import { dirname, extname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 import { localCandidates, makeProject, resolveLocal, type Project } from '../analyzer/deps.js';
 import type { FormSource, FormUnit } from '../form/types.js';
-import { READERS } from '../readers/index.js';
+import { readerOf } from '../readers/index.js';
 import type { Diagnostic, ProjectOptions } from '../types.js';
 import { fileProblem, MorphError } from '../utils/errors.js';
 import { isInside, readSourceFile, toPosix } from '../utils/fs-safe.js';
@@ -86,8 +86,8 @@ export function sourceOf(file: string, options: ProjectOptions = {}, as?: FormSo
 const CODE = /\.(?:vue|svelte|[cm]?[jt]sx?)$/;
 
 /** The code of a component in the neutral form, a file each. */
-export function formsOf({ framework, code }: Source): FormUnit[] {
-  const read = READERS[framework];
+export async function formsOf({ framework, code }: Source): Promise<FormUnit[]> {
+  const read = await readerOf(framework);
   if (!read) throw new MorphError('no-reader', `Morph cannot read ${framework} files yet.`);
   return [...code].filter(([file]) => CODE.test(file)).map(([file, text]) => read({ file, code: text, files: code }));
 }

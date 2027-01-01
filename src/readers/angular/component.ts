@@ -15,7 +15,7 @@ import { AngularCode } from './code.js';
 import { ComponentSetup, type Written } from './component-setup.js';
 import { providedBy } from './contexts.js';
 import { elementNode } from './element.js';
-import { THIS } from './expressions.js';
+import { THIS } from './script.js';
 import { freshIn } from './hooks.js';
 import { controlledHost } from './controlled-host.js';
 import { isBoxless } from './host.js';

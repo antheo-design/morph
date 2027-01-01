@@ -20,7 +20,7 @@ export const command: Command = async (run) => {
   }
   const framework = oneOf('target', 'prove', run.values.target, WRITTEN_IN);
   for (const file of run.others) theFile({ command: 'prove', input: file });
-  const { result, lines } = runProve(input, run.others, framework ? { framework } : {});
+  const { result, lines } = await runProve(input, run.others, framework ? { framework } : {});
   run.print(result, lines);
   return result.verdict === 'proved' ? 0 : 3;
 };

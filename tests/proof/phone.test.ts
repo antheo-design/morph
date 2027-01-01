@@ -3,7 +3,9 @@ import { describe, it } from 'node:test';
 import type { ProofReport } from '../../src/form/proof-types.js';
 import { faultsOf } from '../../src/proof/faults.js';
 import { prove } from '../../src/proof/index.js';
-import { READERS } from '../../src/readers/index.js';
+import { readerOf } from '../../src/readers/index.js';
+
+const READERS = { react: await readerOf('react'), 'react-native': await readerOf('react-native') };
 
 /*
  * A page and a phone show other elements, so Proof reduces both to what they share. Every pair here is written by hand:

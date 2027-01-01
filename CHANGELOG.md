@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.1 (2 January 2027)
+
+### Fixed
+
+- **0.4.0 did not start where Angular's packages are missing.** npm leaves them out, without an error, on a Node version Angular does not accept (20, 22 before 22.22.3, 24 before 24.15). `convert`, `prove`, `batch`, `mcp` and the API then stopped with "Cannot find package '@angular/compiler'", whatever target was asked for. Each framework's reader is now loaded when it is needed, and a test runs Morph with every optional package out of reach.
+- Reading an Angular file without those packages says which ones to install.
+
+### Changed
+
+- `proveConversion` returns a promise, like every other function of the API.
+
 ## 0.4.0 (30 December 2026)
 
 ### New

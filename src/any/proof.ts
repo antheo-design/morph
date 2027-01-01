@@ -1,7 +1,7 @@
 import type { Obligation, ProofReport } from '../form/proof-types.js';
 import type { FormReader, FormSource, FormUnit } from '../form/types.js';
 import { prove } from '../proof/index.js';
-import { READERS } from '../readers/index.js';
+import { readerOf } from '../readers/index.js';
 import type { Diagnostic, EmittedFile } from '../types.js';
 import { errorMessage } from '../utils/errors.js';
 
@@ -19,9 +19,9 @@ export interface ComparedPart extends Omit<Obligation, 'react'> {
 const CODE = /\.(?:vue|svelte|[cm]?[jt]sx?)$/;
 
 /** Reads the files that were written and compares them with the original ones; null when nothing reads that framework yet. */
-export function compared(original: readonly FormUnit[], framework: FormSource, files: readonly EmittedFile[]): Compared | null {
-  const read = READERS[framework];
-  if (!read || !files.length) return null;
+export async function compared(original: readonly FormUnit[], framework: FormSource, files: readonly EmittedFile[]): Promise<Compared | null> {
+  const read = files.length ? await readerOf(framework) : null;
+  if (!read) return null;
   try {
     return comparedWith(read, original, framework, files);
   } catch (error) {

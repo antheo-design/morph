@@ -179,7 +179,7 @@ async function fromReact(entry: string, targets: readonly Target[], options: Con
     result.status = statusOf(result.diagnostics);
     results.push(result);
   }
-  const proofs = options.prove && !options.extractUi ? proveConversion(file, results, PROJECT) : [];
+  const proofs = options.prove && !options.extractUi ? await proveConversion(file, results, PROJECT) : [];
   return { file: entry, framework: 'react', analysis, targets: results.map((r, i) => ({ ...r, proof: proofs[i] ?? null })) };
 }
 
@@ -204,7 +204,7 @@ async function fromMorph(text: string, targets: Target[]): Promise<Made> {
     analysis ??= result.analysis;
     results.push(...result.targets.map((r) => ({ ...r, diagnostics: dedupe([...r.diagnostics, ...notChecked(target, r.status)]) })));
   }
-  const proofs = proveMorph(morph, results);
+  const proofs = await proveMorph(morph, results);
   return { file: morph.entry, framework: 'react', analysis, targets: results.map((r, i) => ({ ...r, proof: proofs[i] ?? null })) };
 }
 

@@ -3,7 +3,7 @@ import { changesInside, replaces, type Named } from '../../form/live/uses.js';
 import { isMember, memberKey } from '../../form/live/tree.js';
 import { inScope, unwrap } from '../../form/scope.js';
 import { walkCode } from '../../form/walk.js';
-import { THIS } from './expressions.js';
+import { THIS } from './script.js';
 
 /** One place that reads or writes a member of the class, or a name a function declares. */
 export interface Use extends Named {

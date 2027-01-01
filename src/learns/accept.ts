@@ -80,7 +80,7 @@ export async function accept(data: unknown, file: string, options: AcceptOptions
   const original = [...code].map(([rel, text]) => readReact({ file: rel, code: text, files: code }));
   const results: Decision['results'] = [];
   for (const t of after.targets) {
-    const proof = t.status === 'unsupported' ? null : compared(original, t.target, t.files);
+    const proof = t.status === 'unsupported' ? null : await compared(original, t.target, t.files);
     results.push({ target: t.target, before: 'unsupported', after: t.status, proof: proof?.verdict ?? null });
     const wrong = proof?.components.flatMap((c) => c.parts).find((p) => p.verdict === 'differs' && uses.some((u) => u.file === p.original?.file && u.line <= p.original.line && p.original.line <= u.lastLine));
     if (wrong) {

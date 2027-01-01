@@ -85,21 +85,21 @@ describe('prove', () => {
     assert.match(code, /className=\{\['badge', className\]\.filter\(Boolean\)\.join\(' '\)\}/);
     assert.equal(react!.proof?.verdict, 'proved', JSON.stringify(react!.proof?.components.flatMap((c) => c.parts.filter((p) => p.verdict !== 'proved')), null, 1));
     writeFileSync(file('back/Badge.tsx'), code);
-    assert.equal(runProve(file('vue/Badge.vue'), [file('back/Badge.tsx')]).result.verdict, 'proved');
+    assert.equal((await runProve(file('vue/Badge.vue'), [file('back/Badge.tsx')])).result.verdict, 'proved');
     // and the proof is about exactly that: without the handler of the parent it is another component
     writeFileSync(file('back/Badge.tsx'), code.replace(/onClick\?\.\(\w+\);?/, ''));
-    assert.notEqual(runProve(file('vue/Badge.vue'), [file('back/Badge.tsx')]).result.verdict, 'proved');
+    assert.notEqual((await runProve(file('vue/Badge.vue'), [file('back/Badge.tsx')])).result.verdict, 'proved');
   });
 
-  it('proves files that were written by hand, with the files they import', () => {
-    const { result, lines } = runProve(file('react/Counter.tsx'), [file('vue/Counter.vue')]);
+  it('proves files that were written by hand, with the files they import', async () => {
+    const { result, lines } = await runProve(file('react/Counter.tsx'), [file('vue/Counter.vue')]);
     assert.equal(result.verdict, 'proved', lines.join('\n'));
     assert.equal(lines[0], 'react/Counter.tsx (React) and vue/Counter.vue (Vue): the same');
     assert.match(lines[1]!, /^ {2}(\d+) of \1 parts proved the same as the React file$/);
   });
 
-  it('names what is not the same, with its place on both sides', () => {
-    const { result, lines } = runProve(file('react/Counter.tsx'), [file('wrong/Counter.vue')]);
+  it('names what is not the same, with its place on both sides', async () => {
+    const { result, lines } = await runProve(file('react/Counter.tsx'), [file('wrong/Counter.vue')]);
     assert.equal(result.verdict, 'differs');
     const text = lines.join('\n');
     assert.match(text, /NOT the same/);
@@ -107,33 +107,33 @@ describe('prove', () => {
     assert.match(text, /React react\/Counter\.tsx:6, Vue wrong\/Counter\.vue:\d+/);
   });
 
-  it('calls nothing proved while a file is missing', () => {
-    const { verdict, diagnostics } = proveFiles(file('react/Counter.tsx'), [file('lost/Counter.vue')]);
+  it('calls nothing proved while a file is missing', async () => {
+    const { verdict, diagnostics } = await proveFiles(file('react/Counter.tsx'), [file('lost/Counter.vue')]);
     assert.notEqual(verdict, 'proved');
     assert.deepEqual(diagnostics.map((d) => [d.code, d.severity, d.file]), [['unresolved-import', 'error', 'lost/Counter.vue']]);
   });
 
-  it('knows React Native by what it imports, and says what it does not compare', () => {
-    const { result, lines } = runProve(file('react/Counter.tsx'), [file('phone/Counter.tsx')]);
+  it('knows React Native by what it imports, and says what it does not compare', async () => {
+    const { result, lines } = await runProve(file('react/Counter.tsx'), [file('phone/Counter.tsx')]);
     assert.equal(result.output.framework, 'react-native');
     assert.equal(result.verdict, 'proved', lines.join('\n'));
     assert.match(lines.join('\n'), /What this says nothing about:\n(?: {4}.*\n)* {4}How it looks/);
   });
 
-  it('goes the other way round: a React file against the Vue file it stands for', () => {
-    const { result, lines } = runProve(file('vue/Counter.vue'), [file('react/Counter.tsx')]);
+  it('goes the other way round: a React file against the Vue file it stands for', async () => {
+    const { result, lines } = await runProve(file('vue/Counter.vue'), [file('react/Counter.tsx')]);
     assert.equal(result.verdict, 'proved', lines.join('\n'));
     assert.match(lines[1]!, /as the Vue file$/);
   });
 
-  it('refuses one framework against itself, and two at once', () => {
-    assert.throws(() => proveFiles(file('react/Counter.tsx'), [file('react/Counter.tsx')]), /written in the same framework/);
-    assert.throws(() => proveFiles(file('react/Counter.tsx'), [file('vue/Counter.vue'), file('phone/Counter.tsx')]), /Compare one framework at a time/);
+  it('refuses one framework against itself, and two at once', async () => {
+    await assert.rejects(proveFiles(file('react/Counter.tsx'), [file('react/Counter.tsx')]), /written in the same framework/);
+    await assert.rejects(proveFiles(file('react/Counter.tsx'), [file('vue/Counter.vue'), file('phone/Counter.tsx')]), /Compare one framework at a time/);
   });
 
   it('compares each result of a conversion, and none that was refused', async () => {
     const { targets } = await compile(file('react/Counter.tsx'), { targets: ['vue', 'svelte'], validate: false, typecheck: false });
-    const [vue, svelte, refused] = proveConversion(file('react/Counter.tsx'), [...targets, { ...targets[0]!, status: 'unsupported' }]);
+    const [vue, svelte, refused] = await proveConversion(file('react/Counter.tsx'), [...targets, { ...targets[0]!, status: 'unsupported' }]);
     assert.equal(vue!.verdict, 'proved');
     assert.equal(svelte!.verdict, 'proved');
     assert.equal(refused, null);
@@ -153,7 +153,7 @@ describe('a result a learned rule had a part in', () => {
       // nobody judges the rule here: the comparison has to see for itself what it did
       const { targets } = await compile(files.file('Picker.tsx'), { targets: ['vue'], validate: false, typecheck: false, rules: [rule] });
       assert.deepEqual(targets[0]!.diagnostics.map((d) => [d.code, d.line]), [['rule', 2]]);
-      return proveConversion(files.file('Picker.tsx'), targets, { rules: [rule] })[0]!;
+      return (await proveConversion(files.file('Picker.tsx'), targets, { rules: [rule] }))[0]!;
     } finally {
       files.remove();
     }

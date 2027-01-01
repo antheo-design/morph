@@ -199,7 +199,7 @@ export async function judge(rule: Rule, signal?: AbortSignal): Promise<Judged> {
       const refused = vue?.diagnostics.find((d) => d.severity === 'error');
       if (!vue || refused) return { proved: false, model, reason: `Morph cannot convert what the rule writes${about}: ${refused?.message ?? 'no result'}` };
       const react = new Map([['src/Rule.tsx', model.from], ['src/parts.tsx', model.parts]]);
-      const proof = compared([...react].map(([file, code]) => readReact({ file, code, files: react })), 'vue', vue.files);
+      const proof = await compared([...react].map(([file, code]) => readReact({ file, code, files: react })), 'vue', vue.files);
       const component = proof?.components.find((c) => c.component === 'Rule');
       if (component?.verdict === 'proved') continue;
       const part = component?.parts.find((p) => p.verdict === 'differs') ?? component?.parts.find((p) => p.verdict !== 'proved');

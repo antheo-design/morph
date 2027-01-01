@@ -1,7 +1,7 @@
 import { posix } from 'node:path';
 import type { FormUnit, Unread } from '../form/types.js';
 import { walkUnit } from '../form/walk.js';
-import { READERS } from '../readers/index.js';
+import { readerOf } from '../readers/index.js';
 import type { Diagnostic, EmittedFile, Severity } from '../types.js';
 import { amongFiles, withScope, writeReact } from '../writers/react/index.js';
 import { formsOf, type Source } from './source.js';
@@ -29,11 +29,11 @@ const said = (severity: Severity, { code, message, at }: Unread): Diagnostic => 
  */
 export async function asReact(source: Source, { boxes = false } = {}): Promise<AsReact> {
   const out: AsReact = { units: [], files: [], entry: '', from: new Map(), diagnostics: [...source.diagnostics] };
-  if (!READERS[source.framework]) {
+  if (!(await readerOf(source.framework))) {
     out.diagnostics.push({ code: 'no-reader', severity: 'error', message: `Morph cannot read ${source.framework} files yet.`, file: source.entry });
     return out;
   }
-  out.units = formsOf(source);
+  out.units = await formsOf(source);
   if (boxes) out.units.forEach(asBoxes);
 
   const imported = amongFiles(out.units);

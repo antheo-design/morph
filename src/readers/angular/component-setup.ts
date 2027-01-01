@@ -14,7 +14,7 @@ import { sameCode } from '../../form/same.js';
 import { unwrap } from '../../form/scope.js';
 import type { FormProp } from '../../form/types.js';
 import { tookFunction } from './code.js';
-import { THIS } from './expressions.js';
+import { THIS } from './script.js';
 import { usesOwnThis, visitTemplate, type Template } from './parse.js';
 import { isSignalCall, type ClassFacts, type InputFacts, type OutputFacts } from './project.js';
 import { innerType, NOTHING, Setup, type Named, type Reading } from './setup.js';

@@ -6,7 +6,7 @@ import { outsideOf } from '../capsule/instrument/outside.js';
 import { codeText } from '../form/text.js';
 import type { FormReader, FormUnit, Unread } from '../form/types.js';
 import { compileFile } from '../pipeline.js';
-import { READERS } from '../readers/index.js';
+import { readerOf } from '../readers/index.js';
 import { readReact } from '../readers/react/index.js';
 import type { AnalyzeResult, Diagnostic, EmittedFile, ProjectOptions, Status } from '../types.js';
 import { MorphError } from '../utils/errors.js';
@@ -113,9 +113,9 @@ export async function prepareComponent(file: string, options: LiveComponentOptio
         if (!options.targets.includes('react')) return undefined;
         return add('react', { status: 'clean', diagnostics: [], files: [] }, source.own, source.react, entry, (done) => done);
       },
-      ready: ({ target, files, validated, ...result }) => {
+      ready: async ({ target, files, validated, ...result }) => {
         const framework = target as Exclude<InstrumentTarget, 'react'>;
-        const read = READERS[framework];
+        const read = await readerOf(framework);
         // what is converted without a file it needs is no version of the component: the one before the edit stays
         const path = validated && problem === null ? fileOf(framework, files, source as Source) : null;
         const code = new Map(files.filter((f) => CODE.test(f.path)).map((f) => [f.path, f.contents]));

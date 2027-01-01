@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { prove } from '../../src/proof/index.js';
-import { READERS } from '../../src/readers/index.js';
+import { readerOf } from '../../src/readers/index.js';
+
+const READERS = { react: await readerOf('react'), vue: await readerOf('vue'), svelte: await readerOf('svelte'), angular: await readerOf('angular') };
 
 /*
  * What a component shows where a parent gives no children, and what another component hands to the markup it is given. Every

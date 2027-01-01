@@ -2,9 +2,11 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { prove } from '../../src/proof/index.js';
 import type { FormSource } from '../../src/form/types.js';
-import { READERS } from '../../src/readers/index.js';
+import { readerOf } from '../../src/readers/index.js';
 import { unit } from './forms.js';
 import { told } from './told.js';
+
+const READERS = { react: await readerOf('react'), vue: await readerOf('vue'), svelte: await readerOf('svelte'), angular: await readerOf('angular'), 'react-native': await readerOf('react-native') };
 
 /**
  * A name that is read above the line that declares it: JavaScript throws, and the component never shows. Both files hold

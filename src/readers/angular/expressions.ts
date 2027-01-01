@@ -31,9 +31,7 @@ import {
 } from '@angular/compiler';
 import * as t from '@babel/types';
 import { innerOf, type Lines } from './nodes.js';
-
-/** `this` of a class, as this reader writes it: a name no code can have (names.ts). */
-export const THIS = 'this';
+import { THIS } from './script.js';
 
 /**
  * The code of a template as Babel nodes, the only kind the form knows. Angular has a grammar of its own that is nearly

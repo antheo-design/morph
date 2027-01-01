@@ -79,10 +79,10 @@ describe('any: the types of the React that is written', () => {
     assert.deepEqual([react?.status, react?.diagnostics], ['clean', []]);
   });
 
-  it('says what two parts of one name are, when they are not the same', () => {
+  it('says what two parts of one name are, when they are not the same', async () => {
     const project = tempProject({ 'Tally.tsx': 'export function Tally() {\n  return <app-tally>one</app-tally>;\n}\n', 'Tally.vue': '<template>\n  <app-tally>one</app-tally>\n</template>\n' });
     try {
-      const { components } = proveFiles(project.file('Tally.tsx'), [project.file('Tally.vue')], { root: project.dir });
+      const { components } = await proveFiles(project.file('Tally.tsx'), [project.file('Tally.vue')], { root: project.dir });
       const reasons = components.flatMap((c) => c.parts.map((p) => p.reason ?? ''));
       assert.ok(reasons.some((r) => r.startsWith('React shows the element <app-tally> where the Vue file shows the component <app-tally>.')), reasons.join('\n'));
     } finally {
